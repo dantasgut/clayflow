@@ -14,6 +14,9 @@
 //     contra a conta de 64 bits, e 10 mil passos sem termostato com a energia conservada e a cadeia inteira;
 //   - arvore (T095): a força elétrica de longo alcance somada pela árvore contra a soma direta em 64 bits, com três
 //     ângulos de abertura — o erro e os nós visitados por partícula;
+//   - agua (T097, SC-005): 216 moléculas de água flexível (SPC/Fw) montadas na cena, periódicas, com a força elétrica
+//     de longo alcance — o ângulo médio, a ligação e o dipolo contra os valores publicados do líquido; e o erro da
+//     força elétrica pelas imagens vizinhas contra a soma de Ewald de 64 bits (T094);
 //   - paredes (T079): sem limites periódicos a partícula reflete nas paredes da caixa.
 // Para rodar: `npm run smoke -- molecules [--query "case=gas"]`. Resultado: `MOLECULES SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -37,7 +40,7 @@ import {
     torsionOf,
     torsionReference,
 } from '../elements/particles/reference/bonds';
-import { directField } from '../elements/particles/reference/treeSum';
+import { directField, ewaldField } from '../elements/particles/reference/treeSum';
 import {
     pairReferenceForce,
     pairReferenceLattice,
@@ -848,7 +851,265 @@ async function caseArvore(): Promise<void> {
     );
 }
 
+/**
+ * A água flexível SPC/Fw (Wu, Tepper e Voth, J. Chem. Phys. 124, 024503, 2006), em Å, u, kcal/mol (a unidade de
+ * tempo: 48,888 fs): os parâmetros do modelo e os valores do líquido a 298 K publicados no artigo.
+ */
+const WATER = {
+    bond: 1.012,
+    bondStiffness: 1059.162,
+    angle: (113.24 * Math.PI) / 180,
+    angleStiffness: 75.9,
+    oxygen: { mass: 15.9994, charge: -0.82 },
+    hydrogen: { mass: 1.008, charge: 0.41 },
+    epsilon: 0.1554253,
+    sigma: 3.165492,
+    coulomb: 332.0637,
+    boltzmann: 0.0019872041,
+    femtosecond: 1 / 48.888,
+    debye: 4.8032,
+    liquid: { angle: 107.69, bond: 1.031, dipole: 2.39 },
+} as const;
+
+/** `perSide`³ moléculas de água numa rede, cada uma virada ao acaso, na densidade do líquido (0,0334 por Å³). */
+function waterBox(perSide: number, seed: number): { positions: Float64Array; side: number } {
+    const n = perSide ** 3;
+    const side = Math.cbrt(n / 0.0334);
+    const gaussian = seededGaussian(seed);
+    const positions = new Float64Array(9 * n);
+    const half = WATER.angle / 2;
+    for (let m = 0; m < n; m++) {
+        const cell = [m % perSide, Math.floor(m / perSide) % perSide, Math.floor(m / perSide ** 2)];
+        // Uma base ortonormal ao acaso (Gram-Schmidt de dois vetores gaussianos).
+        const u = [gaussian(), gaussian(), gaussian()];
+        const lu = Math.hypot(...u);
+        const v = [gaussian(), gaussian(), gaussian()];
+        const uv = (u[0]! * v[0]! + u[1]! * v[1]! + u[2]! * v[2]!) / (lu * lu);
+        const w = v.map((x, k) => x - uv * u[k]!);
+        const lw = Math.hypot(...w);
+        for (let k = 0; k < 3; k++) {
+            const o = ((cell[k]! + 0.5) * side) / perSide;
+            const along = (Math.cos(half) * WATER.bond * u[k]!) / lu;
+            const across = (Math.sin(half) * WATER.bond * w[k]!) / lw;
+            positions[9 * m + k] = o;
+            positions[9 * m + 3 + k] = o + along + across;
+            positions[9 * m + 6 + k] = o + along - across;
+        }
+    }
+    return { positions, side };
+}
+
+/** O comprimento médio da ligação O–H, o ângulo médio H–O–H (graus) e o dipolo médio (debye) das moléculas. */
+function waterGeometry(
+    positions: Float64Array,
+    side: number,
+): { bond: number; angle: number; dipole: number } {
+    const n = positions.length / 9;
+    let bond = 0;
+    let angle = 0;
+    let dipole = 0;
+    for (let m = 0; m < n; m++) {
+        const arm = (h: number): [number, number, number] => {
+            const d = [0, 1, 2].map((k) => positions[9 * m + 3 * h + k]! - positions[9 * m + k]!);
+            return d.map((x) => x - side * Math.round(x / side)) as [number, number, number];
+        };
+        const a = arm(1);
+        const b = arm(2);
+        bond += (Math.hypot(...a) + Math.hypot(...b)) / (2 * n);
+        angle += (angleOf(a, [0, 0, 0], b) * 180) / Math.PI / n;
+        dipole +=
+            (WATER.hydrogen.charge
+                * Math.hypot(a[0] + b[0], a[1] + b[1], a[2] + b[2])
+                * WATER.debye)
+            / n;
+    }
+    return { bond, angle, dipole };
+}
+
+/** A cena da água: o domínio periódico, as espécies, o corpo com as ligações e os ângulos, e a força elétrica. */
+async function waterScene(options: {
+    positions: Float64Array;
+    side: number;
+    timeStep: number;
+    stepsPerFrame: number;
+    /** Só a força elétrica (a medida do erro do caso periódico). */
+    electricOnly?: boolean;
+    rigid?: boolean;
+    /** O ângulo de abertura da soma por árvore. Padrão 0,5. */
+    openingAngle?: number;
+}): Promise<{ app: Application; body: PairBody; domain: PairDomain }> {
+    const { positions, side } = options;
+    const n = positions.length / 9;
+    const app = await createApp();
+    const oxygen = new Species({ ...WATER.oxygen, radius: 1.5 });
+    const hydrogen = new Species({ ...WATER.hydrogen, radius: 1.5 });
+    const domain = new PairDomain({
+        species: [oxygen, hydrogen],
+        size: [side, side, side],
+        center: [side / 2, side / 2, side / 2],
+        periodic: true,
+        timeStep: options.timeStep,
+        stepsPerFrame: options.stepsPerFrame,
+        skin: 2,
+    });
+    app.world.insert(domain);
+    if (options.electricOnly !== true)
+        app.world.insert(
+            new PairInteraction({
+                a: oxygen,
+                b: oxygen,
+                kind: 'lennardJones',
+                epsilon: WATER.epsilon,
+                sigma: WATER.sigma,
+                cutoff: Math.min(9, side / 2 - 0.01),
+            }),
+        );
+    app.world.insert(
+        new ElectricLongRange({
+            constant: WATER.coulomb,
+            openingAngle: options.openingAngle ?? 0.5,
+        }),
+    );
+    const pairs: number[] = [];
+    const triples: number[] = [];
+    for (let m = 0; m < n; m++) {
+        pairs.push(3 * m, 3 * m + 1, 3 * m, 3 * m + 2);
+        triples.push(3 * m + 1, 3 * m, 3 * m + 2);
+    }
+    const flexible = options.electricOnly !== true;
+    const body = new PairBody({
+        domain,
+        species: Array.from({ length: 3 * n }, (_, i) => (i % 3 === 0 ? oxygen : hydrogen)),
+        positions: wrapInto(positions, side),
+        bonds: {
+            pairs,
+            restLength: WATER.bond,
+            stiffness: flexible ? WATER.bondStiffness : 0,
+            ...(options.rigid === true ? { rigid: true } : {}),
+        },
+        angles: { triples, restAngle: WATER.angle, stiffness: flexible ? WATER.angleStiffness : 0 },
+        exclusionReach: 2,
+    });
+    app.world.insert(body);
+    app.world.insert(new EnergyMeter());
+    await app.whenReady({ timeoutMs: 120_000 });
+    return { app, body, domain };
+}
+
+/** As posições de volta à caixa periódica de lado `side`. */
+function wrapInto(positions: Float64Array, side: number): Float64Array {
+    return positions.map((x) => x - side * Math.floor(x / side));
+}
+
+async function caseAgua(): Promise<void> {
+    const started = performance.now();
+    // O erro do caso periódico (T094): a força elétrica pelas imagens vizinhas contra a soma de Ewald em 64 bits.
+    const small = waterBox(4, 5);
+    const charges = Float64Array.from({ length: small.positions.length / 3 }, (_, i) =>
+        i % 3 === 0 ? WATER.oxygen.charge : WATER.hydrogen.charge,
+    );
+    const wrapped = wrapInto(small.positions, small.side);
+    const exact = ewaldField(
+        wrapped,
+        charges,
+        small.side,
+        Array.from(charges, (_, i) => Math.floor(i / 3)),
+    );
+    for (let i = 0; i < charges.length; i++)
+        for (let k = 0; k < 3; k++) exact[3 * i + k]! *= WATER.coulomb * charges[i]!;
+    const errors: number[] = [];
+    for (const openingAngle of [0.5, 0.3, 0.2, 0]) {
+        const still = await waterScene({
+            ...small,
+            timeStep: 1e-9,
+            stepsPerFrame: 1,
+            electricOnly: true,
+            openingAngle,
+        });
+        await frames(still.app, 4);
+        const forces = await forcesOf(still.app, still.body);
+        const stats = (await still.app.resources.read(still.domain, 'stats')) as {
+            w: ArrayLike<number>;
+        };
+        still.app.dispose();
+        const error = rmsError(forces, exact);
+        errors.push(error);
+        log(
+            `agua: ${charges.length / 3} moléculas numa caixa periódica de ${small.side.toFixed(2)} Å, abertura ${openingAngle} — a força elétrica pelas imagens vizinhas a ${(error * 100).toFixed(2)} % da soma de Ewald de 64 bits; ${(stats.w[PAIR_STAT.treeVisited]! / (2 * charges.length)).toFixed(0)} nós por partícula, ${stats.w[PAIR_STAT.treeCut]} descidas cortadas`,
+        );
+    }
+    // As moléculas neutras ampliam o erro relativo da árvore: a água usa a abertura 0,3.
+    const periodicError = errors[1]!;
+    check(
+        periodicError <= 0.035,
+        `agua: o erro da força elétrica no caso periódico é ${(periodicError * 100).toFixed(2)} % com a abertura 0,3 (limite publicado 3,5 %)`,
+    );
+    // O líquido a 298 K: 216 moléculas, 2 ps com o termostato para derreter a rede e 3 ps de medida.
+    const box = waterBox(6, 9);
+    const STEP_FS = 0.5;
+    const STEPS_PER_FRAME = 20;
+    const { app, body, domain } = await waterScene({
+        ...box,
+        timeStep: STEP_FS * WATER.femtosecond,
+        stepsPerFrame: STEPS_PER_FRAME,
+        openingAngle: 0.3,
+    });
+    app.world.insert(
+        new Thermostat({
+            temperature: 298,
+            // 10 por picossegundo.
+            friction: 10 / (1000 * WATER.femtosecond),
+            boltzmann: WATER.boltzmann,
+        }),
+    );
+    const framesOf = (ps: number): number => Math.round((ps * 1000) / (STEP_FS * STEPS_PER_FRAME));
+    await frames(app, framesOf(2));
+    let bond = 0;
+    let angle = 0;
+    let dipole = 0;
+    let temperature = 0;
+    let moved = 0;
+    const SAMPLES = 30;
+    for (let k = 0; k < SAMPLES; k++) {
+        await frames(app, framesOf(0.1));
+        const g = waterGeometry((await stateOf(app, body)).positions, box.side);
+        bond += g.bond / SAMPLES;
+        angle += g.angle / SAMPLES;
+        dipole += g.dipole / SAMPLES;
+        temperature +=
+            body.temperature((await energyOf(app, body)).kinetic, WATER.boltzmann) / SAMPLES;
+        moved = Math.max(moved, (await statsOf(app, domain)).moved);
+    }
+    const stats = (await app.resources.read(domain, 'stats')) as { w: ArrayLike<number> };
+    app.dispose();
+    const L = WATER.liquid;
+    log(
+        `agua: ${body.count / 3} moléculas, 5 ps em ${((performance.now() - started) / 1000).toFixed(1)} s — ligação O–H ${bond.toFixed(4)} Å (publicado ${L.bond}), ângulo H–O–H ${angle.toFixed(2)}° (publicado ${L.angle}; o do modelo em repouso, 113,24), dipolo ${dipole.toFixed(3)} D (publicado ${L.dipole}; em repouso, 2,19); temperatura ${temperature.toFixed(1)} K; o maior deslocamento num quadro ${moved.toFixed(2)} Å (meia folga 1); ${stats.w[PAIR_STAT.treeCut]} descidas cortadas`,
+    );
+    check(
+        Math.abs(angle - L.angle) <= 1.5,
+        `agua: o ângulo médio a ${(angle - L.angle).toFixed(2)}° do publicado (limite 1,5°)`,
+    );
+    check(
+        Math.abs(dipole - L.dipole) <= 0.08,
+        `agua: o dipolo médio a ${(dipole - L.dipole).toFixed(3)} D do publicado (limite 0,08 D)`,
+    );
+    check(
+        Math.abs(bond - L.bond) <= 0.008,
+        `agua: a ligação média a ${(bond - L.bond).toFixed(4)} Å do publicado (limite 0,008 Å)`,
+    );
+    check(
+        Math.abs(temperature / 298 - 1) <= 0.05,
+        `agua: a temperatura em ${temperature.toFixed(1)} K (alvo 298, limite 5 %)`,
+    );
+    check(
+        moved <= 1 && stats.w[PAIR_STAT.treeCut] === 0,
+        'agua: a folga da grade e o orçamento da árvore bastaram',
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    agua: caseAgua,
     arvore: caseArvore,
     cadeia: caseCadeia,
     paredes: caseParedes,

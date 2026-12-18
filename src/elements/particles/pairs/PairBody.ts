@@ -13,6 +13,7 @@ import {
     PAIR_BOND_RIGID,
     PAIR_EXCLUSION_LIMIT,
     PairAngleSchema,
+    PairBondRangeSchema,
     PairBondSchema,
     PairExclusionSchema,
     PairParticleSchema,
@@ -114,6 +115,7 @@ export interface PairBodyData extends ParticleBodyData {
     angles: ParticleFields;
     torsions: ParticleFields;
     exclusions: ParticleFields;
+    bondRange: Record<string, number>;
 }
 
 /**
@@ -240,7 +242,10 @@ export class PairBody extends ParticleBody<PairBodyData> {
                 multiplicity: fill(torsionCount, (k) => per(t?.multiplicity, k, 1)),
             },
             exclusions: { other: Uint32Array.from(others) },
+            // A faixa das ligações rígidas (T090): o começo (resolvido pela C2) e quantas; as cores, da GPU.
+            bondRange: { first: 0, count: bondCount, colors: 0 },
         };
+        this.rigid = b?.rigid === true ? bondCount : 0;
         // O passo estável das ligações (T082): o período da vibração mais rápida sobre 40, pelas massas e rigidezes.
         let fastest = Infinity;
         const mass = (i: number): number => vel[4 * i + 3]!;
@@ -273,6 +278,9 @@ export class PairBody extends ParticleBody<PairBodyData> {
         readonly torsions: number;
         readonly exclusions: number;
     };
+
+    /** As ligações rígidas do corpo (cada uma tira um grau de liberdade). */
+    readonly rigid: number;
 
     /** O passo estável das ligações do corpo (`Infinity` sem ligação que vibra). */
     readonly stableStep: number;
@@ -317,14 +325,27 @@ export class PairBody extends ParticleBody<PairBodyData> {
             ...link('angles', PairAngleSchema, this.counts.angles, ['i', 'j', 'k']),
             ...link('torsions', PairTorsionSchema, this.counts.torsions, ['i', 'j', 'k', 'l']),
             ...link('exclusions', PairExclusionSchema, this.counts.exclusions, ['other']),
+            ...(this.rigid > 0
+                ? [
+                      {
+                          id: 'bondRange',
+                          role: 'storage-rw',
+                          schema: PairBondRangeSchema,
+                          storage: 'pool',
+                          upload: 'initial',
+                          slotRefs: { first: 'self:bonds' },
+                      } satisfies GPUDescriptor,
+                  ]
+                : []),
         ];
     }
 
     /**
-     * A temperatura do sistema pela energia cinética da série de energia do corpo (T081): T = 2·K / (3·N·k_B). Com
-     * `boltzmann = 1` (unidades reduzidas) a temperatura sai em energia.
+     * A temperatura do sistema pela energia cinética da série de energia do corpo (T081): T = 2·K / (g·k_B), com g os
+     * graus de liberdade — três por partícula menos um por ligação rígida. Com `boltzmann = 1` (unidades reduzidas) a
+     * temperatura sai em energia.
      */
     temperature(kinetic: number, boltzmann: number = BOLTZMANN): number {
-        return (2 * kinetic) / (3 * this.count * boltzmann);
+        return (2 * kinetic) / ((3 * this.count - this.rigid) * boltzmann);
     }
 }

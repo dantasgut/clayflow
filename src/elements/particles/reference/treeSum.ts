@@ -183,3 +183,84 @@ export function treeField(
     }
     return { field, visited: visited / n };
 }
+
+/** A função erro complementar (Abramowitz e Stegun 7.1.26: erro absoluto abaixo de 1,5·10⁻⁷). */
+function erfc(x: number): number {
+    const t = 1 / (1 + 0.3275911 * x);
+    const poly =
+        t
+        * (0.254829592
+            + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return poly * Math.exp(-x * x);
+}
+
+/**
+ * O campo (por unidade da constante de Coulomb) em cada carga de uma caixa cúbica periódica de lado `side`, pela soma
+ * de Ewald (a rede infinita de imagens, com o contorno condutor): a parte de curto alcance pela imagem mais próxima
+ * até meio lado, a de longo alcance no espaço recíproco até `kmax` por eixo. `group[i]` é o grupo da carga (a
+ * molécula): as do mesmo grupo não interagem. A verdade contra a qual a soma pelas imagens vizinhas é medida (T094).
+ */
+export function ewaldField(
+    positions: ArrayLike<number>,
+    charges: ArrayLike<number>,
+    side: number,
+    group: ArrayLike<number>,
+    kmax = 9,
+): Float64Array {
+    const n = charges.length;
+    const alpha = 6.4 / side;
+    const field = new Float64Array(3 * n);
+    const cutoff2 = (side / 2) ** 2;
+    const twoOverRootPi = 2 / Math.sqrt(Math.PI);
+    for (let i = 0; i < n; i++)
+        for (let j = i + 1; j < n; j++) {
+            const r = [0, 1, 2].map((k) => {
+                const d = positions[3 * i + k]! - positions[3 * j + k]!;
+                return d - side * Math.round(d / side);
+            });
+            const d2 = r[0]! * r[0]! + r[1]! * r[1]! + r[2]! * r[2]!;
+            const d = Math.sqrt(d2);
+            const gauss = (twoOverRootPi * alpha * Math.exp(-alpha * alpha * d2)) / d2;
+            let scale: number;
+            if (group[i] === group[j]) {
+                // O par do mesmo grupo: tira a parte dele que a soma recíproca traz.
+                scale = -((1 - erfc(alpha * d)) / (d2 * d) - gauss);
+            } else if (d2 < cutoff2) scale = erfc(alpha * d) / (d2 * d) + gauss;
+            else continue;
+            for (let k = 0; k < 3; k++) {
+                field[3 * i + k]! += charges[j]! * scale * r[k]!;
+                field[3 * j + k]! -= charges[i]! * scale * r[k]!;
+            }
+        }
+    const unit = (2 * Math.PI) / side;
+    const volume = side ** 3;
+    for (let kx = -kmax; kx <= kmax; kx++)
+        for (let ky = -kmax; ky <= kmax; ky++)
+            for (let kz = -kmax; kz <= kmax; kz++) {
+                const m2 = kx * kx + ky * ky + kz * kz;
+                if (m2 === 0 || m2 > kmax * kmax) continue;
+                const k = [kx * unit, ky * unit, kz * unit];
+                const k2 = m2 * unit * unit;
+                let cos = 0;
+                let sin = 0;
+                for (let j = 0; j < n; j++) {
+                    const phase =
+                        k[0]! * positions[3 * j]!
+                        + k[1]! * positions[3 * j + 1]!
+                        + k[2]! * positions[3 * j + 2]!;
+                    cos += charges[j]! * Math.cos(phase);
+                    sin += charges[j]! * Math.sin(phase);
+                }
+                const weight =
+                    ((4 * Math.PI) / volume) * (Math.exp(-k2 / (4 * alpha * alpha)) / k2);
+                for (let i = 0; i < n; i++) {
+                    const phase =
+                        k[0]! * positions[3 * i]!
+                        + k[1]! * positions[3 * i + 1]!
+                        + k[2]! * positions[3 * i + 2]!;
+                    const amount = weight * (Math.sin(phase) * cos - Math.cos(phase) * sin);
+                    for (let c = 0; c < 3; c++) field[3 * i + c]! += amount * k[c]!;
+                }
+            }
+    return field;
+}

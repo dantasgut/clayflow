@@ -15,7 +15,7 @@ export interface ElectricLongRangeValues {
      * grupo, sobre a distância até ele, não passa disto. Menor: mais exato e mais caro. Padrão 0,5.
      */
     readonly openingAngle?: number;
-    /** Os nós da árvore visitados por partícula no máximo (o orçamento da descida). Padrão 4096. */
+    /** Os nós da árvore visitados por partícula em cada descida (uma por imagem da caixa) no máximo. Padrão 4096. */
     readonly budget?: number;
 }
 

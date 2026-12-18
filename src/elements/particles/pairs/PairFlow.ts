@@ -25,6 +25,7 @@ import { wordBuffer } from '../../gpu/compute/schemas';
 import { SpatialHashGrid } from '../../gpu/compute/SpatialHashGrid';
 import { PairTree } from '../../physics/collision/PairTree';
 import { lbvhResources } from '../../gpu/shaders/lbvh';
+import { ConstraintColoring } from '../../physics/flows/ConstraintColoring';
 import { ElectricLongRange } from './ElectricLongRange';
 import { PairDomain } from './PairDomain';
 import { PairInteraction } from './PairInteraction';
@@ -32,6 +33,7 @@ import { pairKey, pairStableStep, pairTable, type PairTerm } from './pairTable';
 import {
     PAIR_STAT,
     PairAngleSchema,
+    PairBondRangeSchema,
     PairBondSchema,
     PairExclusionSchema,
     PairParamsSchema,
@@ -39,8 +41,10 @@ import {
     PairTorsionSchema,
 } from './schemas';
 import {
+    PAIR_COLORING,
     angleForce,
     bondForce,
+    bondRigid,
     pairResources as R,
     pairStep,
     pairTreeBoxes,
@@ -69,6 +73,8 @@ export interface PairSlots extends SlotMap {
     readonly angles: PoolSlot<false>;
     readonly torsions: PoolSlot<false>;
     readonly exclusions: PoolSlot<false>;
+    /** As faixas das ligações rígidas dos corpos. */
+    readonly bondRanges: PoolSlot<false>;
     readonly life: PoolSlot<false>;
     readonly work: WorkSlot<PairWork>;
 }
@@ -133,6 +139,20 @@ const TREE_FORCE: PipelineDescriptor = {
     shader: pairTreeForce,
     entryPoints: ['pair_tree_force_main'],
 };
+/** As ligações rígidas (T090): um grupo de trabalho por faixa, depois das posições e depois das velocidades. */
+const RIGID_THREADS = 256;
+const RIGID_POSITIONS: PipelineDescriptor = {
+    id: 'bond_rigid_positions',
+    role: 'compute',
+    shader: bondRigid,
+    entryPoints: ['bond_rigid_positions_main'],
+};
+const RIGID_VELOCITIES: PipelineDescriptor = {
+    id: 'bond_rigid_velocities',
+    role: 'compute',
+    shader: bondRigid,
+    entryPoints: ['bond_rigid_velocities_main'],
+};
 const TREE_PIPELINES = [TREE_BOXES, MOMENTS_CLEAR, MOMENTS_LEAVES, MOMENTS_CLIMB, TREE_FORCE];
 
 const TORSION: PipelineDescriptor = {
@@ -168,6 +188,8 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         BOND,
         ANGLE,
         TORSION,
+        RIGID_POSITIONS,
+        RIGID_VELOCITIES,
     ];
     protected readonly initialState = 'running' as const;
     protected readonly transitions: FlowTransitions<'running', Ctx>;
@@ -199,6 +221,10 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
     /** A soma por árvore está ligada e os programas dela preparados. */
     private treeOn = false;
     private treePrepared = false;
+    /** A coloração das ligações rígidas (a peça das restrições do motor), refeita quando as faixas ou as ligações mudam. */
+    private readonly coloring: ConstraintColoring;
+    private coloredBonds = -1;
+    private coloredRanges = -1;
     private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
@@ -209,6 +235,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             PairAngleSchema,
             PairTorsionSchema,
             PairExclusionSchema,
+            PairBondRangeSchema,
         ])
             ctx.resources.ensurePool(schema);
         const work = new PairWork();
@@ -224,6 +251,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             angles: slot.pool(PairAngleSchema.name),
             torsions: slot.pool(PairTorsionSchema.name),
             exclusions: slot.pool(PairExclusionSchema.name),
+            bondRanges: slot.pool(PairBondRangeSchema.name),
             life: slot.pool(particleLifeSchema(PairParticleSchema).name),
             work: slot.work(() => work),
         };
@@ -235,6 +263,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         const part: WorkPart = { descriptors: () => this.descriptors() };
         work.use(part);
         this.grid = this.createGrid(1, [1, 1, 1], [0, 0, 0]);
+        this.coloring = new ConstraintColoring(this.work, 'PairFlow', PAIR_COLORING);
         const mark = (): void => {
             this.dirty = true;
         };
@@ -297,6 +326,9 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
     dispatch(frame: Frame, bound: BoundFlow<PairSlots>): void {
         const grid = this.grid;
         if (!this.ready || (bound.slots.time.resource as Time).steps === 0) return;
+        // As ligações rígidas dos corpos que entraram, coloridas e ordenadas por cor (na mudança de topologia).
+        this.coloring.record(frame, bound.pipelines);
+        const rigid = bound.slots.bondRanges.count;
         frame.compute('PairFlow.bin', (pass) => {
             this.run(pass, bound, BIN.id);
         });
@@ -312,9 +344,19 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             this.run(pass, bound, PRIME.id);
             for (let k = 0; k < this.steps; k++) {
                 this.run(pass, bound, MOVE.id);
+                if (rigid > 0)
+                    this.run(pass, bound, RIGID_POSITIONS.id, rigid * RIGID_THREADS, RIGID_THREADS);
                 this.bonded(pass, bound);
                 if (tree !== undefined) this.far(frame, pass, bound, tree);
                 this.run(pass, bound, FORCES.id);
+                if (rigid > 0)
+                    this.run(
+                        pass,
+                        bound,
+                        RIGID_VELOCITIES.id,
+                        rigid * RIGID_THREADS,
+                        RIGID_THREADS,
+                    );
             }
             this.run(pass, bound, CHECK.id);
         });
@@ -368,12 +410,13 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         bound: BoundFlow<PairSlots>,
         id: string,
         count: number = this.count,
+        group: number = WORKGROUP_SIZE.value,
     ): void {
         const p = bound.compute(id);
         pass.marker(id);
         pass.bind.setPipeline(p.spec);
         p.bindTo(pass.bind, { draw: this.offset });
-        pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        pass.dispatch.invocations(count, group);
     }
 
     /** As forças das ligações nas posições do passo, somadas por partícula (os tipos que a cena tem). */
@@ -499,6 +542,17 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             this.treeOn = far !== undefined;
             this.work.work.refresh();
         }
+        // As ligações rígidas: a coloração refeita quando as ligações ou as faixas mudam.
+        if (s.bonds.count !== this.coloredBonds || s.bondRanges.count !== this.coloredRanges) {
+            this.coloredBonds = s.bonds.count;
+            this.coloredRanges = s.bondRanges.count;
+            this.coloring.prepare(
+                c,
+                [s.bondRanges.count === 0 ? 0 : s.bonds.count],
+                count,
+                s.bondRanges.count,
+            );
+        }
         const terms: PairTerm[] = [];
         for (const entry of s.interactions.entries) {
             const interaction = entry.get(PairInteraction);
@@ -581,7 +635,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             flags: [
                 (d.periodic[0] ? 1 : 0) | (d.periodic[1] ? 2 : 0) | (d.periodic[2] ? 4 : 0),
                 thermostat === undefined ? 0 : 1,
-                0,
+                d.rigidIterations,
                 0,
             ],
             thermo: [

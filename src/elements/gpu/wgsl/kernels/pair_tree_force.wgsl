@@ -3,10 +3,11 @@
 // momentos (`pair_tree_moments.wgsl`: carga, dipolo e quadrupolo); o outro é aberto, até as folhas (a partícula, exata).
 // No domínio periódico a descida se repete para as imagens vizinhas da caixa (uma para cada lado, nos eixos
 // periódicos). As partículas ligadas à partícula (as exclusões) são tiradas no fim, pela imagem mais próxima. A força
-// e a metade da energia do par entram na soma por partícula (`pair_push`), que o passo de forças recolhe. A descida
-// tem orçamento de nós por partícula; o que passa dele é contado em `pair_stats`, com os nós visitados.
+// e a metade da energia do par entram na soma por partícula (`pair_push`), que o passo de forças recolhe. No domínio
+// periódico nos três eixos entra o termo do dipolo total da caixa (o contorno condutor). A descida
+// tem orçamento de nós por partícula e por imagem; o que passa dele é contado em `pair_stats`, com os nós visitados.
 // Requer: WORKGROUP_SIZE, ray_common, pair, pair_particles, pair_exclusions, PAIR_EXCLUSION_LIMIT,
-// collision_tree_nodes, pair_moments_read, pair_stats, pair_periodic, pair_min_image, pair_push.
+// collision_tree_nodes, PI, pair_moments_read, pair_stats, pair_periodic, pair_min_image, pair_push.
 
 const PAIR_TREE_STACK: u32 = 64u;
 
@@ -41,7 +42,6 @@ fn pair_tree_force_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     if (me.vel.w <= 0.0 || me.aux.z == 0.0) { return; }
     let theta = pair.tree.y;
     var sum = vec4f(0.0);
-    var budget = pair.tree_ids.y;
     var visited = 0u;
     var stack: array<u32, PAIR_TREE_STACK>;
     // As imagens da caixa: a própria e, nos eixos periódicos, uma para cada lado.
@@ -52,6 +52,8 @@ fn pair_tree_force_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
                 let own = sx == 0 && sy == 0 && sz == 0;
                 // A partícula vista da imagem: deslocada no sentido contrário.
                 let at = me.pos.xyz - vec3f(vec3i(sx, sy, sz)) * pair.box_size.xyz;
+                // O orçamento de nós é de cada descida (uma por imagem).
+                var budget = pair.tree_ids.y;
                 stack[0] = 0u;
                 var top = 1u;
                 while (top > 0u && budget > 0u) {
@@ -83,6 +85,14 @@ fn pair_tree_force_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
         }
     }
     atomicAdd(&pair_stats[PAIR_STAT_TREE_VISITED], visited);
+    // Periódico nos três eixos: a soma pelas imagens de uma caixa depende do dipolo total dela (e ele salta quando uma
+    // partícula dá a volta). O termo do contorno condutor, (4π/3V)·M, leva-a à da rede infinita (a de Ewald) e tira o
+    // salto. O dipolo é o da raiz da árvore.
+    if (reach.x + reach.y + reach.z == 3) {
+        let gain = 4.0 * PI / (3.0 * pair.box_size.x * pair.box_size.y * pair.box_size.z);
+        let total = pair_moments_read[1].xyz;
+        sum += vec4f(gain * total, -gain * dot(total, me.pos.xyz - pair_moments_read[0].xyz));
+    }
     // As ligadas à partícula não interagem pelo par: tiradas pela imagem mais próxima.
     for (var n = 0u; n < min(me.excl_count, PAIR_EXCLUSION_LIMIT); n++) {
         let other = pair_particles[pair_exclusions[me.excl_first + n].other];

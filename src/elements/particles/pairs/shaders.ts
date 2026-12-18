@@ -8,9 +8,10 @@ import {
     type WgslResourceType,
 } from '../../../scene/shaders/WgslResource';
 import { combinePairForces } from '../../extension/combinePairForces';
-import { poolLive } from '../../gpu/compute/shaders';
+import { colorPick, poolLive } from '../../gpu/compute/shaders';
 import { lbvhResources, rayCommon, rayReduce } from '../../gpu/shaders/lbvh';
-import { constants, random } from '../../gpu/shaders/math';
+import { constants, random, xpbd } from '../../gpu/shaders/math';
+import { coloringKernel } from '../../physics/shaders/coloring';
 import { collisionTreeResources } from '../../physics/shaders/collision';
 import { nsTableCell } from '../../gpu/shaders/neighborSearch';
 import angleForceSource from '../../gpu/wgsl/kernels/angle_force.wgsl?raw';
@@ -26,6 +27,7 @@ import pairTreeBoxesSource from '../../gpu/wgsl/kernels/pair_tree_boxes.wgsl?raw
 import pairTreeForceSource from '../../gpu/wgsl/kernels/pair_tree_force.wgsl?raw';
 import pairTreeMomentsSource from '../../gpu/wgsl/kernels/pair_tree_moments.wgsl?raw';
 import pairThermostatSource from '../../gpu/wgsl/kernels/pair_thermostat.wgsl?raw';
+import bondRigidSource from '../../gpu/wgsl/kernels/bond_rigid.wgsl?raw';
 import torsionForceSource from '../../gpu/wgsl/kernels/torsion_force.wgsl?raw';
 import { particleLifeSchema } from '../ParticleLife';
 import { particleLife } from '../shaders';
@@ -33,9 +35,11 @@ import {
     PAIR_BOND_RIGID,
     PAIR_EXCLUSION_LIMIT,
     PAIR_KIND,
+    PAIR_RIGID_COLORS,
     PAIR_SPECIES_LIMIT,
     PAIR_STAT,
     PairAngleSchema,
+    PairBondRangeSchema,
     PairBondSchema,
     PairEntrySchema,
     PairExclusionSchema,
@@ -111,6 +115,12 @@ export const pairResources = Object.freeze({
     /** As ligações (T088): os pools por tipo e os conjuntos de vivos deles. */
     bonds: pool('pair_bonds', 'bonds', 'read_write', { schema: PairBondSchema, array: true }),
     bondLive: pool('pair_bond_live', 'bonds', 'read', u32s, 'live'),
+    /** As faixas das ligações rígidas dos corpos (T090) e os vivos delas. */
+    bondRanges: pool('pair_bond_ranges', 'bondRanges', 'read', {
+        schema: PairBondRangeSchema,
+        array: true,
+    }),
+    bondRangeLive: pool('pair_bond_range_live', 'bondRanges', 'read', u32s, 'live'),
     angles: pool('pair_angles', 'angles', 'read', { schema: PairAngleSchema, array: true }),
     angleLive: pool('pair_angle_live', 'angles', 'read', u32s, 'live'),
     torsions: pool('pair_torsions', 'torsions', 'read', { schema: PairTorsionSchema, array: true }),
@@ -207,6 +217,48 @@ export const bondForce = wgslModule({
     requires: [...bonded, PAIR_BOND_RIGID.module, R.bonds, R.bondLive],
     structs: [PairParticleSchema],
 });
+
+/** As ligações rígidas (T090): a restrição de distância por cor, pela conta do XPBD. */
+export const bondRigid = wgslModule({
+    name: 'bond_rigid',
+    source: bondRigidSource,
+    requires: [
+        poolLive,
+        xpbd,
+        colorPick,
+        R.params,
+        R.particles,
+        pairLife,
+        pairDrift,
+        PAIR_BOND_RIGID.module,
+        R.bonds,
+        R.bondLive,
+        R.bondRanges,
+        R.bondRangeLive,
+    ],
+    structs: [PairParticleSchema, PairBondRangeSchema],
+});
+
+/** A coloração das ligações rígidas dos corpos na GPU (a peça das restrições do motor, spec 045, T074). */
+export const PAIR_COLORING = [
+    {
+        kernel: coloringKernel({
+            key: 'pair_bonds',
+            schema: PairBondSchema,
+            records: { slot: 'bonds' },
+            nodes: ['i', 'j'],
+            color: 'color',
+            rangeSchema: PairBondRangeSchema,
+            ranges: { slot: 'bondRanges' },
+            first: 'first',
+            count: 'count',
+            colors: 'colors',
+            filter: 'true',
+            maxColors: PAIR_RIGID_COLORS,
+        }),
+        schema: PairBondSchema,
+    },
+];
 
 /** As ligações de ângulo como força (T089). */
 export const angleForce = wgslModule({
@@ -329,6 +381,7 @@ export const pairTreeForce = wgslModule({
         R.stats,
         R.momentsRead,
         collisionTreeResources.nodes,
+        constants,
         pairDrift,
         pairBonded,
     ],

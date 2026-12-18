@@ -44,7 +44,7 @@ export const PairEntrySchema = new StructSchema('PairEntry', {
  * Parâmetros do passo dos pares (uniform): `box_min` = o canto mínimo do domínio e o lado da célula da grade (w);
  * `box_size` = as medidas dele e o passo de tempo (w); `grid` = as células por eixo e as partículas (w); `table` = as
  * células por eixo da tabela da grade e as espécies (w); `flags` = (os eixos periódicos em bits, o termostato ligado,
- * 0, 0); `thermo` = (o fator de atrito do passo e^(−γ·dt), k_B·T alvo, a folga da grade, 0); `tree` = (a constante de
+ * as iterações das ligações rígidas, 0); `thermo` = (o fator de atrito do passo e^(−γ·dt), k_B·T alvo, a folga da grade, 0); `tree` = (a constante de
  * Coulomb da soma por árvore, o ângulo de abertura, 0, 0); `tree_ids` = (a soma por árvore ligada, o orçamento de nós
  * por partícula, 0, 0).
  */
@@ -121,6 +121,20 @@ export const PairTorsionSchema = new StructSchema('PairTorsion', {
     multiplicity: FieldType.f32,
     _pad0: FieldType.f32,
 });
+
+/**
+ * A faixa das ligações rígidas de um corpo (spec 047, T090): o começo delas no pool `PairBond`, quantas, e as cores
+ * (escritas pela coloração na GPU, que as ordena por cor).
+ */
+export const PairBondRangeSchema = new StructSchema('PairBondRange', {
+    first: FieldType.u32,
+    count: FieldType.u32,
+    colors: FieldType.u32,
+    _pad0: FieldType.u32,
+});
+
+/** O teto das cores das ligações rígidas de um corpo (`PAIR_RIGID_COLORS`, `bond_rigid.wgsl`). */
+export const PAIR_RIGID_COLORS = 16;
 
 /** Uma exclusão (spec 047, T091): o slot da outra partícula, na lista da partícula que a exclui. */
 export const PairExclusionSchema = new StructSchema('PairExclusion', {
