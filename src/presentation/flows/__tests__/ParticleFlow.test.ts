@@ -13,6 +13,7 @@ import { ParticleBillboardMaterial } from '../../../elements/material/ParticleBi
 import { ParticleTransparentMaterial } from '../../../elements/material/ParticleTransparentMaterial';
 import { ParticleMeshMaterial } from '../../../elements/material/ParticleMeshMaterial';
 import { BoxGeometry } from '../../../elements/geometry/BoxGeometry';
+import { ParticleTrailMaterial } from '../../../elements/material/ParticleTrailMaterial';
 import { MaterialFunction } from '../../../elements/extension/MaterialFunction';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { ParticleSystem } from '../../../elements/particles/ParticleSystem';
@@ -325,5 +326,38 @@ describe('ParticleFlow (spec 008)', () => {
         const material = new ParticleMeshMaterial({ geometry: cube });
         expect(material.data.bound).toBeCloseTo(Math.sqrt(3) / 2, 6);
         expect(material.particleDraw.geometry).toBe(cube);
+    });
+
+    it('o rastro: o histórico gravado a cada quadro antes do desenho, com os pontos do material no shader (spec 047, T041)', async () => {
+        const s = await scene();
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64 }).add(new ParticleTrailMaterial({ points: 8 })),
+        );
+        for (let k = 0; k < 8; k++) {
+            s.step();
+            for (let i = 0; i < 30; i++) await Promise.resolve();
+        }
+        const pipelines: string[] = [];
+        for (let k = 0; k < 4; k++) {
+            const passes = s.step();
+            for (let i = 0; i < 30; i++) await Promise.resolve();
+            // O histórico é gravado antes do desenho, uma vez por quadro.
+            expect(s.computes().filter((l) => l === 'ParticleTrails.update')).toHaveLength(1);
+            const draws = passes
+                .filter((p) => p.label === 'ParticleFlow')
+                .flatMap((p) => p.vertexDraws);
+            expect(draws).toHaveLength(1);
+            const text = JSON.stringify(draws[0]!.pipeline);
+            expect(text).toContain('ParticleTrailMaterial');
+            // Os pontos do material são a constante do shader.
+            expect(text).toContain('"TRAIL_POINTS":8');
+            pipelines.push(
+                (draws[0]!.pipeline as unknown as { discriminator: string }).discriminator,
+            );
+        }
+        // O desenho usa um dos dois pipelines do corpo (um por fatia). A alternância das fatias a cada quadro é da C2
+        // e é conferida na GPU (o caso `rastro` do smoke `particleEffects`: sem ela a fita não teria comprimento).
+        expect(new Set(pipelines).size).toBeLessThanOrEqual(2);
+        for (const id of pipelines) expect(id).toContain('particle_trail:');
     });
 });

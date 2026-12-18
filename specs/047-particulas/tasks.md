@@ -241,13 +241,22 @@ luz e a sombra da cena.
       `particleEffects`: o cubo de frente com 37 px (esperado 36,1), o girado de 45° com 45 px (esperado 43,7), a
       face de frente para a luz mais clara. A ordem do quadro ganhou a dependência `SurfaceFlow → ParticleFlow` pelos
       índices das geometrias (a referência `frame-graph-diagnosis.json` regravada: só essa linha)
-- [ ] T041 [US2] O rastro: `src/elements/material/ParticleTrailMaterial.ts`; o histórico de posições por partícula no
+- [x] T041 [US2] O rastro: `src/elements/material/ParticleTrailMaterial.ts`; o histórico de posições por partícula no
       canal temporal (`src/scene/systems/TemporalChannel.ts`); a fita em `src/elements/gpu/wgsl/particle_trail.wgsl`,
       sem quebras na travessia de bloco e no nascimento
+      Feito: o histórico é uma série de duas fatias no trabalho do `ParticleFlow` (`ParticleTrails`: por partícula o
+      bloco, o relógio e os pontos), a fatia de cada quadro sai da anterior num kernel — um ponto novo a cada
+      duração ÷ (pontos − 1) de tempo simulado, os pontos levados ao bloco novo na travessia, tudo na posição de agora
+      no nascimento e quando a fatia anterior não vale; cada fatia tem o seu par de pipelines do desenho. Caso `rastro`
+      do `particleEffects`, na origem e atravessando a fronteira de bloco a 10⁷ m, com a partícula que morre e
+      renasce no mesmo slot: a cabeça a 1 px, a fita com 50 px (esperado 51,5), 10 px na cabeça e 2 na ponta
 - [ ] T042 [US2] Luz e sombra da cena nos quatro materiais novos: a presença nos mapas de sombra
       (`src/presentation/flows/ShadowFlow.ts`) e na estrutura de raios (`src/elements/raytrace/RaySceneFlow.ts`)
-- [ ] T043 [P] Testes de unidade: `src/presentation/flows/__tests__/ParticleFlow.test.ts` e `bindingCounts.test.ts`
+- [x] T043 [P] Testes de unidade: `src/presentation/flows/__tests__/ParticleFlow.test.ts` e `bindingCounts.test.ts`
       ajustados; os esquemas dos quatro materiais em `src/elements/material/__tests__/`
+      Feito: seis casos novos no `ParticleFlow.test.ts` (cartão, transparente, ponderada, malha, rastro) e os
+      materiais em `ParticleBillboardMaterial.test.ts` e `particleMaterials.test.ts`; o `bindingCounts.test.ts` passa
+      sem ajuste (nenhum estágio padrão ganhou ligação)
 - [ ] T044 [US2] Os casos da parte 2 no `src/__smokes__/particleEffects.ts`: cor e tamanho pela idade, cartão,
       transparência vista de dois ângulos opostos, malha instanciada, rastro com a partícula em movimento, sombra das
       partículas no chão

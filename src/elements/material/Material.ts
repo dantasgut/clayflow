@@ -39,6 +39,12 @@ export interface ParticleDraw {
      * índice dela, uma instância por partícula. Sem ela, um quadrado por partícula (o sprite, o cartão).
      */
     readonly geometry?: Geometry;
+    /**
+     * O rastro (spec 047, T041): o desenho lê o histórico de posições de cada partícula (`points` pontos, um a cada
+     * `interval()` segundos de tempo simulado), que o estágio guarda de um quadro ao outro, e desenha `points − 1`
+     * trechos de fita por partícula.
+     */
+    readonly trail?: { readonly points: number; readonly interval: () => number };
 }
 
 /**

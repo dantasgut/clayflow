@@ -58,6 +58,7 @@ import {
     particleDrawResource,
     particleListResource,
     particlePoolResource,
+    particleTrailResource,
 } from '../../elements/material/renderResources';
 import { ParticleDrawParamsSchema } from '../../elements/material/forwardSchemas';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
@@ -74,6 +75,7 @@ import { FrameTargets } from '../app/FrameTargets';
 import { DRAW_CULL_HZB, DRAW_CULL_STATS } from './DrawCulling';
 import { ForwardWorkSchema } from './renderSchemas';
 import { ParticleCulling } from './ParticleCulling';
+import { ParticleTrails } from './ParticleTrails';
 import { particleWeightedComposite, particleWeightedResources } from './shaders';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { WorkPart } from '../../scene/flows/FlowWork';
@@ -217,6 +219,11 @@ interface DrawnBody {
     readonly motion: string | undefined;
     /** Pipeline da mistura ponderada (spec 047, T038: o transparente além do orçamento da ordenação), ou `undefined`. */
     readonly weighted: string | undefined;
+    /**
+     * Os pipelines da outra fatia do histórico do rastro (spec 047, T041: a série tem duas fatias que se alternam a
+     * cada quadro; `pipeline` e `motion` leem a primeira, estes a segunda), ou `undefined` sem rastro.
+     */
+    readonly other: { readonly pipeline: string; readonly motion: string | undefined } | undefined;
     /** O módulo do desenho do layout dos atributos do corpo (a cor e o raio de cada partícula; spec 047, T035). */
     readonly look: WgslModule;
     /** O desenho do material do corpo (o sprite, o cartão; spec 047, T037). */
@@ -245,6 +252,8 @@ interface DrawnBody {
  * adaptador do forward (o fechamento do grafo em cada pixel), com o slot dos parâmetros dela na região do corpo.
  * O material de malha (`ParticleDraw.geometry`, T040) desenha uma cópia da malha dele por partícula: o mesmo desenho
  * indireto, indexado, com os buffers de vértice e de índice da geometria e uma instância por partícula da lista.
+ * O material de rastro (`ParticleDraw.trail`, T041) desenha uma fita por partícula pelo histórico de posições dela, que
+ * `ParticleTrails` guarda numa série de duas fatias e atualiza a cada quadro; cada fatia tem o seu par de pipelines.
  * O material transparente (`ParticleDraw.transparent`, T038) é desenhado depois dos opacos, misturado pela opacidade,
  * sem escrever profundidade nem movimento, com a lista do corpo ordenada de trás para a frente pelo descarte. A
  * ordenação tem orçamento por quadro (`FrameTargets.particleSortBudget`): os corpos transparentes que não cabem nele
@@ -311,6 +320,10 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     /** Os alvos da mistura ponderada, o pipeline da composição e as vistas ligadas a ele. */
     private readonly weightedTargets = new WeightedTargets();
     private composite: string | undefined;
+    /** O histórico de posições dos corpos de material de rastro (spec 047, T041). */
+    private readonly trails: ParticleTrails;
+    /** A fatia do histórico gravada neste quadro em cada corpo de rastro (qual dos dois pipelines desenha). */
+    private readonly trailSlice = new Map<EntityId, 0 | 1>();
     /** Os buffers de vértice e de índice da malha de cada corpo de material de malha (spec 047, T040). */
     private readonly meshes = new Map<
         EntityId,
@@ -335,6 +348,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         });
         this.draws.reserve(1);
         this.culling = new ParticleCulling(this.work);
+        this.trails = new ParticleTrails(this.work);
         work.use(this.weightedTargets);
         const mark = (): void => {
             this.cullDirty = true;
@@ -427,7 +441,14 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         if (this.order.length === 0) return;
         const hzb = bound.slots.hzb?.fresh === true && bound.slots.cullStats?.fresh === true;
         const args = new Map<EntityId, IndirectBufferSpec>();
+        this.trailSlice.clear();
         for (const drawn of this.order) {
+            // O rastro (spec 047, T041): a fatia deste quadro do histórico; sem ela, o corpo não desenha.
+            if (drawn.other !== undefined) {
+                const slice = this.trails.record(frame, drawn.entity, drawn.body.count);
+                if (slice === undefined) continue;
+                this.trailSlice.set(drawn.entity, slice);
+            }
             const a = this.culling.record(frame, drawn.entity, drawn.body.count, hzb);
             if (a !== undefined) args.set(drawn.entity, a);
         }
@@ -446,7 +467,11 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         };
         frame.render(renderTarget, 'ParticleFlow', (pass) => {
             this.recordBodies(pass, bound, args, (drawn) =>
-                this.beyond.has(drawn.entity) ? undefined : drawn.pipeline,
+                this.beyond.has(drawn.entity)
+                    ? undefined
+                    : this.trailSlice.get(drawn.entity) === 1
+                      ? drawn.other?.pipeline
+                      : drawn.pipeline,
             );
         });
         this.dispatchWeighted(frame, bound, args);
@@ -466,7 +491,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             },
             'ParticleFlow.motion',
             (pass) => {
-                this.recordBodies(pass, bound, args, (drawn) => drawn.motion);
+                this.recordBodies(pass, bound, args, (drawn) =>
+                    this.trailSlice.get(drawn.entity) === 1 ? drawn.other?.motion : drawn.motion,
+                );
             },
         );
     }
@@ -595,6 +622,10 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 ctx.release(drawn.pipeline);
                 if (drawn.motion !== undefined) ctx.release(drawn.motion);
                 if (drawn.weighted !== undefined) ctx.release(drawn.weighted);
+                if (drawn.other !== undefined) {
+                    ctx.release(drawn.other.pipeline);
+                    if (drawn.other.motion !== undefined) ctx.release(drawn.other.motion);
+                }
             }
             this.beyond.delete(id);
             this.meshes.delete(id);
@@ -678,7 +709,12 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         look: WgslModule,
         draw: ParticleDraw,
         fn: MaterialFunction | undefined,
-    ): { pipeline: string; motion: string | undefined; weighted: string | undefined } {
+    ): {
+        pipeline: string;
+        motion: string | undefined;
+        weighted: string | undefined;
+        other: { pipeline: string; motion: string | undefined } | undefined;
+    } {
         const id = `${draw.name}:${poolKey}:${entity}${fn === undefined ? '' : `|material:${fn.module.name}`}`;
         const base = draw.shader(look);
         const samples = ctx.bound.slots.target.sampleCount;
@@ -700,7 +736,10 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
             entryPoints: ['vs_main', 'fs_main'],
             // Lobos do fechamento (spec 011): os da função, ou difuso, especular e emissão.
-            constants: { CLOSURE_LOBES: fn?.lobeMask ?? PARAMS_LOBES },
+            constants: {
+                CLOSURE_LOBES: fn?.lobeMask ?? PARAMS_LOBES,
+                ...(draw.trail === undefined ? {} : { TRAIL_POINTS: draw.trail.points }),
+            },
             topology: 'triangle-list',
             // A malha por partícula lê o buffer de vértices dela (posição, normal, uv) e esconde as faces de trás.
             cullMode: draw.geometry === undefined ? 'none' : 'back',
@@ -735,8 +774,22 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                     { format: REVEAL_FORMAT, blend: REVEAL_BLEND },
                 ],
             });
+        // O rastro: os mesmos pipelines ligados à outra fatia do histórico.
+        const other =
+            draw.trail === undefined
+                ? undefined
+                : {
+                      pipeline: `${id}:b`,
+                      motion: motionId === undefined ? undefined : `${motionId}:b`,
+                  };
+        if (other !== undefined)
+            for (const d of [...descriptors]) {
+                const twin =
+                    d.id === id ? other.pipeline : d.id === motionId ? other.motion : undefined;
+                if (twin !== undefined) descriptors.push({ ...d, id: twin });
+            }
         this.pending.set(entity, descriptors);
-        return { pipeline: id, motion: motionId, weighted: weightedId };
+        return { pipeline: id, motion: motionId, weighted: weightedId, other };
     }
 
     /**
@@ -784,11 +837,22 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 look: drawn.look,
                 bounds: drawn.draw.bounds,
                 sorted: drawn.draw.transparent && !this.beyond.has(drawn.entity),
-                perInstance: geometry?.indexCount ?? 6,
+                // A malha: os índices dela; o rastro: dois triângulos por trecho; senão, o quadrado.
+                perInstance:
+                    geometry?.indexCount
+                    ?? (drawn.draw.trail === undefined ? 6 : (drawn.draw.trail.points - 1) * 6),
             });
         }
         // O que mudou ou ainda falta (uma lista realocada pela C2 depois desta chamada) é conferido no quadro seguinte.
         if (this.culling.sync(inputs) || inputs.length !== this.order.length) this.cullDirty = true;
+        // O histórico de posições dos corpos de rastro (spec 047, T041), com as mesmas palavras do corpo.
+        const trailed = [];
+        for (const input of inputs) {
+            const trail = this.bodies.get(input.entity)?.draw.trail;
+            if (trail !== undefined)
+                trailed.push({ ...input, points: trail.points, interval: trail.interval() });
+        }
+        if (this.trails.sync(trailed)) this.cullDirty = true;
         for (const input of inputs) {
             const drawn = this.bodies.get(input.entity)!;
             const list = this.culling.list(input.entity);
@@ -796,13 +860,33 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 this.cullDirty = true;
                 continue;
             }
-            const key = `${this.idOf(input.pool)}:${this.idOf(list)}`;
+            // As duas fatias do histórico do rastro: cada par de pipelines lê uma.
+            const slices = drawn.other === undefined ? undefined : this.trails.slices(input.entity);
+            if (drawn.other !== undefined && slices === undefined) {
+                this.cullDirty = true;
+                continue;
+            }
+            const key = [input.pool, list, ...(slices ?? [])].map((o) => this.idOf(o)).join(':');
             if (this.boundSources.get(input.entity) === key) continue;
             const sources = new Map<BindingKey, BindingSource>();
-            for (const id of [drawn.pipeline, drawn.motion, drawn.weighted]) {
+            for (const id of [
+                drawn.pipeline,
+                drawn.motion,
+                drawn.weighted,
+                drawn.other?.pipeline,
+                drawn.other?.motion,
+            ]) {
                 if (id === undefined) continue;
                 sources.set({ pipeline: id, resource: particlePoolResource }, input.pool);
                 sources.set({ pipeline: id, resource: particleListResource }, list);
+            }
+            if (slices !== undefined && drawn.other !== undefined) {
+                for (const id of [drawn.pipeline, drawn.motion])
+                    if (id !== undefined)
+                        sources.set({ pipeline: id, resource: particleTrailResource }, slices[0]);
+                for (const id of [drawn.other.pipeline, drawn.other.motion])
+                    if (id !== undefined)
+                        sources.set({ pipeline: id, resource: particleTrailResource }, slices[1]);
             }
             ctx.bind(sources);
             this.boundSources.set(input.entity, key);

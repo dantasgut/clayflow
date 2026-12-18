@@ -8,6 +8,11 @@ export {
 } from './ParticleBillboardMaterial';
 export { ParticleTransparentMaterial } from './ParticleTransparentMaterial';
 export { ParticleMeshMaterial, type ParticleMeshMaterialOptions } from './ParticleMeshMaterial';
+export {
+    ParticleTrailMaterial,
+    type ParticleTrailMaterialData,
+    type ParticleTrailMaterialOptions,
+} from './ParticleTrailMaterial';
 export type { ParticleDraw } from './Material';
 export {
     DiffuseMaterial,

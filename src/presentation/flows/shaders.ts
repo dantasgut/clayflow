@@ -25,6 +25,7 @@ import drawCullSource from './draw_cull.wgsl?raw';
 import cullTestSource from './cull_test.wgsl?raw';
 import particleCullSource from './particle_cull.wgsl?raw';
 import particleDepthKeysSource from './particle_depth_keys.wgsl?raw';
+import particleTrailUpdateSource from './particle_trail_update.wgsl?raw';
 import particleWeightedCompositeSource from './particle_weighted_composite.wgsl?raw';
 import drawCullBoundsSource from './draw_cull_bounds.wgsl?raw';
 import drawCullHzbSingleSource from './draw_cull_hzb_single.wgsl?raw';
@@ -692,6 +693,47 @@ export const fullscreen = wgslModule({
     name: 'fullscreen',
     source: fullscreenSource,
     requires: [viewSpace],
+});
+
+/** Recursos do histórico de posições dos rastros (spec 047, T041), privados da parte do trabalho que o grava. */
+export const particleTrailUpdateResources = {
+    /** O corpo (palavras: primeiro slot, stride, `pos`, bloco, vida, recomeço, intervalo). */
+    body: privateStorage('pt_body', 'read', 'u32'),
+    /** A vida das partículas do corpo (o pool `ParticleLife` dele, em palavras). */
+    life: privateStorage('pt_life', 'read', 'u32'),
+    /** A fatia anterior da série. */
+    previous: wgslResource({
+        name: 'pt_prev',
+        binding: { storage: 'read' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A fatia deste quadro. */
+    out: wgslResource({
+        name: 'pt_out',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+} as const;
+
+/** O kernel que grava a fatia nova do histórico de posições (`particle_trail_update.wgsl`). */
+export const particleTrailUpdate = wgslModule({
+    name: 'particle_trail_update',
+    source: particleTrailUpdateSource,
+    requires: [
+        positionBlock,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        timeResource,
+        particlePoolResource,
+        particleTrailUpdateResources.body,
+        particleTrailUpdateResources.life,
+        particleTrailUpdateResources.previous,
+        particleTrailUpdateResources.out,
+    ],
 });
 
 /** Os alvos da mistura ponderada das partículas transparentes (spec 047, T038), privados do `ParticleFlow`. */

@@ -63,6 +63,11 @@
 //     girada de 45° em torno de y pelo atributo `rotation`: na imagem (com 4 amostras por pixel), a largura da primeira
 //     é a do cubo visto fora do eixo (a face da frente e a lateral) e a da segunda a da diagonal dele (± 3 px), e a face de frente para a luz é mais
 //     clara que as duas faces a 45° da segunda;
+//   - rastro (T041, T044): uma partícula a 1 m/s em +x com o material de rastro (0,5 s de duração), que vive 0,8 s e
+//     renasce no mesmo slot, no ponto de partida: na imagem (com 4 amostras por pixel), a fita vai da cabeça (a posição
+//     pela idade lida da GPU, ± 4 px) até onde a partícula estava 0,5 s antes — ou até o nascimento, se é mais nova
+//     (± 6 px: um intervalo entre pontos) —, tem a largura do material na cabeça (± 3 px) e afina para a ponta; nada é
+//     desenhado à frente da cabeça (o renascimento não risca do lugar onde a anterior morreu);
 //   - transparencia (T038, T044): dois cartões transparentes (opacidade 0,5) do mesmo sistema que se sobrepõem — o
 //     vermelho nasce primeiro e fica 0,4 m à frente do azul (em +z) —, vistos de frente (+z) e de trás (−z): na
 //     sobreposição, o da frente na vista domina (de frente o vermelho passa do azul; de trás, o azul do vermelho), e
@@ -80,6 +85,7 @@ import {
     MaterialFunction,
     ParticleBillboardMaterial,
     ParticleMeshMaterial,
+    ParticleTrailMaterial,
     BoxGeometry,
     ParticleTransparentMaterial,
     createScene,
@@ -269,6 +275,17 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
     p.life = 1000.0;
     p.color = vec4f(1.0);
     emitted_attributes.rotation = 0.7853982 * f32(i);
+    return p;
+}`;
+
+/** A partícula do caso `rastro`: nasce em x = −1 a 1 m/s em +x. */
+const EMIT_RUNNER = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    p.position = vec3f(-1.0, 0.0, 0.0);
+    p.velocity = vec3f(1.0, 0.0, 0.0);
+    p.life = 0.8;
+    p.color = vec4f(1.0);
     return p;
 }`;
 
@@ -1665,6 +1682,127 @@ const cases: Record<string, () => Promise<void>> = {
         );
         app.dispose();
     },
+    async rastro() {
+        // Na origem e a 10⁷ m dela, com a partícula nascendo 0,25 m antes da fronteira do bloco 9766 (10 000 384 m) e
+        // atravessando-a: a fita não quebra na travessia.
+        await trailRun('na origem', 0);
+        await trailRun('na fronteira de bloco', 9766 * 1024 + 0.75);
+    },
+};
+
+/** O caso `rastro` com a cena em torno de `x0` (a partícula nasce em `x0 − 1` e anda em +x). */
+async function trailRun(where: string, x0: number): Promise<void> {
+    {
+        const SIZE = 256;
+        const app = await createApp(0, SIZE, true);
+        const distance = 3;
+        const fov = Math.PI / 4;
+        const half = 0.05;
+        const duration = 0.5;
+        app.world.insert(
+            new Camera({ fov, aspect: 1, aspectMode: 'fixed', near: 0.05, far: 20 }).add(
+                new Transform({
+                    position: [x0, 0, distance, 1],
+                    rotation: Transform.lookRotation([0, 0, distance], [0, 0, 0]),
+                }),
+            ),
+        );
+        app.world.insert(
+            new DirectionalLight({ direction: [0, 0, -1, 0], color: [1, 1, 1, 1], intensity: 3 }),
+        );
+        const s = new ParticleSystem({ capacity: 1, whenFull: 'wait', collision: false });
+        app.world.insert(
+            s
+                .add(
+                    new ParticleTrailMaterial({
+                        color: [1, 0.3, 0.1, 1],
+                        radius: half,
+                        duration,
+                        emission: 2,
+                    }),
+                )
+                .add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({ target: s, rate: 1, lifetime: 0.8 })
+                .add(new Transform({ position: [x0, 0, 0, 1] }))
+                .add(new EmitFunction({ code: EMIT_RUNNER })),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        const scale = SIZE / (2 * distance * Math.tan(fov / 2));
+        const sky: number[] = [];
+        const trail = (r: number, g: number, b: number): boolean =>
+            Math.abs(r - sky[0]!) + Math.abs(g - sky[1]!) + Math.abs(b - sky[2]!) > 24;
+        /** Anda `steps` passos e mede a fita: a caixa, a idade da partícula e a altura perto da cabeça e da ponta. */
+        const measure = async (steps: number) => {
+            for (let k = 0; k < steps; k++) {
+                app.step(DT);
+                await new Promise((r) => setTimeout(r, 4));
+            }
+            const life = (await app.resources.read(s, 'life')) as {
+                age: number[];
+                flags: number[];
+            };
+            // O quadro é lido no mesmo turno em que foi apresentado (mais um passo: a idade anda `DT`).
+            app.step(DT);
+            const image = capture(app.canvas as HTMLCanvasElement);
+            if (sky.length === 0) sky.push(image.data[0]!, image.data[1]!, image.data[2]!);
+            const box = boxOf(image, 0, SIZE, trail);
+            const column = (x: number): number => {
+                let n = 0;
+                for (let y = 0; y < SIZE; y++) {
+                    const k = (y * SIZE + x) * 4;
+                    if (trail(image.data[k]!, image.data[k + 1]!, image.data[k + 2]!)) n++;
+                }
+                return n;
+            };
+            return {
+                alive: (life.flags[0]! & PARTICLE_LIFE_FLAG.alive) !== 0,
+                age: life.age[0]! + DT,
+                box,
+                head: column(box.right - 2),
+                tail: column(box.left + 4),
+            };
+        };
+        // A primeira partícula nasce em 1 s; a segunda, em 2 s (a primeira morreu aos 1,8 s, em x = −0,2).
+        const out: string[] = [];
+        for (const [name, steps] of [
+            ['a primeira', 100],
+            ['a renascida', 50],
+        ] as const) {
+            const m = await measure(steps);
+            check(m.alive, `rastro ${where}: ${name} não está viva`);
+            const head = SIZE / 2 + (-1 + m.age) * scale;
+            const length = Math.min(m.age, duration) * scale;
+            const width = m.box.right - m.box.left + 1;
+            out.push(
+                `${name} (${m.age.toFixed(2)} s): a cabeça em ${m.box.right} px (esperado ${head.toFixed(1)}), a fita com ${width} px (esperado ${length.toFixed(1)}), ${m.head} px de altura na cabeça (esperado ${(2 * half * scale).toFixed(1)}) e ${m.tail} na ponta`,
+            );
+            check(m.box.count > 0, `rastro ${where}: ${name} sem fita`);
+            // À frente da cabeça não há nada: o renascimento não risca do lugar onde a anterior morreu.
+            check(
+                Math.abs(m.box.right - head) <= 4,
+                `rastro ${where}: ${name} com a cabeça em ${m.box.right} px ≠ ${head.toFixed(1)}`,
+            );
+            check(
+                Math.abs(width - length) <= 6,
+                `rastro ${where}: ${name} com ${width} px de fita ≠ ${length.toFixed(1)}`,
+            );
+            check(
+                Math.abs(m.head - 2 * half * scale) <= 3,
+                `rastro ${where}: ${name} com ${m.head} px de altura na cabeça ≠ ${(2 * half * scale).toFixed(1)}`,
+            );
+            check(
+                m.tail < m.head - 3,
+                `rastro ${where}: ${name} não afina (${m.tail} px na ponta)`,
+            );
+        }
+        log(`rastro ${where}: ${out.join('; ')}`);
+        app.dispose();
+    }
+}
+
+const moreCases: Record<string, () => Promise<void>> = {
     async transparencia() {
         const front = await overlapOf(1);
         const back = await overlapOf(-1);
@@ -1725,7 +1863,7 @@ const cases: Record<string, () => Promise<void>> = {
 };
 
 async function main(): Promise<void> {
-    for (const [name, run] of Object.entries(cases)) {
+    for (const [name, run] of Object.entries({ ...cases, ...moreCases })) {
         if (only !== null && !only.split('.').includes(name)) continue;
         await run();
     }
