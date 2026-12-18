@@ -44,6 +44,7 @@ import { AreaShadowFlow } from './AreaShadowFlow';
 import { areaShadowsByEvent } from '../../elements/lighting/areaShadow/areaShadowsByEvent';
 import { rayShadowsByEvent } from '../../elements/lighting/rayShadow/rayShadowsByEvent';
 import { EmitterFlow } from '../../elements/particles/EmitterFlow';
+import { ParticleDepositFlow } from '../../elements/particles/deposit/ParticleDepositFlow';
 import { DiffuseFlow } from '../../elements/particles/DiffuseFlow';
 import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
 import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
@@ -743,6 +744,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // Emissores de partículas na GPU (spec 009).
     const emitterRegistration = flows.register((ctx) => new EmitterFlow(ctx), {
         type: 'emitters',
+        phase: 'physics',
+    });
+    // O depósito das partículas nos volumes de névoa (spec 047, T049): depois do passo delas, antes de a névoa ler.
+    flows.register((ctx) => new ParticleDepositFlow(ctx), {
+        type: 'particleDeposit',
         phase: 'physics',
     });
     // Partículas secundárias dos fluidos (spec 010: spray, espuma, bolhas).

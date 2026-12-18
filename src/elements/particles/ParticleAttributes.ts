@@ -57,7 +57,8 @@ export interface ParticleAttributeLayout {
      *
      * - `particle_look_color(slot, cor)` — a cor da partícula: o atributo `color`, ou `cor` (a do registro dela) sem ele;
      * - `particle_look_radius(slot, raio)` — o raio em metros: o atributo `size` se positivo, ou `raio` (o do material);
-     * - `particle_look_rotation(slot)` — o giro em radianos em torno do eixo da vista: o atributo `rotation`, ou 0.
+     * - `particle_look_rotation(slot)` — o giro em radianos em torno do eixo da vista: o atributo `rotation`, ou 0;
+     * - `particle_look_temperature(slot, kelvin)` — a temperatura (K): o atributo `temperature`, ou `kelvin` sem ele.
      */
     readonly look: WgslModule;
 }
@@ -176,6 +177,10 @@ fn particle_look_radius(slot: u32, radius: f32) -> f32 {
 fn particle_look_rotation(slot: u32) -> f32 {
     return 0.0;
 }
+
+fn particle_look_temperature(slot: u32, kelvin: f32) -> f32 {
+    return kelvin;
+}
 `,
     });
 }
@@ -190,7 +195,8 @@ function lookOf(
     const color = fields.color === 'vec4f';
     const size = fields.size === 'f32';
     const rotation = fields.rotation === 'f32';
-    if (!color && !size && !rotation) return none;
+    const temperature = fields.temperature === 'f32';
+    if (!color && !size && !rotation && !temperature) return none;
     const reader = poolArenaReader({
         name: 'particle_look',
         pool: schema.name,
@@ -210,6 +216,10 @@ fn particle_look_radius(slot: u32, radius: f32) -> f32 {
 
 fn particle_look_rotation(slot: u32) -> f32 {
     return ${rotation ? 'particle_look[slot].rotation' : '0.0'};
+}
+
+fn particle_look_temperature(slot: u32, kelvin: f32) -> f32 {
+    return ${temperature ? 'particle_look[slot].temperature' : 'kelvin'};
 }
 `,
         requires: [reader],

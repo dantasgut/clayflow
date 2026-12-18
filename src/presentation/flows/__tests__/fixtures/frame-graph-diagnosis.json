@@ -32,6 +32,7 @@
     "lightState",
     "parametricSurface",
     "particleContact",
+    "particleDeposit",
     "particles",
     "pbrTables",
     "post",
@@ -64,6 +65,7 @@
   "missing": [],
   "order": {
     "drawingScene": [
+      "ParticleDepositFlow",
       "CollisionSceneFlow",
       "CollisionIndexFlow",
       "SpatialQueryFlow",
@@ -110,6 +112,7 @@
       "UIFlow"
     ],
     "physicsScene": [
+      "ParticleDepositFlow",
       "CollisionSceneFlow",
       "SurfaceColliderFlow[SurfaceCollider]",
       "LCPFlow[LCPSchema]",
@@ -497,6 +500,7 @@
     "ParticleContactFlow → SoftSurfaceFlow: pool:FEMSchema",
     "ParticleContactFlow → SoftSurfaceFlow: pool:MPMSoftSchema",
     "ParticleContactFlow → SoftSurfaceFlow: pool:XPBDSoftSchema",
+    "ParticleDepositFlow → FroxelFrameFlow: desc:FogVolume.grid",
     "ParticleFlow → AreaShadowFlow: desc:FrameTargets.depth",
     "ParticleFlow → CloudFlow: desc:FrameTargets.depth",
     "ParticleFlow → FroxelReachFlow: desc:FrameTargets.depth",

@@ -92,6 +92,38 @@ describe('FogVolume (spec 033, T055)', () => {
         ]);
     });
 
+    it('a grade com temperatura e cor (spec 047, T048): cinco palavras por célula, vazia para quem a escreve na GPU', () => {
+        const values = Array.from({ length: 8 }, (_, i) => i);
+        const temperature = values.map((v) => 300 + 100 * v);
+        const color = values.flatMap((v) => [v / 8, 0.5, 1]);
+        const fog = new FogVolume({
+            density: { grid: { size: [2, 2, 2], values, temperature, color } },
+            incandescence: 3,
+        });
+        expect(fog.data.gridWords).toBe(5);
+        expect(fog.data.incandescence).toBe(3);
+        expect(fog.getDescriptors()).toMatchObject([{ id: 'grid', count: 40 }]);
+        // A célula 3: densidade, temperatura, cor.
+        expect([...fog.data.grid.subarray(15, 20)]).toEqual([3, 600, 3 / 8, 0.5, 1]);
+        // Só a temperatura: a cor branca. Sem valores: a grade vazia do tamanho pedido.
+        const warm = new FogVolume({ density: { grid: { size: [2, 2, 2], temperature } } });
+        expect([...warm.data.grid.subarray(5, 10)]).toEqual([0, 400, 1, 1, 1]);
+        const empty = new FogVolume({ density: { grid: { size: [3, 2, 2], full: true } } });
+        expect(empty.data.grid).toHaveLength(60);
+        expect(empty.data.grid[4]).toBe(1);
+        const plain = new FogVolume({ density: { grid: { size: [3, 2, 2] } } });
+        expect(plain.data.gridWords).toBe(1);
+        expect(plain.data.grid).toHaveLength(12);
+        // Os tamanhos das listas são conferidos, e a incandescência não pode ser negativa.
+        expect(
+            () => new FogVolume({ density: { grid: { size: [2, 2, 2], temperature: [1, 2] } } }),
+        ).toThrow(/temperaturas/);
+        expect(
+            () => new FogVolume({ density: { grid: { size: [2, 2, 2], color: values } } }),
+        ).toThrow(/cores/);
+        expect(() => new FogVolume({ incandescence: -1 })).toThrow(/incandescência/);
+    });
+
     it('Froxels: descritores (grade 160 × 90 × 128) e contribuições só com névoa', () => {
         const froxels = new Froxels();
         const descriptors = froxels.getDescriptors();

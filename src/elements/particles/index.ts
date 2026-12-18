@@ -19,6 +19,13 @@ export type {
     ParticleRingPolicy,
 } from './ParticleSystem';
 export { ParticleSource } from './ParticleSource';
+export {
+    ParticleDeposit,
+    type ParticleDepositData,
+    type ParticleDepositField,
+    type ParticleDepositOptions,
+} from './deposit/ParticleDeposit';
+export { ParticleDepositFlow, type ParticleDepositSlots } from './deposit/ParticleDepositFlow';
 export { UpdateFunction } from './UpdateFunction';
 export {
     particleAttributes,
