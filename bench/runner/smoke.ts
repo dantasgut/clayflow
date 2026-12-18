@@ -151,7 +151,10 @@ async function main(): Promise<number> {
             console.log(`${outcome === 'passed' ? '✔' : '✘'} ${name}: ${outcome} em ${secs} s`);
             if (outcome !== 'passed') failed.push(name);
             // A página só fecha com o navegador parado: nada de fechar com compilação em curso (`quiesce`).
-            await launched.quiesce();
+            while (!(await launched.quiesce()))
+                console.warn(
+                    'AVISO: o navegador continua trabalhando; a página fica aberta até ele parar.',
+                );
             await context.close().catch(() => undefined);
         }
     } finally {

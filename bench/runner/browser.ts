@@ -81,7 +81,7 @@ export interface LaunchedBrowser {
      */
     quiesce(ms?: number): Promise<boolean>;
     /**
-     * Fecha o navegador depois de `quiesce`; se não fechar em `ms` (ex.: aba que caiu por falta de memória), pede o
+     * Fecha o navegador só depois de ele parar de trabalhar (repete `quiesce` sem prazo); se não fechar em `ms` (ex.: aba que caiu por falta de memória), pede o
      * término e, só se nem assim sair, mata a árvore de processos.
      */
     shutdown(ms?: number): Promise<void>;
@@ -135,7 +135,13 @@ export async function launchBrowser(
         browser,
         quiesce,
         async shutdown(ms = 120_000) {
-            await quiesce();
+            // Sem prazo: fechar com compilação em curso é o que prende a memória de GPU. Enquanto o navegador não
+            // parar, o executor fica vivo e avisa a cada volta — quem decide encerrar é a pessoa.
+            while (!(await quiesce())) {
+                console.warn(
+                    'AVISO: o navegador continua trabalhando; não será fechado enquanto não parar.',
+                );
+            }
             let timer: ReturnType<typeof setTimeout> | undefined;
             const closed = await Promise.race([
                 browser.close().then(
