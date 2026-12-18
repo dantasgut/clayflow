@@ -44,7 +44,11 @@ export const ParticleDrawParamsSchema = new StructSchema(
         blockOffsetVec4: FieldType.u32,
         /** Deslocamento do campo `color` do registro da partícula (spec 047, T035); `NONE` sem ele (a cor 1). */
         colorOffsetVec4: FieldType.u32,
-        _pad2: FieldType.u32,
+        /**
+         * O slot dos parâmetros da função `material` da entidade no pool da forma dela (spec 047, T037: o cartão com
+         * grafo de material); 0 sem função.
+         */
+        fnSlot: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

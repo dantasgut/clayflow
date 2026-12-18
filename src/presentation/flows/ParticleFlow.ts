@@ -43,8 +43,14 @@ import {
 } from '../../scene/flows/slots';
 import type { World } from '../../scene/world/World';
 import { PerStepUniforms } from '../../elements/gpu/compute/PerStepUniforms';
-import { Material } from '../../elements/material/Material';
-import { PointSpriteMaterial } from '../../elements/material/PointSpriteMaterial';
+import { Material, type ParticleDraw } from '../../elements/material/Material';
+import { MaterialFunction } from '../../elements/extension/MaterialFunction';
+import {
+    forwardMaterial,
+    forwardMaterialAdapter,
+    materialPoint,
+} from '../../elements/material/point/shaders';
+import { bindPoints } from '../../scene/shaders/bindPoints';
 import { Geometry } from '../../elements/geometry/Geometry';
 import {
     particleDrawResource,
@@ -52,7 +58,6 @@ import {
     particlePoolResource,
 } from '../../elements/material/renderResources';
 import { ParticleDrawParamsSchema } from '../../elements/material/forwardSchemas';
-import { particleSpriteOf } from '../../elements/material/shaders';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
 import { Camera } from '../../elements/scene/Camera';
 import { TemporalAntialiasing } from '../../elements/scene/TemporalAntialiasing';
@@ -74,7 +79,7 @@ export interface ParticleSlots extends SlotMap {
     readonly camera: SingletonSlot<false>;
     /** Pool `CameraMatrices` (produzido na GPU pelo estágio de câmera). */
     readonly cameras: PoolSlot<false>;
-    /** Corpos de partículas com material (só `PointSpriteMaterial` é desenhado). */
+    /** Corpos de partículas com material (os que têm desenho de partículas: `Material.particleDraw`). */
     readonly bodies: EntitiesSlot;
     /** Cor e profundidade da cena (`FrameTargets`), carregadas: o desenho vem depois do forward. */
     readonly target: TargetSlot;
@@ -138,6 +143,12 @@ interface DrawnBody {
     readonly motion: string | undefined;
     /** O módulo do desenho do layout dos atributos do corpo (a cor e o raio de cada partícula; spec 047, T035). */
     readonly look: WgslModule;
+    /** O desenho do material do corpo (o sprite, o cartão; spec 047, T037). */
+    readonly draw: ParticleDraw;
+    /** A função `material` da entidade que entrou no shader (o grafo do cartão), se o desenho a aceita. */
+    readonly fn: MaterialFunction | undefined;
+    /** O código da função quando os pipelines foram pedidos (outro código, outros pipelines). */
+    readonly fnModule: WgslModule | undefined;
 }
 
 /**
@@ -152,11 +163,16 @@ interface DrawnBody {
  *   - grupo 2: a região `ParticleDrawParams` do corpo (início da faixa, stride e deslocamento do campo `pos` em
  *     `vec4f`, slot do material), por offset dinâmico.
  *
+ * O material diz como o corpo é desenhado (`Material.particleDraw`, spec 047, T037): a esfera impostora do
+ * `PointSpriteMaterial` ou o cartão do `ParticleBillboardMaterial` — o shader, o pool do material e o tamanho para o
+ * recorte são dele, e o estágio não conhece os tipos. No cartão, a `MaterialFunction` da entidade entra no shader pelo
+ * adaptador do forward (o fechamento do grafo em cada pixel), com o slot dos parâmetros dela na região do corpo.
+ *
  * Desenha depois do forward, na cor e na profundidade da cena (`loadOp: 'load'`), com teste e escrita de profundidade:
  * partículas e geometrias se ocultam. Os parâmetros são escritos quando um corpo entra ou sai; os pools são religados
  * quando crescem (detectado em `framePrepare`). Corpos de fluido sem material de desenho (a aparência pela função
- * `material`, spec 034) são da superfície do campo dos fluidos e não entram aqui; com outro material ficam fora, com
- * aviso único.
+ * `material`, spec 034) são da superfície do campo dos fluidos e não entram aqui; com um material sem desenho de
+ * partículas ficam fora, com aviso único.
  *
  * A cor e o raio são de cada partícula (spec 047, T035): o módulo do desenho do layout dos atributos do corpo
  * (`ParticleAttributeLayout.look`) entra no sprite e no predicado do descarte — um sistema com `color` ou `size` nos
@@ -164,6 +180,8 @@ interface DrawnBody {
  */
 export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     readonly type = 'ParticleFlow';
+    /** O registro de uma função `material` enviado: valores (nada a fazer) ou código novo (outros pipelines). */
+    override readonly listens = [materialPoint];
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
         // As partículas dos corpos, como os solvers e o campo de fluido as deixam.,
@@ -195,6 +213,8 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     private readonly pending = new Map<EntityId, PipelineDescriptor[]>();
     private readonly warned = new Set<EntityId>();
     private drawsDirty = false;
+    /** Uma função `material` pode ter mudado de código (conferido na preparação do quadro). */
+    private fnDirty = false;
     /**
      * O descarte espera ser sincronizado: só um evento o marca (os corpos e os slots, um pool ou um recurso realocado) —
      * e o descarte ligado ou desligado nos alvos, visto por comparação. Uma sincronização que mudou alguma coisa roda de
@@ -269,12 +289,21 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                     },
                 },
                 slotLost: 'ignore',
+                resourceReady: 'ignore',
+                poolWritten: {
+                    to: 'idle',
+                    run: () => {
+                        this.fnDirty = true;
+                    },
+                },
+                pipelineRejected: 'ignore',
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
                 canvasReconfigured: 'ignore',
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
+                        this.syncFunctions(c);
                         this.writeDraws(c);
                         // Nada por quadro: o descarte só com um evento, ou ligado ou desligado nos alvos.
                         const targets = c.bound.slots.targets?.resource as FrameTargets | undefined;
@@ -402,12 +431,13 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             const material = entry.get(Material);
             // Material que desenha corpos numa família de outro estágio (ex.: a superfície de água): desenhado por ele.
             if (material.drawsParticles && material.family !== 'points') continue;
-            if (!material.drawsParticles || !(material instanceof PointSpriteMaterial)) {
+            const draw = material.particleDraw;
+            if (!material.drawsParticles || draw === undefined) {
                 if (!this.warned.has(id)) {
                     this.warned.add(id);
                     console.warn(
                         `[ParticleFlow] Corpo de partículas da entidade ${id} com material `
-                            + `'${material.constructor.name}': só PointSpriteMaterial é desenhado.`,
+                            + `'${material.constructor.name}': o material não desenha partículas.`,
                     );
                 }
                 continue;
@@ -417,10 +447,36 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             // Os atributos do autor são do sistema de partículas; os outros corpos desenham com os valores do material.
             const look = (body instanceof ParticleSystem ? body.attributes : particleAttributes())
                 .look;
-            const pipelines = this.preparePipelines(ctx, poolKey, id, look);
-            this.bodies.set(id, { entity: id, body, poolKey, look, ...pipelines });
+            const fn = draw.materialFunction
+                ? entry.resources.find((r): r is MaterialFunction => r instanceof MaterialFunction)
+                : undefined;
+            const pipelines = this.preparePipelines(ctx, poolKey, id, look, draw, fn);
+            this.bodies.set(id, {
+                entity: id,
+                body,
+                poolKey,
+                look,
+                draw,
+                fn,
+                fnModule: fn?.module,
+                ...pipelines,
+            });
         }
         this.drawsDirty = true;
+        this.cullDirty = true;
+    }
+
+    /**
+     * O código de uma função `material` mudou (o grafo foi editado): os pipelines do corpo são pedidos de novo com o
+     * código novo, e os antigos liberados.
+     */
+    private syncFunctions(ctx: Ctx): void {
+        if (!this.fnDirty) return;
+        this.fnDirty = false;
+        const changed = [...this.bodies.values()]
+            .filter((drawn) => drawn.fn !== undefined && drawn.fn.module !== drawn.fnModule)
+            .map((drawn) => drawn.entity);
+        if (changed.length > 0) this.track(ctx, changed, changed);
     }
 
     /**
@@ -433,18 +489,30 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         poolKey: string,
         entity: EntityId,
         look: WgslModule,
+        draw: ParticleDraw,
+        fn: MaterialFunction | undefined,
     ): { pipeline: string; motion: string | undefined } {
-        const id = `particle_sprite:${poolKey}:${entity}`;
+        const id = `${draw.name}:${poolKey}:${entity}${fn === undefined ? '' : `|material:${fn.module.name}`}`;
+        const base = draw.shader(look);
         const samples = ctx.bound.slots.target.sampleCount;
         const motionId = samples === 1 ? `${id}:motion` : undefined;
         const format = ctx.bound.slots.target.format ?? this.core.canvasFormat;
         const descriptor: PipelineDescriptor = {
             id,
             role: 'render',
-            shader: particleSpriteOf(look),
+            // Com a função `material` da entidade, o adaptador do forward toma o lugar do fechamento pronto, e o
+            // compilador confere o código de fora antes (rejeitado, o corpo não é desenhado e a cena anuncia).
+            shader:
+                fn === undefined
+                    ? base
+                    : bindPoints(
+                          base,
+                          new Map([[forwardMaterial, forwardMaterialAdapter(fn.module)]]),
+                      ),
+            ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
             entryPoints: ['vs_main', 'fs_main'],
-            // Lobos do fechamento da partícula (spec 011): difuso, especular e emissão.
-            constants: { CLOSURE_LOBES: PARAMS_LOBES },
+            // Lobos do fechamento (spec 011): os da função, ou difuso, especular e emissão.
+            constants: { CLOSURE_LOBES: fn?.lobeMask ?? PARAMS_LOBES },
             topology: 'triangle-list',
             cullMode: 'none',
             colorTargets: [{ format }],
@@ -490,12 +558,12 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 blockOffsetVec4: schema.fields.has('block')
                     ? schema.offsetOf('block') / 16
                     : NONE.value,
-                materialSlot:
-                    this.resources.poolSlotOf(PointSpriteMaterial.schema.name, drawn.entity) ?? 0,
+                materialSlot: this.resources.poolSlotOf(drawn.draw.schema.name, drawn.entity) ?? 0,
                 // A vida (spec 047, T012): o pool paralelo do schema, se o corpo a tem.
                 ...this.lifeOf(schema, drawn.entity, pool),
                 enabled,
                 look: drawn.look,
+                bounds: drawn.draw.bounds,
             });
         }
         // O que mudou ou ainda falta (uma lista realocada pela C2 depois desta chamada) é conferido no quadro seguinte.
@@ -559,10 +627,8 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             const schema = drawn.body.particleSchema;
             const poolKey = this.resources.poolKeyForResource(drawn.body)!;
             const range = this.resources.poolRangeOf(poolKey, drawn.entity);
-            const material = this.resources.poolSlotOf(
-                PointSpriteMaterial.schema.name,
-                drawn.entity,
-            );
+            const material = this.resources.poolSlotOf(drawn.draw.schema.name, drawn.entity);
+            const fnParams = drawn.fn?.getDescriptors()[0]?.schema?.name;
             this.draws.write(region, {
                 first: range?.first ?? 0,
                 strideVec4: schema.stride / 16,
@@ -576,6 +642,10 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 // solver, não cor de desenho.
                 colorOffsetVec4:
                     schema === EffectParticleSchema ? schema.offsetOf('color') / 16 : NONE.value,
+                fnSlot:
+                    fnParams === undefined
+                        ? 0
+                        : (this.resources.poolSlotOf(fnParams, drawn.entity) ?? 0),
             });
         });
         this.draws.flush(this.order.length);

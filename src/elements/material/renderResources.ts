@@ -4,6 +4,7 @@ import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
 import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
+import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { WireframeMaterialSchema } from './WireframeMaterialSchema';
@@ -52,6 +53,8 @@ const materials = (schema: typeof StandardMaterialSchema): ArenaReader =>
 export const standardMaterialsResource = materials(StandardMaterialSchema);
 /** Pool `PointSpriteMaterial` (sprites nos vértices e nas partículas). */
 export const pointSpriteMaterialsResource = materials(PointSpriteMaterialSchema);
+/** Pool `ParticleBillboardMaterial` (os cartões das partículas; spec 047, T037). */
+export const particleBillboardMaterialsResource = materials(ParticleBillboardMaterialSchema);
 /** Pool `DiffuseMaterial` (partículas secundárias de fluido). */
 export const diffuseMaterialsResource = materials(DiffuseMaterialSchema);
 /** Pool `WireframeMaterial` (arame). */

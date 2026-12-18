@@ -1,9 +1,9 @@
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
-import { pointSprite } from './shaders';
+import { particleSpriteOf, pointSprite, pointSpriteBounds } from './shaders';
 import { PARAMS_LOBES } from './pbr/lobes';
-import { Material } from './Material';
+import { Material, type ParticleDraw } from './Material';
 
 /** Dado de um `PointSpriteMaterial` (layout de `PointSpriteMaterial.schema`). */
 export interface PointSpriteMaterialData {
@@ -18,6 +18,14 @@ export interface PointSpriteMaterialData {
     /** Preenchimento do layout. */
     _pad2: number;
 }
+
+const SPRITE_DRAW: ParticleDraw = {
+    name: 'particle_sprite',
+    schema: PointSpriteMaterialSchema,
+    shader: particleSpriteOf,
+    bounds: pointSpriteBounds,
+    materialFunction: false,
+};
 
 /**
  * Material de sprites — cada partícula de um corpo (`FluidBody`, `SoftBody`) ou cada vértice de uma geometria vira um
@@ -68,5 +76,10 @@ export class PointSpriteMaterial extends Material<PointSpriteMaterialData> {
     /** Desenha corpos de partículas. */
     override get drawsParticles(): boolean {
         return true;
+    }
+
+    /** Num corpo de partículas: uma esfera impostora por partícula. */
+    override get particleDraw(): ParticleDraw {
+        return SPRITE_DRAW;
     }
 }

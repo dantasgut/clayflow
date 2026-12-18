@@ -48,6 +48,8 @@ export interface CullBodyInput {
     readonly enabled: boolean;
     /** O módulo do desenho do layout dos atributos do corpo (o raio de cada partícula; spec 047, T035). */
     readonly look: WgslModule;
+    /** O tamanho do material para o recorte (`ParticleDraw.bounds`: o sprite, o cartão). */
+    readonly bounds: WgslModule;
 }
 
 /** O estado de um corpo: a capacidade da lista, a compactação ligada aos buffers dela e as palavras escritas. */
@@ -183,7 +185,7 @@ export class ParticleCulling implements WorkPart {
                 this.ctx.resources.writeNow(this.ctx.work, `${p}:body`, data);
                 s.wordsKey = wordsKey;
             }
-            const boundKey = [b.pool, b.life, body, list, counter]
+            const boundKey = [b.pool, b.life, body, list, counter, b.look, b.bounds]
                 .map((o) => this.idOf(o))
                 .join(':');
             if (boundKey === s.boundKey && s.compaction !== undefined) continue;
@@ -191,7 +193,7 @@ export class ParticleCulling implements WorkPart {
             const R = particleCullResources;
             s.compaction = new Compaction(this.ctx, {
                 discriminator: `${p}:${this.serial++}`,
-                predicate: particleCullOf(b.look),
+                predicate: particleCullOf(b.look, b.bounds),
                 capacity: s.capacity,
                 stable: true,
                 inputCapacity: s.capacity,

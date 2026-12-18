@@ -3,6 +3,11 @@ export { StandardMaterial, type StandardMaterialData } from './StandardMaterial'
 export { WireframeMaterial, type WireframeMaterialData } from './WireframeMaterial';
 export { PointSpriteMaterial, type PointSpriteMaterialData } from './PointSpriteMaterial';
 export {
+    ParticleBillboardMaterial,
+    type ParticleBillboardMaterialData,
+} from './ParticleBillboardMaterial';
+export type { ParticleDraw } from './Material';
+export {
     DiffuseMaterial,
     type DiffuseMaterialData,
     type DiffuseMaterialOptions,

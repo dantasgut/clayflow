@@ -9,12 +9,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FluidBody } from '../../../elements/physics/bodies/FluidBody';
 import { SoftBody } from '../../../elements/physics/bodies/SoftBody';
 import { PointSpriteMaterial } from '../../../elements/material/PointSpriteMaterial';
+import { ParticleBillboardMaterial } from '../../../elements/material/ParticleBillboardMaterial';
+import { MaterialFunction } from '../../../elements/extension/MaterialFunction';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { ParticleSystem } from '../../../elements/particles/ParticleSystem';
 import { ParticleEmitter } from '../../../elements/particles/ParticleEmitter';
 import { Camera } from '../../../elements/scene/Camera';
 import { Transform } from '../../../elements/scene/Transform';
 import { discOf, registerStages, renderScene } from './helpers/renderHarness';
+
+/** Uma função `material` de código: um xadrez pelo uv do cartão. */
+const CHECKER = `fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) -> SurfaceParams {
+    let checker_marker = floor(s.uv * 4.0);
+    let on = (checker_marker.x + checker_marker.y) % 2.0;
+    return SurfaceParams(vec4f(m.albedo.rgb * on, 1.0), m.roughness, 0.0, vec3f(0.0));
+}`;
 
 const line = (n: number): number[] => Array.from({ length: n }, (_, i) => [i * 0.05, 0, 0]).flat();
 
@@ -163,5 +172,43 @@ describe('ParticleFlow (spec 008)', () => {
             .flatMap((p) => p.vertexDraws)
             .filter((d) => JSON.stringify(d.pipeline).includes('particle_sprite'));
         expect(others).toHaveLength(0);
+    });
+
+    it('o cartão: outro shader e outro pool de material, pelo mesmo recorte; a função `material` da entidade entra nele (spec 047, T037)', async () => {
+        const s = await scene();
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64, attributes: ['size', 'rotation'] }).add(
+                new ParticleBillboardMaterial({ aspect: 2 }),
+            ),
+        );
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64 })
+                .add(new ParticleBillboardMaterial())
+                .add(new MaterialFunction({ code: CHECKER })),
+        );
+        s.scene.world.insert(new ParticleSystem({ capacity: 64 }).add(new PointSpriteMaterial()));
+        for (let k = 0; k < 4; k++) {
+            s.step();
+            for (let i = 0; i < 30; i++) await Promise.resolve();
+        }
+        const passes = s.step();
+        const draws = passes
+            .filter((p) => p.label === 'ParticleFlow')
+            .flatMap((p) => p.vertexDraws);
+        expect(draws).toHaveLength(3);
+        const [card, graph, sprite] = draws.map((d) => JSON.stringify(d.pipeline));
+        // O cartão lê o pool dele, gira pelo atributo da partícula e avalia o fechamento pelo ponto do material.
+        expect(card).toContain('ParticleBillboardMaterial');
+        expect(card).toContain('particle_look_at_rotation(');
+        expect(card).toContain('fn material_eval');
+        expect(card).not.toContain('checker_marker');
+        // Com a função da entidade, o código dela está no shader e o slot dos parâmetros vem da região do corpo.
+        expect(graph).toContain('checker_marker');
+        expect(graph).toContain('particle_draw.fnSlot');
+        // O sprite não muda.
+        expect(sprite).not.toContain('ParticleBillboardMaterial');
+        // Os três passam pelo recorte na GPU (o desenho indireto da lista de cada corpo).
+        for (const d of draws)
+            expect(discOf(d.indirect!.buffer).startsWith('particle_cull:')).toBe(true);
     });
 });

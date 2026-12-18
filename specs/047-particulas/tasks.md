@@ -197,17 +197,23 @@ luz e a sombra da cena.
 
 **Independent Test**: o smoke `particleEffects` (parte 2); 1 milhão de partículas no orçamento do quadro (SC-003).
 
-- [ ] T035 [US2] Cor, tamanho e rotação por partícula lidos dos atributos em `src/presentation/flows/ParticleFlow.ts`,
+- [x] T035 [US2] Cor, tamanho e rotação por partícula lidos dos atributos em `src/presentation/flows/ParticleFlow.ts`,
       `src/elements/gpu/wgsl/particle_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` (o raio do recorte
       pelo tamanho); `src/presentation/flows/ParticleCulling.ts` e `renderSchemas.ts` ajustados
+      Feito: conferido na GPU em 2026-12-17 (`particleEffects` e `particles` passam); a rotação é lida pelo cartão
+      (T037: o caso `cartao`, o cartão girado de 90°)
 - [x] T036 [US2] As partículas do emissor passam a ser desenhadas pelo `ParticleFlow` (recorte por partícula, desenho
       indireto), não mais como nuvem de pontos inteira no `src/presentation/flows/ForwardFlow.ts`
       Feito: já valia desde a fase A (T006: o emissor cria o `ParticleSystem` dele na mesma entidade, e o sistema é um
       corpo de partículas do `ParticleFlow`); conferido no código (nenhum desenho do emissor no `ForwardFlow`) e
       travado por teste de unidade em `ParticleFlow.test.ts`
-- [ ] T037 [P] [US2] O material de cartão voltado à câmera, com textura ou grafo de material:
+- [x] T037 [P] [US2] O material de cartão voltado à câmera, com textura ou grafo de material:
       `src/elements/material/ParticleBillboardMaterial.ts`, `ParticleBillboardMaterialSchema.ts`,
       `src/elements/gpu/wgsl/particle_billboard.wgsl`; registro em `src/elements/material/shaders.ts` e `index.ts`
+      Feito: o material diz ao `ParticleFlow` como o corpo é desenhado (`Material.particleDraw`: o shader, o pool e o
+      tamanho para o recorte), e o estágio deixou de conhecer o tipo do material; a `MaterialFunction` da entidade entra
+      no cartão pelo adaptador do forward (a textura é o nó de imagem do grafo). Caso `cartao` do `particleEffects`:
+      deitado 83 × 42 px, girado 42 × 84 px, xadrez do grafo 42 × 42 px com as casas recortadas
 - [ ] T038 [US2] A transparência: `src/elements/material/ParticleTransparentMaterial.ts`; mistura de trás para a frente
       com a lista já recortada ordenada por `src/elements/gpu/compute/RadixSort.ts`, com orçamento de partículas
       ordenadas por quadro; acima do orçamento, mistura ponderada independente de ordem

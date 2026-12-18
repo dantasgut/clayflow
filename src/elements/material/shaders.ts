@@ -21,6 +21,7 @@ import {
     diffuseMaterialsResource,
     drawVisibleResource,
     forwardFrameResource,
+    particleBillboardMaterialsResource,
     particleDrawResource,
     particleListResource,
     particlePoolResource,
@@ -52,6 +53,7 @@ import forwardSource from '../gpu/wgsl/forward.wgsl?raw';
 import forwardCameraReadySource from '../gpu/wgsl/forward_camera_ready.wgsl?raw';
 import forwardCameraFnSource from '../gpu/wgsl/forward_camera_fn.wgsl?raw';
 import particleSpriteSource from '../gpu/wgsl/particle_sprite.wgsl?raw';
+import particleBillboardSource from '../gpu/wgsl/particle_billboard.wgsl?raw';
 import pointSpriteSource from '../gpu/wgsl/point_sprite.wgsl?raw';
 import diffuseSpriteSource from '../gpu/wgsl/diffuse/diffuse_sprite.wgsl?raw';
 import wireSource from '../gpu/wgsl/wire.wgsl?raw';
@@ -73,6 +75,7 @@ import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSch
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
+import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
 import { WireframeMaterialSchema } from './WireframeMaterialSchema';
 
@@ -207,6 +210,84 @@ export function particleSpriteOf(look: WgslModule): WgslModule {
 }
 
 const particleSprites = new WeakMap<WgslModule, WgslModule>();
+
+/** O tamanho do sprite para o recorte das partículas: o raio do material, sem folga. */
+export const pointSpriteBounds = wgslModule({
+    name: 'point_sprite_bounds',
+    source: `fn particle_material_radius(slot: u32) -> f32 {
+    return materials[slot].radius;
+}
+
+fn particle_material_extent(slot: u32) -> f32 {
+    return 1.0;
+}
+`,
+    requires: [pointSpriteMaterialsResource],
+    structs: [PointSpriteMaterialSchema],
+});
+
+/**
+ * Cartões de partículas (spec 047, T037): um retângulo voltado à câmera por partícula, com o fechamento do ponto
+ * `material_eval` (o das constantes, ou a função `material` da entidade pelo adaptador do forward) e a luz da cena.
+ * `look`: o módulo do desenho do layout dos atributos do corpo. Memorizado por módulo.
+ */
+export function particleBillboardOf(look: WgslModule): WgslModule {
+    let out = particleBillboards.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_billboard:${look.name}`,
+            source: particleBillboardSource,
+            requires: [
+                positionBlock,
+                cameraSpace,
+                activeCameraResource,
+                camera,
+                NONE.module,
+                materialPointTypes,
+                closure,
+                closureEval,
+                forwardMaterialReady,
+                sceneLightingReady,
+                sceneFogReady,
+                camerasResource,
+                timeResource,
+                particlePoolResource,
+                particleBillboardMaterialsResource,
+                particleDrawResource,
+                particleListResource,
+                look,
+            ],
+            structs: [
+                Camera.matricesSchema,
+                ParticleBillboardMaterialSchema,
+                ParticleDrawParamsSchema,
+                StandardMaterialSchema,
+            ],
+        });
+        particleBillboards.set(look, out);
+    }
+    return out;
+}
+
+const particleBillboards = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * O tamanho do cartão para o recorte das partículas: a meia-altura do material e, girado, a meia-diagonal do
+ * retângulo (√(1 + razão²) vezes ela).
+ */
+export const particleBillboardBounds = wgslModule({
+    name: 'particle_billboard_bounds',
+    source: `fn particle_material_radius(slot: u32) -> f32 {
+    return materials[slot].radius;
+}
+
+fn particle_material_extent(slot: u32) -> f32 {
+    return length(vec2f(materials[slot].aspect, 1.0));
+}
+`,
+    requires: [particleBillboardMaterialsResource],
+    structs: [ParticleBillboardMaterialSchema],
+});
 
 /**
  * Sprites nos vértices de uma geometria (spec 008): o desenho forward de `PointSpriteMaterial` — quad por vértice com a

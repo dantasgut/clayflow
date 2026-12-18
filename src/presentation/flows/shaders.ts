@@ -69,11 +69,7 @@ import {
     worldsResource,
 } from '../../elements/scene/resources';
 import { RenderableSchema, RenderInstanceSchema } from '../../elements/scene/Renderable';
-import {
-    particlePoolResource,
-    pointSpriteMaterialsResource,
-} from '../../elements/material/renderResources';
-import { PointSpriteMaterialSchema } from '../../elements/material/PointSpriteMaterialSchema';
+import { particlePoolResource } from '../../elements/material/renderResources';
 import { Transform } from '../../elements/scene/Transform';
 import {
     DrawCullParamsSchema,
@@ -481,13 +477,19 @@ export const particleCullResources = {
 /**
  * O predicado da compactação estável das partículas de um corpo (spec 034, T060d): o tronco da vista e a hierarquia de
  * profundidade deste quadro (`particle_cull.wgsl`). `look`: o módulo do desenho do layout dos atributos do corpo (spec
- * 047, T035) — o raio de cada partícula. Memorizado por módulo.
+ * 047, T035) — o raio de cada partícula; `bounds`: o tamanho do material (`ParticleDraw.bounds`: o sprite, o cartão).
+ * Memorizado pelos dois módulos.
  */
-export function particleCullOf(look: WgslModule): WgslModule {
-    let out = particleCulls.get(look);
+export function particleCullOf(look: WgslModule, bounds: WgslModule): WgslModule {
+    let byBounds = particleCulls.get(look);
+    if (byBounds === undefined) {
+        byBounds = new WeakMap();
+        particleCulls.set(look, byBounds);
+    }
+    let out = byBounds.get(bounds);
     if (out === undefined) {
         out = wgslModule({
-            name: `particle_cull:${look.name}`,
+            name: `particle_cull:${look.name}:${bounds.name}`,
             source: particleCullSource,
             requires: [
                 positionBlock,
@@ -495,7 +497,7 @@ export function particleCullOf(look: WgslModule): WgslModule {
                 activeCameraResource,
                 cullTest,
                 camerasResource,
-                pointSpriteMaterialsResource,
+                bounds,
                 particlePoolResource,
                 particleCullResources.body,
                 particleCullResources.life,
@@ -504,14 +506,14 @@ export function particleCullOf(look: WgslModule): WgslModule {
                 drawCullResources.hzb,
                 look,
             ],
-            structs: [Camera.matricesSchema, PointSpriteMaterialSchema],
+            structs: [Camera.matricesSchema],
         });
-        particleCulls.set(look, out);
+        byBounds.set(bounds, out);
     }
     return out;
 }
 
-const particleCulls = new WeakMap<WgslModule, WgslModule>();
+const particleCulls = new WeakMap<WgslModule, WeakMap<WgslModule, WgslModule>>();
 
 /** A caixa da geometria de um grupo (um despacho por geometria, ligado aos vértices dela). */
 export const drawCullBounds = wgslModule({

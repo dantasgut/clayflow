@@ -3,6 +3,32 @@ import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
+import type { StructSchema } from '../../scene/descriptors/StructSchema';
+import type { WgslModule } from '../../scene/shaders/WgslModule';
+
+/**
+ * O desenho de um material num corpo de partículas (spec 047, fase C): o que o estágio que desenha os corpos precisa
+ * saber do material, sem conhecer o tipo dele.
+ */
+export interface ParticleDraw {
+    /** Nome do desenho (entra no id dos pipelines do corpo). */
+    readonly name: string;
+    /** O pool do material (o slot dele vai aos parâmetros do desenho e ao recorte). */
+    readonly schema: StructSchema;
+    /**
+     * O shader do desenho (`vs_main`, `fs_main`, `fs_motion`) para o módulo do desenho do layout dos atributos do corpo
+     * (`ParticleAttributeLayout.look`: a cor, o raio e o giro de cada partícula).
+     */
+    shader(look: WgslModule): WgslModule;
+    /**
+     * O tamanho do material para o recorte: `particle_material_radius(slot)` (o raio ou a meia-altura, que o atributo
+     * `size` da partícula substitui) e `particle_material_extent(slot)` (por quanto multiplicá-lo para cobrir o que é
+     * desenhado).
+     */
+    readonly bounds: WgslModule;
+    /** O fechamento vem do ponto `material_eval`: a função `material` da entidade (um grafo) entra no shader. */
+    readonly materialFunction: boolean;
+}
 
 /**
  * Base dos materiais de render; `TData` tipa o `data` (ver `Entity`). O material decide como a geometria é desenhada
@@ -38,6 +64,14 @@ export abstract class Material<TData extends object = Record<string, unknown>>
      */
     get drawsParticles(): boolean {
         return false;
+    }
+
+    /**
+     * Como este material desenha um corpo de partículas pelo estágio dos corpos (sprites, cartões); `undefined`: não
+     * é desenhado por ele (outro estágio o desenha, ou nenhum).
+     */
+    get particleDraw(): ParticleDraw | undefined {
+        return undefined;
     }
 
     /**

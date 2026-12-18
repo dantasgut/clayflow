@@ -50,10 +50,19 @@
 //     retiradas, e cada saída foi gravada junto à fronteira da caixa (fora dela, a até 5 cm);
 //   - subfluido (C33): o subemissor sobre as partículas vivas de um fluido (`ParticleEmitterShape` com o fluido de
 //     origem), 3 por segundo de cada uma — as recebidas ≈ 3 × as vivas × o tempo.
+//   - cartao (T037, T044): o material de cartão — dois cartões vermelhos de razão 2 e meia-altura 0,2 m, um deitado e
+//     outro girado de 90° pelo atributo `rotation`, e um cartão com a função `material` (um xadrez 4 × 4 pelo uv, as
+//     casas pares sem opacidade): na imagem, a caixa do primeiro tem largura/altura 2 e a do segundo 0,5 (± 10 %), com a
+//     altura esperada pela câmera (± 3 px); o terceiro é um quadrado com metade das casas recortadas (± 8 %), a casa do
+//     canto de cima à esquerda vazia e a vizinha à direita cheia (a origem do uv em cima à esquerda).
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
     Application,
+    Camera,
+    DirectionalLight,
+    MaterialFunction,
+    ParticleBillboardMaterial,
     createScene,
     GravityField,
     EmitFunction,
@@ -80,6 +89,7 @@ import {
     Transform,
     UpdateFunction,
 } from 'clayflow/web';
+import { capture } from './support/extensionScenes';
 import { ringRate, ringRun, type RingState } from '../elements/particles/reference/ring';
 
 function log(msg: string): void {
@@ -96,10 +106,10 @@ function check(ok: boolean, msg: string): void {
     if (!ok) failures.push(msg);
 }
 
-async function createApp(gravity = 0): Promise<Application> {
+async function createApp(gravity = 0, size = 64): Promise<Application> {
     const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
+    canvas.width = size;
+    canvas.height = size;
     document.body.appendChild(canvas);
     const app = await Application.create({
         canvas,
@@ -172,6 +182,59 @@ const FIELD_CHARGE = `
 fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
     return vec3f(body.charge * data.e, 0.0, 0.0);
 }`;
+
+/** Os dois cartões do caso `cartao`: o de índice 1 girado de 90°. */
+const EMIT_CARDS = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    p.position = vec3f(-0.8 + 0.8 * f32(i), 0.0, 0.0);
+    p.velocity = vec3f(0.0);
+    p.life = 1000.0;
+    p.color = vec4f(1.0);
+    emitted_attributes.size = 0.2;
+    emitted_attributes.rotation = 1.5707963 * f32(i);
+    return p;
+}`;
+
+/** O cartão com grafo do caso `cartao`, parado à direita. */
+const EMIT_CARD_RIGHT = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    p.position = vec3f(0.8, 0.0, 0.0);
+    p.velocity = vec3f(0.0);
+    p.life = 1000.0;
+    p.color = vec4f(1.0);
+    return p;
+}`;
+
+/** Um xadrez 4 × 4 pelo uv do cartão: as casas de soma par sem opacidade (recortadas). */
+const CARD_CHECKER = `
+fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) -> SurfaceParams {
+    let cell = floor(s.uv * 4.0);
+    let on = (cell.x + cell.y) % 2.0;
+    return SurfaceParams(vec4f(m.albedo.rgb, on), m.roughness, 0.0, vec3f(0.0));
+}`;
+
+/** A caixa dos pixels de `image` que passam em `is`, nas colunas `[x0, x1)`, e quantos são. */
+function boxOf(
+    image: ImageData,
+    x0: number,
+    x1: number,
+    is: (r: number, g: number, b: number) => boolean,
+): { left: number; right: number; top: number; bottom: number; count: number } {
+    const box = { left: x1, right: x0 - 1, top: image.height, bottom: -1, count: 0 };
+    for (let y = 0; y < image.height; y++)
+        for (let x = x0; x < x1; x++) {
+            const k = (y * image.width + x) * 4;
+            if (!is(image.data[k]!, image.data[k + 1]!, image.data[k + 2]!)) continue;
+            box.left = Math.min(box.left, x);
+            box.right = Math.max(box.right, x);
+            box.top = Math.min(box.top, y);
+            box.bottom = Math.max(box.bottom, y);
+            box.count++;
+        }
+    return box;
+}
 
 /** Um bloco de PBF de `n`³ partículas a 5 cm, com o canto em `at`. */
 function block(n: number, at: readonly [number, number, number]): number[] {
@@ -1182,6 +1245,116 @@ const cases: Record<string, () => Promise<void>> = {
             (await ringOf(app, oldest)).replaced > 0 && (await ringOf(app, wait)).unborn > 0,
             'ring: o anel não encheu',
         );
+        app.dispose();
+    },
+    async cartao() {
+        const SIZE = 256;
+        const app = await createApp(0, SIZE);
+        const distance = 3;
+        const fov = Math.PI / 4;
+        app.world.insert(
+            new Camera({ fov, aspect: 1, aspectMode: 'fixed', near: 0.05, far: 20 }).add(
+                new Transform({
+                    position: [0, 0, distance, 1],
+                    rotation: Transform.lookRotation([0, 0, distance], [0, 0, 0]),
+                }),
+            ),
+        );
+        app.world.insert(
+            new DirectionalLight({ direction: [0, 0, -1, 0], color: [1, 1, 1, 1], intensity: 3 }),
+        );
+        const half = 0.2;
+        const cards = new ParticleSystem({
+            capacity: 2,
+            whenFull: 'wait',
+            collision: false,
+            attributes: { size: 'f32', rotation: 'f32' },
+        });
+        app.world.insert(
+            cards
+                .add(new ParticleBillboardMaterial({ color: [1, 0, 0, 1], aspect: 2, cutoff: 0 }))
+                .add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({ target: cards, rate: 1 / DT, lifetime: 1000 })
+                .add(new Transform())
+                .add(new EmitFunction({ code: EMIT_CARDS })),
+        );
+        const graph = new ParticleSystem({ capacity: 1, whenFull: 'wait', collision: false });
+        app.world.insert(
+            graph
+                .add(new ParticleBillboardMaterial({ color: [0, 1, 0, 1], radius: half }))
+                .add(new MaterialFunction({ code: CARD_CHECKER }))
+                .add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({ target: graph, rate: 1 / DT, lifetime: 1000 })
+                .add(new Transform())
+                .add(new EmitFunction({ code: EMIT_CARD_RIGHT })),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 40; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        // O quadro é lido no mesmo turno em que foi apresentado (depois, o canvas já foi entregue à página).
+        app.step(DT);
+        const image = capture(app.canvas as HTMLCanvasElement);
+        // Pixels por metro no plano dos cartões (a altura da imagem cobre 2 · distância · tan(fov / 2)).
+        const scale = SIZE / (2 * distance * Math.tan(fov / 2));
+        const tall = 2 * half * scale;
+        // O vermelho e o verde dos cartões dominam (o fundo é o céu, azulado).
+        const red = (r: number, g: number, b: number): boolean =>
+            r > 60 && r > 1.3 * g && r > 1.3 * b;
+        const green = (r: number, g: number, b: number): boolean =>
+            g > 60 && g > 1.3 * r && g > 1.3 * b;
+        // As três faixas da imagem: os centros a 0,8 m um do outro; o deitado acaba a 0,4 m do centro da imagem e o
+        // girado a 0,2 m — a divisa fica a 0,3 m.
+        const third = Math.round(0.3 * scale);
+        const mid = SIZE / 2;
+        const flat = boxOf(image, 0, mid - third, red);
+        const turned = boxOf(image, mid - third, mid + third, red);
+        const cut = boxOf(image, mid + third, SIZE, green);
+        const dims = (b: ReturnType<typeof boxOf>): [number, number] => [
+            b.right - b.left + 1,
+            b.bottom - b.top + 1,
+        ];
+        const [fw, fh] = dims(flat);
+        const [tw, th] = dims(turned);
+        const [cw, ch] = dims(cut);
+        const fill = cut.count / Math.max(cw * ch, 1);
+        // O centro da casa (0, 0) do xadrez (em cima à esquerda) e o da vizinha à direita.
+        const cellAt = (cx: number, cy: number): boolean => {
+            const x = Math.round(cut.left + ((cx + 0.5) * cw) / 4);
+            const y = Math.round(cut.top + ((cy + 0.5) * ch) / 4);
+            const k = (y * image.width + x) * 4;
+            return green(image.data[k]!, image.data[k + 1]!, image.data[k + 2]!);
+        };
+        // A caixa do xadrez perde as casas vazias dos cantos só na diagonal: a linha de cima e a coluna da esquerda têm
+        // casas cheias, então a caixa é a do cartão.
+        log(
+            `cartao: deitado ${fw} × ${fh} px, girado ${tw} × ${th} px (altura esperada ${tall.toFixed(1)} px); com grafo ${cw} × ${ch} px, ${(fill * 100).toFixed(1)} % cheio; casa (0, 0) ${cellAt(0, 0) ? 'cheia' : 'vazia'}, casa (1, 0) ${cellAt(1, 0) ? 'cheia' : 'vazia'}`,
+        );
+        check(
+            flat.count > 0 && turned.count > 0 && cut.count > 0,
+            'cartao: um cartão não foi desenhado',
+        );
+        check(Math.abs(fw / fh - 2) < 0.2, `cartao: deitado com razão ${(fw / fh).toFixed(2)} ≠ 2`);
+        check(
+            Math.abs(fh - tall) <= 3,
+            `cartao: deitado com ${fh} px de altura ≠ ${tall.toFixed(1)}`,
+        );
+        check(
+            Math.abs(tw / th - 0.5) < 0.05,
+            `cartao: girado com razão ${(tw / th).toFixed(2)} ≠ 0,5`,
+        );
+        check(
+            Math.abs(cw - tall) <= 3 && Math.abs(ch - tall) <= 3,
+            `cartao: com grafo ${cw} × ${ch} px ≠ ${tall.toFixed(1)}`,
+        );
+        check(Math.abs(fill - 0.5) < 0.08, `cartao: ${(fill * 100).toFixed(1)} % cheio ≠ 50 %`);
+        check(!cellAt(0, 0), 'cartao: a casa de cima à esquerda devia estar recortada');
+        check(cellAt(1, 0), 'cartao: a casa à direita dela devia estar cheia');
         app.dispose();
     },
 };
