@@ -13,12 +13,12 @@ fn ray_volume_occupied(origin_frame: vec3f, dir: vec3f, t_max: f32) -> bool {
         if (t > span.y) { return false; }
         let p = origin + dir * t;
         let b = field_brick_of(p);
-        let sb = field_super_of(b);
-        if (!field_super_present(sb)) {
+        let sb = brick_super_of(b);
+        if (!brick_super_present_field(sb)) {
             t += field_cell_exit(vec3f(sb) * super_size, super_size, p, dir) + 1e-4;
             continue;
         }
-        if (field_find(b) != NONE) { return true; }
+        if (brick_find_field(b) != NONE) { return true; }
         t += field_brick_exit(b, p, dir) + 1e-4;
     }
     return true;

@@ -11,9 +11,9 @@ fn field_brick_count() -> u32 {
 fn field_links_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= field_brick_count()) { return; }
-    let b = field_brick_at(i).xyz;
+    let b = brick_at_field(i).xyz;
     for (var k = 0u; k < 27u; k++) {
         let d = vec3i(i32(k % 3u) - 1, i32((k / 3u) % 3u) - 1, i32(k / 9u) - 1);
-        field_links[i * 28u + k] = select(field_find(b + d), i, k == 13u);
+        field_links[i * 28u + k] = select(brick_find_field(b + d), i, k == 13u);
     }
 }

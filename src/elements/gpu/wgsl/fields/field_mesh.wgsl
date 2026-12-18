@@ -130,9 +130,9 @@ fn field_mesh_main(
 ) {
     let brick = wid.x + wid.y * nwg.x;
     if (brick >= min(field_counts[0].count, fluid_field.sizes.y)) { return; }
-    let b = field_brick_at(brick).xyz;
+    let b = brick_at_field(brick).xyz;
     let voxel = field_voxel();
-    for (var cell = lid; cell < FIELD_BRICK_VOXELS; cell += WORKGROUP_SIZE) {
+    for (var cell = lid; cell < BRICK_VOXELS; cell += WORKGROUP_SIZE) {
         let v0 = vec3i(i32(cell % 8u), i32((cell / 8u) % 8u), i32(cell / 64u));
         var c: array<vec4f, 8>;
         var any_in = false;
@@ -140,7 +140,7 @@ fn field_mesh_main(
         for (var k = 0u; k < 8u; k++) {
             let v = v0 + vec3i(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u));
             let phi = field_mesh_phi(brick, v);
-            c[k] = vec4f((vec3f(b * FIELD_BRICK + v) + 0.5) * voxel, phi);
+            c[k] = vec4f((vec3f(b * BRICK_SIDE + v) + 0.5) * voxel, phi);
             any_in = any_in || phi < 0.0;
             any_out = any_out || phi >= 0.0;
         }

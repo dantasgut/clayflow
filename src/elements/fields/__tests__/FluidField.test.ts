@@ -211,7 +211,7 @@ describe('FluidField (spec 033, R11)', () => {
         expect(occupied).toContain(
             'fn ray_volume_occupied(origin_frame: vec3f, dir: vec3f, t_max: f32) -> bool',
         );
-        expect(occupied).toContain('if (field_find(b) != NONE) { return true; }');
+        expect(occupied).toContain('if (brick_find_field(b) != NONE) { return true; }');
         // A luz das fontes que atravessa a água em linha reta (as cáusticas a corrigem): Fresnel exato na primeira
         // superfície e Beer–Lambert pelos trechos, numa marcha só (sem o acerto e a transmitância marchando o mesmo trecho).
         const light = composeWgsl(modules[8]!).spec.source;
