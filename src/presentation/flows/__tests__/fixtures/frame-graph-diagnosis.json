@@ -660,6 +660,7 @@
     "SurfaceFlow → ForwardFlow: desc:Geometry.indirect",
     "SurfaceFlow → ForwardFlow: desc:Geometry.wireEdges",
     "SurfaceFlow → ForwardFlow: pool:SurfaceDiff",
+    "SurfaceFlow → ParticleFlow: desc:Geometry.indices",
     "SurfaceFlow → RaySceneFlow: desc:Geometry.indices",
     "SurfaceFlow → RaySceneFlow: desc:Geometry.indirect",
     "SurfaceFlow → ShadowFlow: desc:Geometry.indices",

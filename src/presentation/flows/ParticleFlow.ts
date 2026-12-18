@@ -9,8 +9,10 @@ import type { EntityId } from '../../scene/world/EntityId';
 import type {
     EngineCore,
     Frame,
+    IndexBufferSpec,
     IndirectBufferSpec,
     RenderPass,
+    VertexBufferSpec,
     RenderTarget,
 } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
@@ -176,6 +178,19 @@ const baseSlots = {
 
 type Ctx = TransitionContext<ParticleSlots>;
 
+/** O buffer de vértices de uma malha (`MeshVertexSchema`: posição, normal, uv em 32 bytes). */
+const MESH_VERTEX_LAYOUT = [
+    {
+        arrayStride: 32,
+        stepMode: 'vertex' as const,
+        attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x3' as const },
+            { shaderLocation: 1, offset: 12, format: 'float32x3' as const },
+            { shaderLocation: 2, offset: 24, format: 'float32x2' as const },
+        ],
+    },
+];
+
 /** A mistura pela opacidade (spec 047, T038): a cor da partícula sobre o que está atrás; a cobertura acumula. */
 const ALPHA_BLEND: GPUBlendState = {
     color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
@@ -228,6 +243,8 @@ interface DrawnBody {
  * `PointSpriteMaterial` ou o cartão do `ParticleBillboardMaterial` — o shader, o pool do material e o tamanho para o
  * recorte são dele, e o estágio não conhece os tipos. No cartão, a `MaterialFunction` da entidade entra no shader pelo
  * adaptador do forward (o fechamento do grafo em cada pixel), com o slot dos parâmetros dela na região do corpo.
+ * O material de malha (`ParticleDraw.geometry`, T040) desenha uma cópia da malha dele por partícula: o mesmo desenho
+ * indireto, indexado, com os buffers de vértice e de índice da geometria e uma instância por partícula da lista.
  * O material transparente (`ParticleDraw.transparent`, T038) é desenhado depois dos opacos, misturado pela opacidade,
  * sem escrever profundidade nem movimento, com a lista do corpo ordenada de trás para a frente pelo descarte. A
  * ordenação tem orçamento por quadro (`FrameTargets.particleSortBudget`): os corpos transparentes que não cabem nele
@@ -257,6 +274,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         use.pool(FEMSchema.name),
         use.pool(MPMSoftSchema.name),
         use.pool(EffectParticleSchema.name),
+        // Os vértices e os índices da malha do material de malha (spec 047, T040).
+        use.resource(Geometry, 'vertices'),
+        use.resource(Geometry, 'indices'),
     ];
     readonly slots: ParticleSlots;
     protected readonly initialState = 'idle' as const;
@@ -291,6 +311,11 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     /** Os alvos da mistura ponderada, o pipeline da composição e as vistas ligadas a ele. */
     private readonly weightedTargets = new WeightedTargets();
     private composite: string | undefined;
+    /** Os buffers de vértice e de índice da malha de cada corpo de material de malha (spec 047, T040). */
+    private readonly meshes = new Map<
+        EntityId,
+        { vertices: VertexBufferSpec; indices: IndexBufferSpec }
+    >();
     private compositeViews: readonly (object | undefined)[] = [];
     private readonly offs: readonly (() => void)[];
     /** Ordem de desenho (a região de cada corpo é o índice dele aqui). */
@@ -546,7 +571,14 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 pass.bind.setBindGroup(g.index, g.spec, [this.draws.offset(region)]);
                 boundGroups[g.index] = undefined;
             }
-            pass.draw.indirect(indirect, ParticleCulling.drawOffset);
+            // A malha por partícula (spec 047, T040): o desenho indexado dela, uma instância por partícula da lista.
+            const mesh = this.meshes.get(drawn.entity);
+            if (mesh === undefined) pass.draw.indirect(indirect, ParticleCulling.drawOffset);
+            else {
+                pass.geometry.vertex(0, mesh.vertices);
+                pass.geometry.index(mesh.indices);
+                pass.draw.indexedIndirect(indirect, ParticleCulling.drawOffset);
+            }
         });
     }
 
@@ -565,6 +597,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 if (drawn.weighted !== undefined) ctx.release(drawn.weighted);
             }
             this.beyond.delete(id);
+            this.meshes.delete(id);
             this.bodies.delete(id);
             this.boundSources.delete(id);
             this.pending.delete(id);
@@ -669,7 +702,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             // Lobos do fechamento (spec 011): os da função, ou difuso, especular e emissão.
             constants: { CLOSURE_LOBES: fn?.lobeMask ?? PARAMS_LOBES },
             topology: 'triangle-list',
-            cullMode: 'none',
+            // A malha por partícula lê o buffer de vértices dela (posição, normal, uv) e esconde as faces de trás.
+            cullMode: draw.geometry === undefined ? 'none' : 'back',
+            ...(draw.geometry === undefined ? {} : { vertexBuffers: MESH_VERTEX_LAYOUT }),
             // O transparente mistura pela opacidade sobre o que já foi desenhado e não escreve profundidade.
             colorTargets: [draw.transparent ? { format, blend: ALPHA_BLEND } : { format }],
             depth: {
@@ -721,6 +756,17 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             if (pool === undefined) continue;
             const schema = drawn.body.particleSchema;
             const range = this.resources.poolRangeOf(drawn.poolKey, drawn.entity);
+            const geometry = drawn.draw.geometry;
+            if (geometry !== undefined) {
+                // Os buffers da malha (a C2 os aloca quando a geometria entra na cena): sem eles, o corpo espera.
+                const vertices = this.resources.bufferOf(geometry, 'vertices');
+                const indices = this.resources.bufferOf(geometry, 'indices');
+                if (vertices?.subkind !== 'vertex' || indices?.subkind !== 'index') {
+                    this.meshes.delete(drawn.entity);
+                    continue;
+                }
+                this.meshes.set(drawn.entity, { vertices, indices });
+            }
             inputs.push({
                 entity: drawn.entity,
                 count: drawn.body.count,
@@ -738,6 +784,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 look: drawn.look,
                 bounds: drawn.draw.bounds,
                 sorted: drawn.draw.transparent && !this.beyond.has(drawn.entity),
+                perInstance: geometry?.indexCount ?? 6,
             });
         }
         // O que mudou ou ainda falta (uma lista realocada pela C2 depois desta chamada) é conferido no quadro seguinte.

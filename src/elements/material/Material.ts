@@ -5,6 +5,7 @@ import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import type { StructSchema } from '../../scene/descriptors/StructSchema';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
+import type { Geometry } from '../geometry/Geometry';
 
 /**
  * O desenho de um material num corpo de partículas (spec 047, fase C): o que o estágio que desenha os corpos precisa
@@ -33,6 +34,11 @@ export interface ParticleDraw {
      * profundidade nem movimento, com as partículas de trás para a frente.
      */
     readonly transparent: boolean;
+    /**
+     * A malha desenhada em cada partícula (spec 047, T040): o desenho é indexado, com os buffers de vértice e de
+     * índice dela, uma instância por partícula. Sem ela, um quadrado por partícula (o sprite, o cartão).
+     */
+    readonly geometry?: Geometry;
 }
 
 /**

@@ -22,6 +22,7 @@ import {
     drawVisibleResource,
     forwardFrameResource,
     particleBillboardMaterialsResource,
+    particleMeshMaterialsResource,
     particleDrawResource,
     particleListResource,
     particlePoolResource,
@@ -54,6 +55,7 @@ import forwardCameraReadySource from '../gpu/wgsl/forward_camera_ready.wgsl?raw'
 import forwardCameraFnSource from '../gpu/wgsl/forward_camera_fn.wgsl?raw';
 import particleSpriteSource from '../gpu/wgsl/particle_sprite.wgsl?raw';
 import particleBillboardSource from '../gpu/wgsl/particle_billboard.wgsl?raw';
+import particleMeshSource from '../gpu/wgsl/particle_mesh.wgsl?raw';
 import pointSpriteSource from '../gpu/wgsl/point_sprite.wgsl?raw';
 import diffuseSpriteSource from '../gpu/wgsl/diffuse/diffuse_sprite.wgsl?raw';
 import wireSource from '../gpu/wgsl/wire.wgsl?raw';
@@ -76,6 +78,7 @@ import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
 import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
+import { ParticleMeshMaterialSchema } from './ParticleMeshMaterialSchema';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
 import { WireframeMaterialSchema } from './WireframeMaterialSchema';
 
@@ -270,6 +273,69 @@ export function particleBillboardOf(look: WgslModule): WgslModule {
 }
 
 const particleBillboards = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * Malhas de partículas (spec 047, T040): uma cópia da malha do material por partícula (o buffer de vértices dela), com
+ * o fechamento do ponto `material_eval` e a luz da cena. `look`: o módulo do desenho do layout dos atributos do corpo.
+ * Memorizado por módulo.
+ */
+export function particleMeshOf(look: WgslModule): WgslModule {
+    let out = particleMeshes.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_mesh:${look.name}`,
+            source: particleMeshSource,
+            requires: [
+                positionBlock,
+                cameraSpace,
+                activeCameraResource,
+                camera,
+                NONE.module,
+                materialPointTypes,
+                closure,
+                closureEval,
+                forwardMaterialReady,
+                sceneLightingReady,
+                sceneFogReady,
+                camerasResource,
+                timeResource,
+                particlePoolResource,
+                particleMeshMaterialsResource,
+                particleDrawResource,
+                particleListResource,
+                look,
+            ],
+            structs: [
+                Camera.matricesSchema,
+                ParticleMeshMaterialSchema,
+                ParticleDrawParamsSchema,
+                StandardMaterialSchema,
+            ],
+        });
+        particleMeshes.set(look, out);
+    }
+    return out;
+}
+
+const particleMeshes = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * O tamanho da malha para o recorte das partículas: a escala do material e o raio da esfera que envolve a malha
+ * (unidades do objeto).
+ */
+export const particleMeshBounds = wgslModule({
+    name: 'particle_mesh_bounds',
+    source: `fn particle_material_radius(slot: u32) -> f32 {
+    return materials[slot].radius;
+}
+
+fn particle_material_extent(slot: u32) -> f32 {
+    return materials[slot].bound;
+}
+`,
+    requires: [particleMeshMaterialsResource],
+    structs: [ParticleMeshMaterialSchema],
+});
 
 /**
  * O tamanho do cartão para o recorte das partículas: a meia-altura do material e, girado, a meia-diagonal do

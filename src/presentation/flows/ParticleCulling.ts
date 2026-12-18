@@ -63,6 +63,11 @@ export interface CullBodyInput {
      * câmera e a ordenação estável (`RadixSort`) da lista já recortada.
      */
     readonly sorted: boolean;
+    /**
+     * Vértices (ou índices, no desenho indexado de uma malha por partícula; spec 047, T040) de uma instância: a
+     * contagem dos argumentos do desenho indireto. 6 no quadrado do sprite e do cartão.
+     */
+    readonly perInstance: number;
 }
 
 /** O estado de um corpo: a capacidade da lista, a compactação ligada aos buffers dela e as palavras escritas. */
@@ -233,6 +238,7 @@ export class ParticleCulling implements WorkPart {
                 ...(keys === undefined ? [] : [keys]),
             ]
                 .map((o) => this.idOf(o))
+                .concat(b.perInstance)
                 .join(':');
             if (boundKey === s.boundKey && s.compaction !== undefined) continue;
             s.compaction?.destroy();
@@ -255,7 +261,7 @@ export class ParticleCulling implements WorkPart {
                 counts: args,
                 index: 0,
                 workgroupSize: WORKGROUP_SIZE.value,
-                perElement: 6,
+                perElement: b.perInstance,
                 instanced: true,
             });
             if (s.sort !== undefined && keys !== undefined) {

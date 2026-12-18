@@ -229,9 +229,18 @@ luz e a sombra da cena.
       Feito (`baseline.md`, T039): a diferença é 4,9 % (limiar 10 %): a ponderada fica como caminho acima do
       orçamento; a ordenação custa 0,96 ms com 100 mil e 2,22 ms com 1 milhão (13 % do quadro), e o orçamento padrão
       é 1 048 576
-- [ ] T040 [P] [US2] A malha instanciada: `src/elements/material/ParticleMeshMaterial.ts`; a lista recortada do
+- [x] T040 [P] [US2] A malha instanciada: `src/elements/material/ParticleMeshMaterial.ts`; a lista recortada do
       `ParticleFlow` como lista de instâncias do desenho por lotes (`src/presentation/flows/DrawCulling.ts`,
       `src/elements/render/Renderer.ts`)
+      Feito, com um desvio do texto: a lista recortada é a lista de instâncias de um desenho indexado indireto gravado
+      pelo próprio `ParticleFlow` (os buffers de vértice e de índice da geometria do material, os índices dela por
+      instância nos argumentos que a GPU monta), e não pelo `DrawCulling` — levantado no código: a lista de instâncias
+      do desenho por lotes é de registros `Renderable` (uma entidade com geometria, material e transformação por
+      instância) e a contagem dela nunca vem de fora; o `Renderer.ts` só guarda os perfis de qualidade. O mecanismo é
+      o mesmo (desenho indireto sobre a lista montada na GPU), sem estrutura paralela. Caso `malhaInstanciada` do
+      `particleEffects`: o cubo de frente com 37 px (esperado 36,1), o girado de 45° com 45 px (esperado 43,7), a
+      face de frente para a luz mais clara. A ordem do quadro ganhou a dependência `SurfaceFlow → ParticleFlow` pelos
+      índices das geometrias (a referência `frame-graph-diagnosis.json` regravada: só essa linha)
 - [ ] T041 [US2] O rastro: `src/elements/material/ParticleTrailMaterial.ts`; o histórico de posições por partícula no
       canal temporal (`src/scene/systems/TemporalChannel.ts`); a fita em `src/elements/gpu/wgsl/particle_trail.wgsl`,
       sem quebras na travessia de bloco e no nascimento

@@ -11,6 +11,8 @@ import { SoftBody } from '../../../elements/physics/bodies/SoftBody';
 import { PointSpriteMaterial } from '../../../elements/material/PointSpriteMaterial';
 import { ParticleBillboardMaterial } from '../../../elements/material/ParticleBillboardMaterial';
 import { ParticleTransparentMaterial } from '../../../elements/material/ParticleTransparentMaterial';
+import { ParticleMeshMaterial } from '../../../elements/material/ParticleMeshMaterial';
+import { BoxGeometry } from '../../../elements/geometry/BoxGeometry';
 import { MaterialFunction } from '../../../elements/extension/MaterialFunction';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { ParticleSystem } from '../../../elements/particles/ParticleSystem';
@@ -293,5 +295,35 @@ describe('ParticleFlow (spec 008)', () => {
         expect(
             after.filter((p) => p.label === 'ParticleFlow').flatMap((p) => p.vertexDraws),
         ).toHaveLength(2);
+    });
+
+    it('a malha por partícula: um desenho indexado indireto com os buffers da geometria e os índices dela por instância (spec 047, T040)', async () => {
+        const s = await scene();
+        const cube = new BoxGeometry({ size: [1, 1, 1] });
+        s.scene.world.insert(cube);
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64, attributes: ['rotation'] }).add(
+                new ParticleMeshMaterial({ geometry: cube, radius: 0.1 }),
+            ),
+        );
+        s.scene.world.insert(new ParticleSystem({ capacity: 64 }).add(new PointSpriteMaterial()));
+        for (let k = 0; k < 6; k++) {
+            s.step();
+            for (let i = 0; i < 30; i++) await Promise.resolve();
+        }
+        const passes = s.step();
+        const pass = passes.filter((p) => p.label === 'ParticleFlow');
+        // O sprite continua um desenho de vértices; a malha é um desenho indexado, pela lista recortada.
+        expect(pass.flatMap((p) => p.vertexDraws)).toHaveLength(1);
+        const indexed = pass.flatMap((p) => p.draws);
+        expect(indexed).toHaveLength(1);
+        const text = JSON.stringify(indexed[0]);
+        expect(text).toContain('particle_cull:');
+        expect(text).toContain('ParticleMeshMaterial');
+        expect(text).toContain('particle_look_at_rotation(');
+        // O raio do recorte é a escala vezes o raio da esfera que envolve o cubo (meia diagonal).
+        const material = new ParticleMeshMaterial({ geometry: cube });
+        expect(material.data.bound).toBeCloseTo(Math.sqrt(3) / 2, 6);
+        expect(material.particleDraw.geometry).toBe(cube);
     });
 });

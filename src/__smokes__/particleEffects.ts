@@ -59,6 +59,10 @@
 //     o tamanho crescer (5 cm + 10 cm por segundo de idade) e a cor ir do vermelho ao verde em 4 s: na imagem (com 4 amostras por pixel), o
 //     diâmetro de cada uma é 2 × o tamanho pela idade lida da GPU (± 3 px), a mais velha é maior e mais verde, a mais
 //     nova mais vermelha;
+//   - malhaInstanciada (T040, T044): duas partículas com o material de malha (um cubo de 1 m na escala 0,3), a segunda
+//     girada de 45° em torno de y pelo atributo `rotation`: na imagem (com 4 amostras por pixel), a largura da primeira
+//     é a do cubo visto fora do eixo (a face da frente e a lateral) e a da segunda a da diagonal dele (± 3 px), e a face de frente para a luz é mais
+//     clara que as duas faces a 45° da segunda;
 //   - transparencia (T038, T044): dois cartões transparentes (opacidade 0,5) do mesmo sistema que se sobrepõem — o
 //     vermelho nasce primeiro e fica 0,4 m à frente do azul (em +z) —, vistos de frente (+z) e de trás (−z): na
 //     sobreposição, o da frente na vista domina (de frente o vermelho passa do azul; de trás, o azul do vermelho), e
@@ -75,6 +79,8 @@ import {
     DirectionalLight,
     MaterialFunction,
     ParticleBillboardMaterial,
+    ParticleMeshMaterial,
+    BoxGeometry,
     ParticleTransparentMaterial,
     createScene,
     GravityField,
@@ -252,6 +258,18 @@ fn particle_update_fn(p: ParticleView, data: UpdateFnParams) -> ParticleChange {
     let t = clamp(p.age / 4.0, 0.0, 1.0);
     c.attributes.color = vec4f(1.0 - t, t, 0.0, 1.0);
     return c;
+}`;
+
+/** Os dois cubos do caso `malhaInstanciada`: o de índice 1 girado de 45° em torno de y. */
+const EMIT_CUBES = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    p.position = vec3f(-0.5 + f32(i), 0.0, 0.0);
+    p.velocity = vec3f(0.0);
+    p.life = 1000.0;
+    p.color = vec4f(1.0);
+    emitted_attributes.rotation = 0.7853982 * f32(i);
+    return p;
 }`;
 
 /** Os dois cartões do caso `transparencia`: o vermelho (o primeiro a nascer) à esquerda e 0,4 m à frente do azul. */
@@ -1553,6 +1571,97 @@ const cases: Record<string, () => Promise<void>> = {
         check(
             tones[0]! > tones[1]! + 0.03,
             `idade: a cor não segue a idade (verde ${tones.map((t) => t.toFixed(2)).join(' e ')})`,
+        );
+        app.dispose();
+    },
+    async malhaInstanciada() {
+        const SIZE = 256;
+        const app = await createApp(0, SIZE, true);
+        const distance = 3;
+        const fov = Math.PI / 4;
+        const side = 0.3;
+        app.world.insert(
+            new Camera({ fov, aspect: 1, aspectMode: 'fixed', near: 0.05, far: 20 }).add(
+                new Transform({
+                    position: [0, 0, distance, 1],
+                    rotation: Transform.lookRotation([0, 0, distance], [0, 0, 0]),
+                }),
+            ),
+        );
+        app.world.insert(
+            new DirectionalLight({ direction: [0, 0, -1, 0], color: [1, 1, 1, 1], intensity: 3 }),
+        );
+        // A malha empresta os vértices: entra na cena sozinha, sem material nem transformação.
+        const cube = new BoxGeometry({ size: [1, 1, 1] });
+        app.world.insert(cube);
+        const s = new ParticleSystem({
+            capacity: 2,
+            whenFull: 'wait',
+            collision: false,
+            attributes: { rotation: 'f32' },
+        });
+        app.world.insert(
+            s
+                .add(
+                    new ParticleMeshMaterial({
+                        geometry: cube,
+                        color: [1, 0.2, 0.2, 1],
+                        radius: side,
+                    }),
+                )
+                .add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({ target: s, rate: 1 / DT, lifetime: 1000 })
+                .add(new Transform())
+                .add(new EmitFunction({ code: EMIT_CUBES })),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 40; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        // O quadro é lido no mesmo turno em que foi apresentado.
+        app.step(DT);
+        const image = capture(app.canvas as HTMLCanvasElement);
+        const sky = [image.data[0]!, image.data[1]!, image.data[2]!];
+        const mesh = (r: number, g: number, b: number): boolean =>
+            Math.abs(r - sky[0]!) + Math.abs(g - sky[1]!) + Math.abs(b - sky[2]!) > 24;
+        const scale = SIZE / (2 * distance * Math.tan(fov / 2));
+        // Em perspectiva, o primeiro cubo está 0,5 m à esquerda do eixo da câmera: a borda esquerda é a da face da
+        // frente (meio lado mais perto) e a direita, a aresta de trás da face lateral que a câmera vê (meio lado mais
+        // longe). A diagonal do segundo passa pelo centro dele.
+        const h = side / 2;
+        const front =
+            scale
+            * (((0.5 + h) * distance) / (distance - h) - ((0.5 - h) * distance) / (distance + h));
+        const diagonal = side * Math.SQRT2 * scale;
+        const boxes = [boxOf(image, 0, SIZE / 2, mesh), boxOf(image, SIZE / 2, SIZE, mesh)];
+        const widths = boxes.map((b) => b.right - b.left + 1);
+        const red = boxes.map((b) => {
+            const k =
+                (Math.round((b.top + b.bottom) / 2) * SIZE + Math.round((b.left + b.right) / 2 - 4))
+                * 4;
+            return image.data[k]!;
+        });
+        log(
+            `malhaInstanciada: o cubo de frente com ${widths[0]} px de largura (esperado ${front.toFixed(1)}) e vermelho ${red[0]}; o girado de 45° com ${widths[1]} px (esperado ${diagonal.toFixed(1)}) e vermelho ${red[1]}`,
+        );
+        check(
+            boxes[0]!.count > 0 && boxes[1]!.count > 0,
+            'malhaInstanciada: um cubo não foi desenhado',
+        );
+        check(
+            Math.abs(widths[0]! - front) <= 3,
+            `malhaInstanciada: o cubo de frente com ${widths[0]} px ≠ ${front.toFixed(1)}`,
+        );
+        check(
+            Math.abs(widths[1]! - diagonal) <= 3,
+            `malhaInstanciada: o cubo girado com ${widths[1]} px ≠ ${diagonal.toFixed(1)}`,
+        );
+        check(
+            red[0]! > red[1]! + 8,
+            `malhaInstanciada: a face de frente para a luz (${red[0]}) não é mais clara que a de 45° (${red[1]})`,
         );
         app.dispose();
     },

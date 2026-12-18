@@ -5,6 +5,7 @@ import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
 import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
 import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
+import { ParticleMeshMaterialSchema } from './ParticleMeshMaterialSchema';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { WireframeMaterialSchema } from './WireframeMaterialSchema';
@@ -55,6 +56,8 @@ export const standardMaterialsResource = materials(StandardMaterialSchema);
 export const pointSpriteMaterialsResource = materials(PointSpriteMaterialSchema);
 /** Pool `ParticleBillboardMaterial` (os cartões das partículas; spec 047, T037). */
 export const particleBillboardMaterialsResource = materials(ParticleBillboardMaterialSchema);
+/** Pool `ParticleMeshMaterial` (as malhas das partículas; spec 047, T040). */
+export const particleMeshMaterialsResource = materials(ParticleMeshMaterialSchema);
 /** Pool `DiffuseMaterial` (partículas secundárias de fluido). */
 export const diffuseMaterialsResource = materials(DiffuseMaterialSchema);
 /** Pool `WireframeMaterial` (arame). */
