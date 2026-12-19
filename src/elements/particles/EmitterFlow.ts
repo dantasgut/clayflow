@@ -75,6 +75,8 @@ import {
     volumeSourceResources,
     meshResources as M,
     emitUpdateFor,
+    densityFieldPoint,
+    densityWalkFor,
     updatePoint,
 } from './shaders';
 import { ParticleSystem } from './ParticleSystem';
@@ -83,6 +85,7 @@ import { SPHSchema } from '../physics/bodies/schemas/SPHSchema';
 import { PBFSchema } from '../physics/bodies/schemas/PBFSchema';
 import { MPMFluidSchema } from '../physics/bodies/schemas/MPMFluidSchema';
 import { UpdateFunction } from './UpdateFunction';
+import { DensityFieldFunction } from './sampling/DensityFieldFunction';
 import type { ParticleAttributeLayout } from './ParticleAttributes';
 
 const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
@@ -112,6 +115,8 @@ export interface EmitterSlots extends SlotMap {
     readonly systems: EntitiesSlot;
     /** Sistemas com `UpdateFunction` (spec 047, T019). */
     readonly updates: EntitiesSlot;
+    /** Os sistemas com um campo de densidade para amostrar (spec 047, T102). */
+    readonly fields: EntitiesSlot;
     /** O pool das partículas de efeito (os sistemas: `ParticleSystem`), com o conjunto de vivos. */
     readonly particles: PoolSlot<true>;
     /** A vida de cada partícula (spec 047; o pool paralelo `ParticleLife`). */
@@ -268,6 +273,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private readonly systems = new Map<EntityId, SystemState>();
     /** Pipeline do passo de cada sistema (pelo layout dos atributos e pela `UpdateFunction`), ativo ao compilar. */
     private readonly updatePipelines = new ExtensionPipelines<EntityId>();
+    /** O caminhante de cada sistema que amostra um campo de densidade (pelo layout e pela função do campo). */
+    private readonly walkPipelines = new ExtensionPipelines<EntityId>();
     private dirty = true;
     /**
      * Os parâmetros dos passos esperam ser escritos: só um evento os marca (as fontes e os slots, a gravidade enviada)
@@ -300,6 +307,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             functions: slot.entities({ all: [ParticleSource, EmitFunction] }),
             systems: slot.entities({ all: [ParticleSystem] }),
             updates: slot.entities({ all: [ParticleSystem, UpdateFunction] }),
+            fields: slot.entities({ all: [ParticleSystem, DensityFieldFunction] }),
             particles: slot.pool(EffectParticleSchema.name, { optional: true }),
             life: slot.pool(particleLifeSchema(EffectParticleSchema).name, { optional: true }),
             // Os anéis de todos os sistemas: as secundárias escrevem os delas antes (este estágio lê as geometrias, e elas
@@ -367,6 +375,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         if (e.type === 'pipelinesCompiled' && e.pipeline !== undefined) {
                             this.spawnPipelines.compiled(e.pipeline, c);
                             this.updatePipelines.compiled(e.pipeline, c);
+                            this.walkPipelines.compiled(e.pipeline, c);
                             this.planDirty = true;
                         }
                     },
@@ -377,6 +386,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         if (e.type === 'pipelineRejected') {
                             this.spawnPipelines.rejected(e.pipeline, c);
                             this.updatePipelines.rejected(e.pipeline, c);
+                            this.walkPipelines.rejected(e.pipeline, c);
                             this.planDirty = true;
                         }
                     },
@@ -479,6 +489,18 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 collide: false,
             });
         }
+        // Os caminhantes dos sistemas que amostram um campo de densidade, depois do passo comum (T102).
+        for (const sys of this.systems.values()) {
+            const walk = this.walkPipelines.active(sys.id)?.id;
+            if (walk === undefined || sys.range === undefined) continue;
+            plan.push({
+                label: 'EmitterFlow.walk',
+                pipeline: walk,
+                offsets: sys.offsets,
+                invocations: sys.range.count,
+                collide: false,
+            });
+        }
         for (const sys of this.systems.values()) {
             if (sys.handoff === undefined) continue;
             plan.push({
@@ -513,7 +535,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private sync(ctx: Ctx): void {
         if (!this.dirty) return;
         this.dirty = false;
-        const { emitters, functions, particles, systems, updates } = ctx.bound.slots;
+        const { emitters, functions, particles, systems, updates, fields } = ctx.bound.slots;
         const params = this.params.source();
         // O pool dos eventos (spec 047, T025): garantido (vazio sem sistema que os tenha) e ligado aos programas que o
         // usam — o nascer, o avanço do anel, a colisão e a limpeza; religado quando cresce (`poolReallocated`).
@@ -659,7 +681,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         }
         for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
         this.spawnPipelines.retain(ctx, present);
-        this.syncSystems(ctx, systems, updates);
+        this.syncSystems(ctx, systems, updates, fields);
     }
 
     /** Os buffers da malha que o nascer pela malha liga (spec 047, T023). */
@@ -915,8 +937,14 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
      * Os sistemas das partículas de efeito presentes: o estado e o pipeline do passo de cada um (pelo layout dos
      * atributos e pela `UpdateFunction`; a função nova ou trocada vale ao compilar, rejeitada segue a anterior).
      */
-    private syncSystems(ctx: Ctx, systems: BoundEntities, updates: BoundEntities): void {
+    private syncSystems(
+        ctx: Ctx,
+        systems: BoundEntities,
+        updates: BoundEntities,
+        fields: BoundEntities,
+    ): void {
         const present = new Set<EntityId>();
+        const walking = new Set<EntityId>();
         const step = this.steps.source();
         for (const entry of systems.entries) {
             const system = entry.get(ParticleSystem);
@@ -953,7 +981,35 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
                     }).ready,
             );
+            // O caminhante dos sistemas que amostram um campo de densidade (T102): pelo layout e pela função do campo.
+            if (system.sample === undefined) continue;
+            walking.add(id);
+            const field = fields.entry(id)?.get(DensityFieldFunction);
+            const walkHost = densityWalkFor(system.attributes);
+            const walkKey = `${system.attributes.hash}:${field?.module.name ?? 'ready'}`;
+            const walk: PipelineVariant = { key: walkKey, id: `density_walk:${id}:${walkKey}` };
+            for (const { id: pid } of this.walkPipelines.bindable(id, walk))
+                ctx.bind(at(pid, [[R.step, step]]));
+            this.walkPipelines.select(
+                id,
+                walk,
+                ({ id: walkId }) =>
+                    ctx.prepare({
+                        id: walkId,
+                        role: 'compute',
+                        shader:
+                            field === undefined
+                                ? walkHost
+                                : bindPoints(
+                                      walkHost,
+                                      new Map([[densityFieldPoint, field.module]]),
+                                  ),
+                        entryPoints: ['density_walk_main'],
+                        ...(field === undefined ? {} : { verify: true, extensions: [field] }),
+                    }).ready,
+            );
         }
+        this.walkPipelines.retain(ctx, walking);
         // Os que recebem quem sai da região de outro: o passe que soma a passagem à cabeça do anel deles (spec 047, T021).
         const targets = new Set<EntityId>();
         for (const st of this.states.values())
@@ -1109,6 +1165,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             time,
             particles,
             updates,
+            fields,
             systems: systemSlot,
         } = ctx.bound.slots;
         const clock = time.resource as Time;
@@ -1127,6 +1184,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const step = this.steps.source();
             const passes = systems.flatMap((sys) => [
                 ...this.updatePipelines.bindable(sys.id).map((v) => v.id),
+                ...this.walkPipelines.bindable(sys.id).map((v) => v.id),
                 ...(sys.handoff === undefined ? [] : [sys.handoff]),
             ]);
             for (const pid of [...passes, COLLIDE, EVENTS_RESET])
@@ -1145,6 +1203,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 region_min: [0, 0, 0, 0],
                 region_max: [0, 0, 0, 0],
                 exit_ring: NONE.value,
+                field_slot: 0,
+                walk: [0, 0, 0, 0],
+                walk_center: [0, 0, 0, 0],
             });
         systems.forEach((sys, n) => {
             sys.range = this.resources.poolRangeOf(EffectParticleSchema.name, sys.id);
@@ -1153,7 +1214,15 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const fn = updates.entry(sys.id)?.get(UpdateFunction);
             const record =
                 fn === undefined ? undefined : this.resources.poolSlotOf(fn.record.name, sys.id);
-            const region = this.regionOf(sys.id, systemSlot.entry(sys.id)?.get(ParticleSystem));
+            const system = systemSlot.entry(sys.id)?.get(ParticleSystem);
+            const region = this.regionOf(sys.id, system);
+            // O caminhante (T102): o registro da função do campo e os valores da amostragem do sistema.
+            const field = fields.entry(sys.id)?.get(DensityFieldFunction);
+            const fieldSlot =
+                field === undefined
+                    ? undefined
+                    : this.resources.poolSlotOf(field.record.name, sys.id);
+            const sample = system?.sample;
             for (let k = 0; k < limit; k++)
                 this.steps.write((1 + n) * limit + k, {
                     step: k,
@@ -1162,6 +1231,12 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     record_slot: record ?? 0,
                     gravity: gravityOf,
                     ...region,
+                    field_slot: fieldSlot ?? 0,
+                    walk:
+                        sample === undefined
+                            ? [0, 0, 0, 0]
+                            : [sample.stepSize, sample.steps, sample.phaseColor ? 1 : 0, 0],
+                    walk_center: [...(sample?.center ?? [0, 0, 0]), 0],
                 });
             sys.offsets = Array.from({ length: limit }, (_, k) => ({
                 draw: [this.steps.offset((1 + n) * limit + k)],

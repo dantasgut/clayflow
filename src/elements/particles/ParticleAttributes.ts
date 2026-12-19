@@ -40,7 +40,8 @@ export type ParticleAttributesDeclaration =
  * - `struct ParticleChange` — o que ela devolve: a velocidade, a morte (`kill`, 0 ou 1) e os atributos;
  * - `emitted_attributes` — os atributos que a função `emit` dá à partícula que nasce (zerados antes de cada uma);
  * - `particle_attributes_get(slot)`, `particle_attributes_set(slot, a)` e `particle_attributes_born(slot, cor)` (os que
- *   a função `emit` deu, com a cor da fonte se o layout a tem); `particle_charge(a)` (a carga, 0 sem ela).
+ *   a função `emit` deu, com a cor da fonte se o layout a tem); `particle_charge(a)` (a carga, 0 sem ela);
+ *   `particle_color_set(a, cor)` (os atributos com a cor trocada, se o layout a tem).
  */
 export interface ParticleAttributeLayout {
     /** O esquema dos atributos (struct `ParticleAttributes`); `undefined` sem atributos (nenhum pool). */
@@ -156,6 +157,10 @@ fn particle_attributes_born(slot: u32, color: vec4f) {}
 
 fn particle_charge(a: ParticleAttributes) -> f32 {
     return 0.0;
+}
+
+fn particle_color_set(a: ParticleAttributes, color: vec4f) -> ParticleAttributes {
+    return a;
 }
 `,
     });
@@ -289,6 +294,11 @@ fn particle_attributes_born(slot: u32, color: vec4f) {
 
 fn particle_charge(a: ParticleAttributes) -> f32 {
     return ${charge};
+}
+
+fn particle_color_set(a: ParticleAttributes, color: vec4f) -> ParticleAttributes {
+    var o = a;${fields.color === 'vec4f' ? '\n    o.color = color;' : ''}
+    return o;
 }
 `,
         requires: [writer],

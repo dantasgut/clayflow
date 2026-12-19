@@ -186,3 +186,28 @@ caso periódico é do corte nas imagens vizinhas, não da árvore. Sem o termo d
 
 O custo em tempo não foi medido por passe: os 10 mil passos das 216 moléculas de água (648 partículas, abertura 0,3)
 levam 32 s de relógio com tudo — menos de 3,2 ms por passo.
+
+## T107 — os saltos do caminhante de Metropolis por passo (2026-12-18, R15)
+
+Smoke `orbitals`, caso `tempo`: 1 milhão de partículas amostrando o orbital 2p a partir de uma casca esférica no raio
+médio, o salto sorteado num cubo de meio lado igual a metade do raio médio. A distribuição radial é conferida a cada 10
+quadros contra a analítica (distância de variação total, limiar 0,03); o tempo é a mediana do passe do caminhante em 60
+quadros com o sistema cheio.
+
+| Saltos por passo | Tempo simulado até o limiar | Passe do caminhante | Fração do quadro de 60 Hz |
+| ---------------- | --------------------------- | ------------------- | ------------------------- |
+| 1                | 0,33 s                      | 0,46 ms             | 2,7 %                     |
+| 2                | 0,33 s                      | 0,46 ms             | 2,8 %                     |
+| 4                | 0,17 s                      | 0,46 ms             | 2,8 %                     |
+| 8                | 0,17 s                      | 0,43 ms             | 2,6 %                     |
+
+As partículas nascem no quadro 6; com a conferência de 10 em 10 quadros, 0,17 s e 0,33 s são a primeira e a segunda
+conferência. A distribuição entra no limiar com 14 a 16 saltos.
+
+O tempo do passe não cresce com os saltos: é o piso de ler e escrever 1 milhão de partículas, e a conta do campo (até
+9 avaliações da função do hidrogênio por partícula) não aparece nele nesta GPU.
+
+Critério da tarefa: o padrão é o menor número de saltos que cumpre o limiar em até 2 s de simulação e cabe em 25 % do
+quadro. Um salto por passo cumpre (0,33 s, 2,7 %): `DEFAULT_WALK_STEPS = 1`. O tamanho do salto não precisou se
+adaptar. Para o campo que muda no tempo um salto por passo não basta: a mistura de 1s e 2p a um ciclo por segundo
+usa 16 saltos por passo e segue o campo com 96 % da amplitude analítica.

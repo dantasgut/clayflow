@@ -106,6 +106,12 @@ export const EffectStepSchema = new StructSchema(
         region_max: FieldType.vec4f,
         /** O anel do sistema que recebe a partícula que sai da região (`NONE`: ela morre). */
         exit_ring: FieldType.u32,
+        /** O slot do registro da `DensityFieldFunction` do sistema no pool da forma dela (0 sem ela; spec 047, T102). */
+        field_slot: FieldType.u32,
+        /** O caminhante: (o meio lado do salto, os passos por passo da física, a fase na cor ≠ 0, 0). */
+        walk: FieldType.vec4f,
+        /** O centro da amostragem, no mundo. */
+        walk_center: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );
