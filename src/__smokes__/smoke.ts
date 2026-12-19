@@ -536,23 +536,33 @@ async function caseChama(): Promise<void> {
     const dark = capture(s.app.canvas as HTMLCanvasElement);
     const cold = await statsOf(s.app, s.gas);
     const coolest = await hottestOf(s.app, s.fog);
-    // A coluna no meio da imagem, da fonte até o meio da caixa. A fumaça também espalha a luz do céu (azulada): a
-    // emissão é o que a região tem de vermelho a mais que de azul.
+    // Mais dois segundos: o que ainda sobrasse de emissão cairia outra vez a e⁻⁴.
+    await steps(s.app, 120);
+    s.app.step(DT);
+    const later = capture(s.app.canvas as HTMLCanvasElement);
+    // A coluna no meio da imagem, da fonte até o meio da caixa. A fumaça fria também aparece: espalha a luz do céu e
+    // tapa o fundo da cena. A emissão é o que a região tem de vermelho a mais que de azul com o gás quente, contra a
+    // mesma região com a mesma fumaça já fria.
     const region = [0.4, 0.4, 0.6, 0.8] as const;
+    const warmth = (image: ImageData): number => {
+        const rgb = meanRect(image, ...region);
+        return rgb[0]! - rgb[2]!;
+    };
     const hotRgb = meanRect(lit, ...region);
     const coldRgb = meanRect(dark, ...region);
-    const glow = hotRgb[0]! - hotRgb[2]!;
-    const after = coldRgb[0]! - coldRgb[2]!;
+    const glow = warmth(lit) - warmth(dark);
+    // O que muda entre dois e quatro segundos depois de desligada: a emissão que ainda havia aos dois.
+    const after = Math.abs(warmth(dark) - warmth(later));
     log(
-        `chama: a região da coluna com a fonte a 2200 K rgb ${hotRgb.map((c) => c.toFixed(1)).join(', ')} (vermelho − azul ${glow.toFixed(2)}); dois segundos depois de desligada rgb ${coldRgb.map((c) => c.toFixed(1)).join(', ')} (${after.toFixed(2)}); a fumaça mais quente a ${hottest.toFixed(0)} K e depois a ${coolest.toFixed(0)} K; massa ${hot.mass.toExponential(3)}, ${kept.mass.toExponential(3)} → ${cold.mass.toExponential(3)}`,
+        `chama: a região da coluna com a fonte a 2200 K rgb ${hotRgb.map((c) => c.toFixed(1)).join(', ')}; dois segundos depois de desligada rgb ${coldRgb.map((c) => c.toFixed(1)).join(', ')}; o vermelho − azul cai ${glow.toFixed(2)} e, nos dois segundos seguintes, muda ${after.toFixed(2)}; a fumaça mais quente a ${hottest.toFixed(0)} K e depois a ${coolest.toFixed(0)} K; massa ${hot.mass.toExponential(3)}, ${kept.mass.toExponential(3)} → ${cold.mass.toExponential(3)}`,
     );
     check(
         glow > 4,
-        `chama: o gás quente emite luz quente (vermelho − azul ${glow.toFixed(2)} de 255)`,
+        `chama: o gás quente emite luz quente (o vermelho − azul da coluna cai ${glow.toFixed(2)} de 255 quando ele esfria)`,
     );
     check(
         after < 0.25 * glow,
-        `chama: a emissão cai quando o gás esfria (${after.toFixed(2)} < 25 % de ${glow.toFixed(2)})`,
+        `chama: dois segundos depois de desligada a emissão acabou (nos dois seguintes o vermelho − azul muda ${after.toFixed(2)} < 25 % de ${glow.toFixed(2)})`,
     );
     check(
         Math.abs(cold.mass / kept.mass - 1) <= 0.005,

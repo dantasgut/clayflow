@@ -138,13 +138,17 @@ export const sceneEnvironmentReady = wgslModule({
     source: 'fn scene_environment(dir: vec3f) -> vec3f {\n    return vec3f(0.0);\n}',
 });
 
+/** A cor do fundo de uma cena sem céu (linear): a da limpeza do quadro e a que a névoa tem atrás dela. */
+export const SCENE_BACKGROUND_COLOR: readonly [number, number, number] = [0.05, 0.07, 0.12];
+
 /**
- * `fn scene_background(dir: vec3f) -> vec3f` — o fundo visível na direção `dir` (spec 033: o céu com o disco do sol); o
- * desenho só o pinta quando há contribuinte (pronto: 0, o fundo fica o da limpeza).
+ * `fn scene_background(dir: vec3f) -> vec3f` — o fundo visível na direção `dir` (spec 033: o céu com o disco do sol).
+ * Pronto: a cor do fundo sem céu (`SCENE_BACKGROUND_COLOR`, a da limpeza do quadro) — sem contribuinte nenhum o
+ * desenho não pinta o fundo e fica a limpeza; só com névoa, ele pinta essa mesma cor atrás dela.
  */
 export const sceneBackgroundReady = wgslModule({
     name: 'scene_background_ready',
-    source: 'fn scene_background(dir: vec3f) -> vec3f {\n    return vec3f(0.0);\n}',
+    source: `fn scene_background(dir: vec3f) -> vec3f {\n    return vec3f(${SCENE_BACKGROUND_COLOR.map((c) => c.toFixed(2)).join(', ')});\n}`,
 });
 
 /**

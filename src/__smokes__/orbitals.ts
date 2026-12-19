@@ -463,8 +463,10 @@ async function caseVolume(): Promise<void> {
     app.dispose();
     // A luminância numa linha pelo centro, ao longo de cada eixo da imagem: o perfil com dois picos é o do eixo z.
     const mid = SIZE >> 1;
-    const row = Array.from({ length: SIZE }, (_, x) => hdrLuminance(image, x, mid));
-    const column = Array.from({ length: SIZE }, (_, y) => hdrLuminance(image, mid, y));
+    // O que a névoa acrescenta ao fundo da cena (o canto da imagem fica fora da esfera do volume).
+    const background = hdrLuminance(image, 1, 1);
+    const row = Array.from({ length: SIZE }, (_, x) => hdrLuminance(image, x, mid) - background);
+    const column = Array.from({ length: SIZE }, (_, y) => hdrLuminance(image, mid, y) - background);
     const lobes = (
         line: number[],
     ): { center: number; low: number; high: number; edge: number } => ({
@@ -494,7 +496,10 @@ async function caseVolume(): Promise<void> {
         Math.abs(along.low / along.high - 1) <= 0.1,
         `volume: os dois lobos são iguais (${(along.low / along.high).toFixed(3)})`,
     );
-    check(along.edge <= 0.05 * along.high, 'volume: longe do núcleo a névoa some');
+    check(
+        Math.abs(along.edge) <= 0.05 * along.high,
+        'volume: longe do núcleo a névoa some (a borda da imagem igual ao fundo)',
+    );
 }
 
 /** A distância com sinal do campo dos fluidos num ponto, lida da GPU (a amostra trilinear dos voxels do bloco). */

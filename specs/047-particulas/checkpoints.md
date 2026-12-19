@@ -441,3 +441,13 @@ de partículas declara qual campo do registro é a cor de desenho (`ParticleBody
 de pares; o `color` do SPH é dado do solver e segue fora). O desenho e as esferas da estrutura de raios perguntam ao
 corpo — antes a estrutura de raios lia qualquer campo chamado `color`, inclusive o do SPH. O raio continua o do
 material. Smokes `molecules`, `particles`, `particleEffects` e `embers` passam; 3035 testes de unidade.
+
+### O fundo preto com névoa e sem céu
+
+Sem céu, o fundo era a cor da limpeza do quadro; com um volume de névoa na cena, o desenho passa a pintar o fundo
+(o céu atrás da névoa) e o céu sem contribuinte valia preto. O fundo sem céu passou a valer a cor da limpeza
+(`SCENE_BACKGROUND_COLOR`, uma constante só para os dois). Duas medidas de smoke contavam com o fundo preto e foram
+refeitas: o `volume` do `orbitals` desconta o fundo (o canto da imagem), e o `chama` do `smoke` mede a emissão contra
+a mesma região com a fumaça já fria (a fumaça fria espalha luz mais clara que o fundo azulado: descontar o fundo ao
+lado não bastava). Passam: `orbitals` `volume`, `smoke`, `particleVolume`, `readiness`, `farOrigin`, `deviceFloor` e
+`fog`. Cenas `fumaca` e `fogo` conferidas no app.
