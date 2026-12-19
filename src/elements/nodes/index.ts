@@ -1,5 +1,8 @@
 import type { NodeDefinition } from '../../scene/graph/NodeDefinition';
+import type { AttributeDomain, AttributeType } from '../../scene/graph/AttributeLayout';
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
+import { attribute, convertDomain, storeAttribute } from './set/attributes';
+import { deleteGeometry, meshToPoints } from './set/meshOps';
 import { condition } from './condition';
 import { field } from './field';
 import { input } from './input';
@@ -156,4 +159,40 @@ export const defaultNodeRegistry = new NodeRegistry([
     ...Object.values(height),
     // O nó da imagem de uma vista é criado por nome de vista (`image.view(nome)`): fora do registro.
     image.virtual,
+    deleteGeometry('point'),
+    deleteGeometry('face'),
+    meshToPoints('vertices'),
+    meshToPoints('faces'),
 ]);
+
+// Os nós de atributo são criados por função, com o nome, o tipo e o domínio do atributo no nome do nó (spec 049): o
+// registro os refaz pelo nome.
+const ATTRIBUTE_TYPES: readonly string[] = ['f32', 'vec3f', 'color', 'i32', 'bool'];
+const ATTRIBUTE_DOMAINS: readonly string[] = ['point', 'face', 'instance'];
+/** As partes de `a.b.c…` quando são exatamente `count`; senão `undefined`. */
+const parts = (rest: string, count: number): string[] | undefined => {
+    const list = rest.split('.');
+    return list.length === count ? list : undefined;
+};
+defaultNodeRegistry.family('input.attribute.', (rest) => {
+    const p = parts(rest, 3);
+    if (p === undefined || !ATTRIBUTE_DOMAINS.includes(p[0]!) || !ATTRIBUTE_TYPES.includes(p[2]!))
+        return undefined;
+    return attribute(p[1]!, p[2] as AttributeType, p[0] as AttributeDomain);
+});
+defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
+    const p = parts(rest, 4);
+    if (p === undefined || !ATTRIBUTE_TYPES.includes(p[3]!)) return undefined;
+    if (
+        !(p[0] === 'mesh' && (p[1] === 'point' || p[1] === 'face'))
+        && !(p[0] === 'points' && p[1] === 'point')
+    )
+        return undefined;
+    return storeAttribute(p[2]!, p[3] as AttributeType, p[1] as AttributeDomain, p[0]);
+});
+defaultNodeRegistry.family('set.convertDomain.', (rest) => {
+    const p = parts(rest, 3);
+    if (p === undefined || (p[0] !== 'point' && p[0] !== 'face')) return undefined;
+    if (p[2] !== 'f32' && p[2] !== 'vec3f' && p[2] !== 'color') return undefined;
+    return convertDomain(p[1]!, p[2], p[0]);
+});

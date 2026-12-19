@@ -11,7 +11,8 @@ import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import type { SetNodeContext, SetNodeDefinition } from '../../../scene/graph/SetNode';
 import { specName, workHarness } from '../../gpu/__tests__/helpers/workHarness';
 import { recordingFrame } from '../../physics/__tests__/helpers/recordingFrame';
-import { nodes } from '../index';
+import { fromJSON, toJSON } from '../../../scene/graph/serialize';
+import { defaultNodeRegistry, nodes } from '../index';
 import {
     box,
     deleteGeometry as referenceDelete,
@@ -24,7 +25,7 @@ import {
     transferAttribute,
     type ReferenceMesh,
 } from '../reference/set';
-import { storeAttribute } from '../set/attributes';
+import { attribute, convertDomain, storeAttribute } from '../set/attributes';
 import { attributesMixer } from '../set/attributeShaders';
 import { deleteGeometry, meshToPoints, subdivideTableSize } from '../set/meshOps';
 import { spacedValues } from '../set/points';
@@ -451,5 +452,63 @@ describe('distribuição de pontos com atributos e com distância mínima (spec 
             'distance',
             'rounds',
         ]);
+    });
+});
+
+describe('a serialização dos nós de geometria (spec 049, T057)', () => {
+    it('os nós criados por função voltam pelo nome: os mesmos objetos', () => {
+        const r = defaultNodeRegistry;
+        expect(r.get('set.storeAttribute.mesh.point.slope.f32')).toBe(
+            storeAttribute('slope', 'f32'),
+        );
+        expect(r.get('set.storeAttribute.points.point.age.i32')).toBe(
+            storeAttribute('age', 'i32', 'point', 'points'),
+        );
+        expect(r.get('input.attribute.face.tint.color')).toBe(attribute('tint', 'color', 'face'));
+        expect(r.get('set.convertDomain.face.top.f32')).toBe(convertDomain('top', 'f32', 'face'));
+        expect(r.get('set.deleteGeometry.face')).toBe(deleteGeometry('face'));
+        expect(r.get('set.meshToPoints.faces')).toBe(meshToPoints('faces'));
+        // Nomes que não são da família.
+        expect(r.get('set.storeAttribute.mesh.point.slope.f64')).toBeUndefined();
+        expect(r.get('set.storeAttribute.points.face.slope.f32')).toBeUndefined();
+        expect(r.get('input.attribute.point.slope')).toBeUndefined();
+        expect(r.get('set.convertDomain.point.kind.i32')).toBeUndefined();
+    });
+
+    it('um grafo de geometria com atributos, operações e regras vai a texto e volta com a mesma forma e o mesmo plano', () => {
+        const graph = new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [5, 5] }),
+                h: storeAttribute('h', 'f32'),
+                rd: attribute('h', 'f32').with({}),
+                cut: deleteGeometry('point'),
+                s: nodes.set.subdivide,
+                b: nodes.set.sphere.with({ radius: 0.5 }),
+                j: nodes.set.joinGeometry,
+                pts: nodes.set.distributeSpaced.with({ distance: 0.2 }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['g.mesh', 'h.mesh'],
+                ['h.mesh', 'cut.mesh'],
+                ['rd.value', 'cut.selection'],
+                ['cut.mesh', 's.mesh'],
+                ['s.mesh', 'j.a'],
+                ['b.mesh', 'j.b'],
+                ['j.mesh', 'pts.mesh'],
+                ['j.mesh', 'out.mesh'],
+            ],
+        });
+        const json = toJSON(graph, defaultNodeRegistry);
+        const back = fromJSON(JSON.parse(JSON.stringify(json)) as typeof json, defaultNodeRegistry);
+        expect(toJSON(back, defaultNodeRegistry)).toEqual(json);
+        const shape = (g: NodeGraph) => {
+            const p = compileSetGraph(g, (n) => g.node(n).values);
+            return {
+                sets: p.sets.map((x) => [x.key, x.capacity, x.slot, x.count]),
+                layout: p.attributes.all().map((a) => `${a.domain}.${a.name}:${a.type}`),
+            };
+        };
+        expect(shape(back)).toEqual(shape(graph));
     });
 });
