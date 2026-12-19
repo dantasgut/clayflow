@@ -131,6 +131,17 @@ aviso de capacidade excedida (a contagem pedida fica num registro lido com atras
 | M4  | O colisor de malha da 046 aceita vértices escritos pela GPU?                                         | Leitura do fluxo do colisor      |
 | M5  | Quantos buffers por estágio sobram nos kernels dos nós com dois domínios de atributos e uma regra?   | Contagem no pior nó              |
 
+### Respostas (2026-12-19, por leitura)
+
+- **M1 — sim.** O `RaySceneFlow` recebe toda entidade com geometria, material e transformação e já trata a geometria
+  com registro indireto (`ray_gather_triangles_indirect_main`; reconstrói quando o produtor anuncia a gravação). A cena
+  de luz rebatida do smoke já usa uma malha de grafo (`support/giScenes.ts`). A T043 fica só com a conferência num caso.
+- **M3 — o campo existe.** O grupo do descarte tem `source` (a contagem vinda da GPU, usada pela malha adaptativa). O
+  que falta saber é se a lista de cópias do grupo pode vir de um buffer escrito pela GPU: fica com a M2, na fase E.
+- **M4 — não.** O `MeshCollider` recebe os triângulos da CPU (`Float32Array`) e estende o colisor de superfície no
+  modo de distância. A malha de grafo precisa de um caminho que leia os vértices da GPU (T044).
+- **M2 e M5 — em aberto**, a responder nas fases que dependem delas (E e B), com o código à mão.
+
 ## 4. Riscos
 
 - **As cópias (D5)** tocam o desenho, a sombra e os raios. Entram depois dos atributos e dos campos, e por partes: o

@@ -18,6 +18,18 @@ export type {
 export { NodeGraphError } from './NodeGraphError';
 export type { NodeGraphErrorKind } from './NodeGraphError';
 export { NodeRegistry } from './NodeRegistry';
+export {
+    AttributeLayout,
+    ATTRIBUTE_DOMAINS,
+    RESERVED_ATTRIBUTES,
+    attributeFieldType,
+} from './AttributeLayout';
+export type {
+    AttributeType,
+    AttributeDomain,
+    AttributeSpec,
+    AttributeRead,
+} from './AttributeLayout';
 export { defineSetNode, setType, setPointInput } from './SetNode';
 export type {
     SetType,
@@ -30,6 +42,7 @@ export type {
     CapacityContext,
     SetCountRule,
     SetNodeDefinitionOptions,
+    SetNodeAttributes,
     SetNodeDefinition,
     SetNodeUse,
 } from './SetNode';

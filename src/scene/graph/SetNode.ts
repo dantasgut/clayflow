@@ -14,6 +14,7 @@ import type { BindablePoint } from '../shaders/bindPoints';
 import type { WgslModule } from '../shaders/WgslModule';
 import type { WgslPoint } from '../shaders/WgslPoint';
 import type { WgslResource } from '../shaders/WgslResource';
+import type { AttributeRead, AttributeSpec } from './AttributeLayout';
 import type { NodeParam } from './NodeDefinition';
 import { NodeGraphError } from './NodeGraphError';
 
@@ -132,8 +133,23 @@ export interface SetNodeDefinitionOptions {
     readonly counts?: Readonly<Record<string, SetCountRule>>;
     /** O nó depende do tempo: o grafo é refeito a cada quadro. */
     readonly animated?: boolean;
+    /** Os atributos que o nó guarda e lê na geometria que passa por ele (spec 049). */
+    readonly attributes?: SetNodeAttributes;
     /** Cria a instância (kernels ligados aos conjuntos). */
     readonly create: (c: SetNodeContext) => SetNodeInstance;
+}
+
+/**
+ * O que um nó de conjunto faz com os atributos da geometria (spec 049, D2 e D3): os que guarda (`stores`: entram no
+ * layout do grafo e passam a existir nas saídas dele), os que lê (`reads`: conferidos na montagem — têm de ter sido
+ * guardados antes, no fio que chega ao nó) e as saídas cuja quantidade de elementos não é a de uma entrada (`remaps`:
+ * o nó escreve o mapa de origem delas, e o compilador leva os atributos por ele).
+ */
+export interface SetNodeAttributes {
+    readonly stores?: readonly AttributeSpec[];
+    readonly reads?: readonly AttributeRead[];
+    /** Portas de saída com mapa de origem. */
+    readonly remaps?: readonly string[];
 }
 
 /** Definição de um nó de conjunto (imutável). */
@@ -146,6 +162,7 @@ export interface SetNodeDefinition {
     readonly capacity: (c: CapacityContext) => Readonly<Record<string, number>>;
     readonly counts: Readonly<Record<string, SetCountRule>>;
     readonly animated: boolean;
+    readonly attributes: Required<SetNodeAttributes>;
     readonly create: (c: SetNodeContext) => SetNodeInstance;
     /** Uso do nó com valores próprios. */
     with(values: Readonly<Record<string, ExtensionParamValue>>): SetNodeUse;
@@ -195,6 +212,13 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
                 `a contagem de '${key}' segue '${rule.same}', que não é conjunto de entrada do mesmo schema`,
             );
     }
+    const attributes: Required<SetNodeAttributes> = Object.freeze({
+        stores: Object.freeze([...(options.attributes?.stores ?? [])]),
+        reads: Object.freeze([...(options.attributes?.reads ?? [])]),
+        remaps: Object.freeze([...(options.attributes?.remaps ?? [])]),
+    });
+    for (const port of attributes.remaps)
+        if (!(port in outputs)) fail(`mapa de origem para '${port}', que não é porta de saída`);
     const definition: SetNodeDefinition = Object.freeze({
         level: 'set' as const,
         name: options.name,
@@ -204,6 +228,7 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
         capacity: options.capacity ?? (() => ({})),
         counts,
         animated: options.animated === true,
+        attributes,
         create: options.create,
         with(values: Readonly<Record<string, ExtensionParamValue>>): SetNodeUse {
             for (const k of Object.keys(values))

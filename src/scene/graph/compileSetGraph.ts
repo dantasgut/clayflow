@@ -4,6 +4,7 @@ import { StructSchema } from '../descriptors/StructSchema';
 import { POINT_PARAMS } from '../shaders/WgslPoint';
 import { wgslModule, type WgslModule } from '../shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../shaders/WgslResource';
+import { AttributeLayout, type AttributeSpec } from './AttributeLayout';
 import type { NodeGraph } from './NodeGraph';
 import { NodeGraphError } from './NodeGraphError';
 import type { PointTarget, SetNodeDefinition, SetPointInput, SetType } from './SetNode';
@@ -35,6 +36,8 @@ export interface PlannedNode {
     readonly inputs: ReadonlyMap<string, PlannedSet>;
     readonly outputs: ReadonlyMap<string, PlannedSet>;
     readonly points: ReadonlyMap<string, FusedPointPlan>;
+    /** Os atributos já guardados na geometria que sai de cada porta de saída (`domínio.nome`). */
+    readonly available: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /** Plano de execução de um grafo de conjunto. */
@@ -49,6 +52,8 @@ export interface SetGraphPlan {
     readonly cpuCounts: ReadonlyMap<number, number>;
     /** Algum nó depende do tempo. */
     readonly animated: boolean;
+    /** Os atributos do grafo por domínio (spec 049): a união do que os nós guardam. */
+    readonly attributes: AttributeLayout;
 }
 
 const isPointInput = (t: SetType | SetPointInput): t is SetPointInput => 'kind' in t;
@@ -147,11 +152,15 @@ export function compileSetGraph(
     const cpuCounts = new Map<number, number>();
     let slots = 0;
     let animated = false;
+    // Os atributos guardados em cada fio (`nó.porta` de saída → `domínio.nome`) e os de todo o grafo (spec 049).
+    const flowing = new Map<string, ReadonlySet<string>>();
+    const stored: AttributeSpec[] = [];
     for (const id of graph.setOrder()) {
         const def = graph.node(id).set!;
         animated ||= def.animated;
         const inputs = new Map<string, PlannedSet>();
         const points = new Map<string, FusedPointPlan>();
+        const arriving = new Set<string>();
         for (const [port, type] of Object.entries(def.inputs)) {
             if (isPointInput(type)) {
                 const sub = graph.pointGraphFor(`${id}.${port}`);
@@ -161,6 +170,23 @@ export function compileSetGraph(
             const src = graph.sourceOf(`${id}.${port}`)!;
             for (const set of Object.keys(type.sets))
                 inputs.set(`${port}.${set}`, produced.get(`${src}.${set}`)!);
+            for (const a of flowing.get(src) ?? []) arriving.add(a);
+        }
+        // O atributo lido tem de ter sido guardado antes, num fio que chega ao nó.
+        for (const read of def.attributes.reads)
+            if (!arriving.has(`${read.domain}.${read.name}`))
+                throw new NodeGraphError(
+                    'unconnected-input',
+                    `SetGraph: '${id}' (${def.name}) lê o atributo '${read.name}' (${read.domain}), que nenhum nó antes dele guarda`,
+                    [id, read.name],
+                );
+        stored.push(...def.attributes.stores);
+        const leaving = new Set(arriving);
+        for (const a of def.attributes.stores) leaving.add(`${a.domain}.${a.name}`);
+        const available = new Map<string, ReadonlySet<string>>();
+        for (const port of Object.keys(def.outputs)) {
+            available.set(port, leaving);
+            flowing.set(`${id}.${port}`, leaving);
         }
         const values = valuesOf(id);
         const capacities = def.capacity({
@@ -203,7 +229,9 @@ export function compileSetGraph(
                 sets.push(planned);
             }
         }
-        nodes.push({ id, definition: def, inputs, outputs, points });
+        nodes.push({ id, definition: def, inputs, outputs, points, available });
     }
-    return { nodes, sets, slots: Math.max(1, slots), cpuCounts, animated };
+    // O mesmo nome com tipos diferentes no mesmo domínio é recusado aqui.
+    const attributes = AttributeLayout.of(stored);
+    return { nodes, sets, slots: Math.max(1, slots), cpuCounts, animated, attributes };
 }

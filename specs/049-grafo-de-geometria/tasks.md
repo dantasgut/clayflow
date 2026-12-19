@@ -9,12 +9,13 @@ de registrar; smokes só em casos pequenos, um por vez, com a memória conferida
 ## Fase A — Base: conferências e o layout de atributos
 
 - [ ] T001 Conferir M1 a M5 por leitura e registrar as respostas em `specs/049-grafo-de-geometria/research.md` (seção 3)
-- [ ] T002 Criar `src/scene/graph/AttributeLayout.ts`: o atributo (nome, tipo, domínio), o layout por domínio, a união, o registro gerado (`StructSchema`) e os erros (mesmo nome com tipos diferentes; nome reservado)
-- [ ] T003 [P] Testes de `AttributeLayout` em `src/scene/graph/__tests__/AttributeLayout.test.ts`
-- [ ] T004 Em `src/scene/graph/SetNode.ts`: o nó declara os atributos que guarda e os que lê (`stores`, `reads`), e se muda a quantidade de elementos (`remaps`)
-- [ ] T005 Em `src/scene/graph/compileSetGraph.ts`: inferir o layout por domínio do grafo, validar as leituras (atributo que ninguém guarda antes naquele fio) e expor o layout no plano
-- [ ] T006 [P] Testes da inferência e da validação em `src/scene/graph/__tests__/compileSetGraph.attributes.test.ts`
-- [ ] T007 Ponto de controle da fase A em `specs/049-grafo-de-geometria/checkpoints.md`
+      Parcial (2026-12-19): M1, M3 e M4 respondidas; M2 (fase E) e M5 (fase B) ficam para quando o código delas existir
+- [x] T002 Criar `src/scene/graph/AttributeLayout.ts`: o atributo (nome, tipo, domínio), o layout por domínio, a união, o registro gerado (`StructSchema`) e os erros (mesmo nome com tipos diferentes; nome reservado)
+- [x] T003 [P] Testes de `AttributeLayout` em `src/scene/graph/__tests__/AttributeLayout.test.ts`
+- [x] T004 Em `src/scene/graph/SetNode.ts`: o nó declara os atributos que guarda e os que lê (`stores`, `reads`), e se muda a quantidade de elementos (`remaps`)
+- [x] T005 Em `src/scene/graph/compileSetGraph.ts`: inferir o layout por domínio do grafo, validar as leituras (atributo que ninguém guarda antes naquele fio) e expor o layout no plano
+- [x] T006 [P] Testes da inferência e da validação em `src/scene/graph/__tests__/compileSetGraph.attributes.test.ts`
+- [x] T007 Ponto de controle da fase A em `specs/049-grafo-de-geometria/checkpoints.md`
 
 ## Fase B — Atributos e campos (US1, US2)
 
