@@ -315,19 +315,18 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             // Um registro por contagem: os conjuntos que partilham a contagem de outro não repetem o aviso.
             if (s.count !== 'gpu' || seen.has(s.slot)) continue;
             seen.add(s.slot);
-            const lost = Number(dropped[s.slot] ?? 0);
+            const lost = dropped[s.slot] ?? 0;
             if (lost > 0)
                 sets.push({
                     key: s.key,
                     capacity: s.capacity,
-                    requested: Number(counts[s.slot] ?? 0) + lost,
+                    requested: (counts[s.slot] ?? 0) + lost,
                 });
         }
         // Os tetos dos nós (a saída no alvo): a contagem que chegou ao nó contra a capacidade que ele grava.
         r.instances.forEach((instance, k) => {
             for (const limit of instance.limits?.() ?? []) {
-                const requested =
-                    Number(counts[limit.slot] ?? 0) + Number(dropped[limit.slot] ?? 0);
+                const requested = (counts[limit.slot] ?? 0) + (dropped[limit.slot] ?? 0);
                 if (requested > limit.capacity)
                     sets.push({
                         key: `${r.plan.nodes[k]!.id}.${limit.name}`,
