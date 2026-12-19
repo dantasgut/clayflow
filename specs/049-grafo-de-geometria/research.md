@@ -140,7 +140,10 @@ aviso de capacidade excedida (a contagem pedida fica num registro lido com atras
   que falta saber é se a lista de cópias do grupo pode vir de um buffer escrito pela GPU: fica com a M2, na fase E.
 - **M4 — não.** O `MeshCollider` recebe os triângulos da CPU (`Float32Array`) e estende o colisor de superfície no
   modo de distância. A malha de grafo precisa de um caminho que leia os vértices da GPU (T044).
-- **M2 e M5 — em aberto**, a responder nas fases que dependem delas (E e B), com o código à mão.
+- **M5 — cabe.** O pior programa da fase B é o da conversão de face para ponto: seis buffers de storage (as contagens,
+  os triângulos, os atributos por ponto e por face de entrada, o de saída e a soma) e um uniforme — abaixo dos oito que
+  o WebGPU garante.
+- **M2 — em aberto**, a responder na fase E, com o código à mão.
 
 ## 4. Riscos
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { realizeTable } from '../set/points';
 import {
     compact,
+    convertDomain,
     displace,
     distributeOnMesh,
     grid,
@@ -10,7 +11,9 @@ import {
     recomputeNormals,
     reduce,
     sequence,
+    setPosition,
     sort,
+    storeAttribute,
     type ReferenceMesh,
 } from '../reference/set';
 
@@ -112,5 +115,54 @@ describe('referências dos nós de conjunto', () => {
             18, 0, 9, 0,
         ]);
         expect([...sequence(4, 10, 3)]).toEqual([10, 13, 16, 19]);
+    });
+});
+
+describe('referência dos atributos e da posição por regra (spec 049, T014)', () => {
+    // Dois triângulos num quadrado de lado 2 no plano y = 0, com um vértice a mais sem face.
+    const quad: ReferenceMesh = {
+        vertices: Float64Array.from(
+            [
+                [-1, 0, -1, 0, 1, 0, 0, 0],
+                [1, 0, -1, 0, 1, 0, 1, 0],
+                [-1, 0, 1, 0, 1, 0, 0, 1],
+                [1, 0, 1, 0, 1, 0, 1, 1],
+                [5, 5, 5, 0, 1, 0, 0, 0],
+            ].flat(),
+        ),
+        triangles: Uint32Array.from([0, 2, 1, 1, 2, 3]),
+    };
+
+    it('storeAttribute por ponto: a regra em cada vértice; por face: no centro, com a normal da face', () => {
+        expect([...storeAttribute(quad, 'point', (e) => e.position[0] + e.index)]).toEqual([
+            -1, 2, 1, 4, 9,
+        ]);
+        const centers = storeAttribute(quad, 'face', (e) => e.position[0]);
+        expect(centers[0]).toBeCloseTo(-1 / 3, 12);
+        expect(centers[1]).toBeCloseTo(1 / 3, 12);
+        // (b − a) × (c − a) dos dois triângulos aponta para +y.
+        expect([...storeAttribute(quad, 'face', (e) => e.normal[1])]).toEqual([1, 1]);
+    });
+
+    it('convertDomain: de ponto para face, a média dos três; de face para ponto, a média das faces do vértice', () => {
+        const byPoint = [3, 6, 9, 12, 100];
+        expect([...convertDomain(quad, byPoint, 'point')]).toEqual([6, 9]);
+        // Os vértices 1 e 2 tocam as duas faces; o 0 só a primeira, o 3 só a segunda; o 4 nenhuma (fica como estava).
+        expect([...convertDomain(quad, [10, 20], 'face', [0, 0, 0, 0, 7])]).toEqual([
+            10, 15, 15, 20, 7,
+        ]);
+    });
+
+    it('setPosition: só os selecionados andam; sem regras, nada muda', () => {
+        const moved = setPosition(quad, {
+            offset: (e) => [0, e.position[0], 0],
+            selection: (e) => (e.position[0] > 0 ? 1 : 0),
+        });
+        const ys = Array.from({ length: 5 }, (_, k) => moved.vertices[k * 8 + 1]);
+        expect(ys).toEqual([0, 1, 0, 1, 10]);
+        expect([...setPosition(quad, {}).vertices]).toEqual([...quad.vertices]);
+        const placed = setPosition(quad, { position: () => [1, 2, 3] });
+        expect([...placed.vertices.slice(0, 3)]).toEqual([1, 2, 3]);
+        expect(placed.triangles).toBe(quad.triangles);
     });
 });

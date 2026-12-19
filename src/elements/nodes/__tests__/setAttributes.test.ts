@@ -14,7 +14,7 @@ import { composeWgsl } from '../../../scene/shaders/composeWgsl';
 import { specName, workHarness } from '../../gpu/__tests__/helpers/workHarness';
 import { recordingFrame } from '../../physics/__tests__/helpers/recordingFrame';
 import { nodes } from '../index';
-import { attribute, storeAttribute } from '../set/attributes';
+import { attribute, convertDomain, storeAttribute } from '../set/attributes';
 import { attributesLoader } from '../set/attributeShaders';
 
 // Os nós de atributo (spec 049, US1): guardar o valor de uma regra como atributo e lê-lo adiante. O registro de cada
@@ -267,5 +267,58 @@ describe('set.setPosition (spec 049, T013 e T015)', () => {
         expect(sourceOf(h.core, 'n:position_pipeline')).toContain(
             'set_points_out[i] = SetPoint(q.x, q.y, q.z, m.nx, m.ny, m.nz);',
         );
+    });
+});
+
+describe('set.convertDomain (spec 049, T012)', () => {
+    const both = AttributeLayout.of([
+        { name: 'heat', type: 'f32', domain: 'point' },
+        { name: 'heat', type: 'f32', domain: 'face' },
+        { name: 'flow', type: 'vec3f', domain: 'point' },
+        { name: 'flow', type: 'vec3f', domain: 'face' },
+    ]);
+
+    it('de ponto para face: um despacho pelos triângulos, a média dos três vértices', () => {
+        const h = workHarness();
+        const node = convertDomain('heat', 'f32', 'point');
+        expect(run(node, context(h, both, { vertices: 2, triangles: 5 }))).toEqual([
+            ['set.convertDomain', [-1, setDispatchOffset(5)]],
+        ]);
+        const source = sourceOf(h.core, 'n:convert_pipeline');
+        expect(source).toContain(
+            'a.heat = (point_attributes_in[t.a].heat + point_attributes_in[t.b].heat + point_attributes_in[t.c].heat) / 3.0;',
+        );
+        expect(source).toContain('face_attributes_out[i] = a;');
+        expect(node.attributes.stores).toEqual([{ name: 'heat', type: 'f32', domain: 'face' }]);
+        expect(node.attributes.reads).toEqual([{ name: 'heat', domain: 'point' }]);
+    });
+
+    it('de face para ponto: zera a soma, soma por face em ponto fixo, divide por vértice', () => {
+        const h = workHarness();
+        const node = convertDomain('flow', 'vec3f', 'face');
+        expect(run(node, context(h, both, { vertices: 2, triangles: 5 }))).toEqual([
+            ['set.convertDomain.accumulate', [-1, setDispatchOffset(5)]],
+            ['set.convertDomain', [-1, setDispatchOffset(2)]],
+        ]);
+        const source = sourceOf(h.core, 'n:convert_pipeline');
+        expect(source).toContain('atomicAdd(&convert_accum[4u * k + 3u], 1i);');
+        expect(source).toContain('let v = face_attributes_in[i].flow;');
+        expect(source).toContain('point_attributes_out[i] = a;');
+        expect(node.attributes.stores).toEqual([{ name: 'flow', type: 'vec3f', domain: 'point' }]);
+    });
+
+    it('no grafo: converter um atributo que ninguém guardou no domínio de origem é recusado', () => {
+        const g = new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [4, 4] }),
+                cv: convertDomain('heat', 'f32', 'face'),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['g.mesh', 'cv.mesh'],
+                ['cv.mesh', 'out.mesh'],
+            ],
+        });
+        expect(() => compileSetGraph(g, (id) => g.node(id).values)).toThrow(/'cv'.*'heat'.*face/);
     });
 });

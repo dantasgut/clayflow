@@ -28,8 +28,9 @@ import {
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { POINT_PARAMS } from '../../../scene/shaders/WgslPoint';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
+import type { BindingSource } from '../../../scene/flows/FlowBinding';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
-import { setCount } from '../../gpu/compute/shaders';
+import { fixedPoint, setCount } from '../../gpu/compute/shaders';
 import { MESH, MeshTriangleSchema, POINTS, SetPointSchema } from './schemas';
 import { setCommon, setResources as R } from './shaders';
 import { SetNodeKernels } from './SetNodeKernels';
@@ -320,6 +321,220 @@ export function storeAttribute(
         },
     });
     stores.set(key, node);
+    return node;
+}
+
+/** Parâmetros de `set.convertDomain`: os registros de contagem dos vértices e dos triângulos. */
+export const ConvertDomainParamsSchema = new StructSchema(
+    'ConvertDomainParams',
+    { vertices_slot: FieldType.u32, triangles_slot: FieldType.u32 },
+    { addressSpace: 'uniform' },
+);
+
+const convertParams = wgslResource({
+    name: 'convert_domain',
+    binding: { uniform: true },
+    type: { schema: ConvertDomainParamsSchema },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+/** A soma por vértice da conversão de face para ponto: quatro inteiros (x, y, z em ponto fixo e a contagem). */
+const convertAccum = wgslResource({
+    name: 'convert_accum',
+    binding: { storage: 'read_write' },
+    type: { wgsl: 'atomic<i32>', array: true },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+/**
+ * Escala do ponto fixo da soma de face para ponto: resolução 1/65536 (~1,5e-5) e faixa ±32 768 na soma das faces de um
+ * vértice.
+ */
+const CONVERT_FIXED_SCALE = 65536;
+
+/** Tipos de atributo que a conversão de domínio sabe fazer a média. */
+export type AveragedAttributeType = 'f32' | 'vec3f' | 'color';
+
+const converters = new Map<string, WgslModule>();
+
+/** O programa gerado da conversão de `name` entre ponto e face, para o layout do grafo. */
+function convertKernel(
+    name: string,
+    type: AveragedAttributeType,
+    from: 'point' | 'face',
+    layout: AttributeLayout,
+): { shader: WgslModule; resources: Record<'pointIn' | 'faceIn' | 'out', WgslResource> } {
+    const point = layout.schema('point')!;
+    const face = layout.schema('face')!;
+    const to = from === 'point' ? 'face' : 'point';
+    const resources = {
+        pointIn: attributeBuffer(point, 'point', 'in'),
+        faceIn: attributeBuffer(face, 'face', 'in'),
+        out: attributeBuffer(to === 'point' ? point : face, to, 'out'),
+    };
+    const key = `${point.name}:${face.name}:${name}:${VALUE_TYPE[type]}:${from}`;
+    let shader = converters.get(key);
+    if (shader === undefined) {
+        const wgsl = VALUE_TYPE[type];
+        const vector = wgsl === 'vec3f';
+        const head =
+            '(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {';
+        const source =
+            from === 'point'
+                ? [
+                      `// Nó \`set.convertDomain\` (spec 049): o atributo '${name}' por face é a média do dos três vértices da face.`,
+                      '// Os outros atributos por face seguem iguais. Gerado do layout do grafo.',
+                      '@compute @workgroup_size(SCAN_GROUP)',
+                      `fn convert_domain_main${head}`,
+                      '    let i = set_invocation(gid, nwg);',
+                      '    if (i >= set_count_level(convert_domain.triangles_slot, 0u)) { return; }',
+                      '    let t = mesh_triangles_in[i];',
+                      '    var a = face_attributes_in[i];',
+                      `    a.${name} = (point_attributes_in[t.a].${name} + point_attributes_in[t.b].${name} + point_attributes_in[t.c].${name}) / 3.0;`,
+                      '    face_attributes_out[i] = a;',
+                      '}',
+                  ]
+                : [
+                      `// Nó \`set.convertDomain\` (spec 049): o atributo '${name}' por ponto é a média do das faces que tocam o vértice`,
+                      '// (o vértice sem face fica com o valor que tinha). A soma é em ponto fixo por `atomicAdd` de inteiros: a ordem das',
+                      '// invocações não muda o resultado. Os outros atributos por ponto seguem iguais. Gerado do layout do grafo.',
+                      `const CONVERT_FIXED_SCALE: f32 = ${CONVERT_FIXED_SCALE}.0;`,
+                      '',
+                      `fn convert_add(k: u32, v: ${wgsl}) {`,
+                      ...(vector
+                          ? [
+                                '    atomicAdd(&convert_accum[4u * k], fixed_from_f32(v.x, CONVERT_FIXED_SCALE));',
+                                '    atomicAdd(&convert_accum[4u * k + 1u], fixed_from_f32(v.y, CONVERT_FIXED_SCALE));',
+                                '    atomicAdd(&convert_accum[4u * k + 2u], fixed_from_f32(v.z, CONVERT_FIXED_SCALE));',
+                            ]
+                          : [
+                                '    atomicAdd(&convert_accum[4u * k], fixed_from_f32(v, CONVERT_FIXED_SCALE));',
+                            ]),
+                      '    atomicAdd(&convert_accum[4u * k + 3u], 1i);',
+                      '}',
+                      '',
+                      '// Passo 1 (um por face): o valor da face somado nos três vértices dela.',
+                      '@compute @workgroup_size(SCAN_GROUP)',
+                      `fn convert_accumulate_main${head}`,
+                      '    let i = set_invocation(gid, nwg);',
+                      '    if (i >= set_count_level(convert_domain.triangles_slot, 0u)) { return; }',
+                      '    let t = mesh_triangles_in[i];',
+                      '    if (max(t.a, max(t.b, t.c)) >= set_count_level(convert_domain.vertices_slot, 0u)) { return; }',
+                      `    let v = face_attributes_in[i].${name};`,
+                      '    convert_add(t.a, v);',
+                      '    convert_add(t.b, v);',
+                      '    convert_add(t.c, v);',
+                      '}',
+                      '',
+                      '// Passo 2 (um por vértice): a soma dividida pela contagem.',
+                      '@compute @workgroup_size(SCAN_GROUP)',
+                      `fn convert_domain_main${head}`,
+                      '    let i = set_invocation(gid, nwg);',
+                      '    if (i >= set_count_level(convert_domain.vertices_slot, 0u)) { return; }',
+                      '    var a = point_attributes_in[i];',
+                      '    let n = atomicLoad(&convert_accum[4u * i + 3u]);',
+                      '    if (n > 0i) {',
+                      vector
+                          ? `        a.${name} = vec3f(fixed_to_f32(atomicLoad(&convert_accum[4u * i]), CONVERT_FIXED_SCALE), fixed_to_f32(atomicLoad(&convert_accum[4u * i + 1u]), CONVERT_FIXED_SCALE), fixed_to_f32(atomicLoad(&convert_accum[4u * i + 2u]), CONVERT_FIXED_SCALE)) / f32(n);`
+                          : `        a.${name} = fixed_to_f32(atomicLoad(&convert_accum[4u * i]), CONVERT_FIXED_SCALE) / f32(n);`,
+                      '    }',
+                      '    point_attributes_out[i] = a;',
+                      '}',
+                  ];
+        shader = wgslModule({
+            name: `set_convert_domain_${key.replace(/[^A-Za-z0-9_]/g, '_')}`,
+            source: source.join('\n'),
+            requires: [
+                setCommon,
+                setCount,
+                ...(from === 'face' ? [fixedPoint, convertAccum] : []),
+                convertParams,
+                R.trianglesIn,
+                resources.pointIn,
+                resources.faceIn,
+                resources.out,
+            ],
+            structs: [ConvertDomainParamsSchema, MeshTriangleSchema, point, face],
+        });
+        converters.set(key, shader);
+    }
+    return { shader, resources };
+}
+
+const conversions = new Map<string, SetNodeDefinition>();
+
+/**
+ * `set.convertDomain`: leva o atributo `name` da malha de um domínio para o outro (spec 049, FR-004), com o mesmo nome:
+ * de ponto para face, a média dos três vértices da face; de face para ponto, a média das faces que tocam o vértice (o
+ * vértice sem face fica com o valor que tinha). Para número, vetor e cor. A malha passa adiante sem cópia.
+ *
+ * A soma de face para ponto é em ponto fixo (determinística): resolução ~1,5e-5 e faixa ±32 768 na soma das faces de um
+ * vértice.
+ */
+export function convertDomain(
+    name: string,
+    type: AveragedAttributeType,
+    from: 'point' | 'face',
+): SetNodeDefinition {
+    const key = `${name}:${type}:${from}`;
+    const known = conversions.get(key);
+    if (known !== undefined) return known;
+    const to = from === 'point' ? 'face' : 'point';
+    const node = defineSetNode({
+        name: `set.convertDomain.${from}.${name}.${type}`,
+        inputs: { mesh: MESH },
+        outputs: { mesh: MESH },
+        through: { mesh: 'mesh' },
+        attributes: { stores: [{ name, type, domain: to }], reads: [{ name, domain: from }] },
+        create: (c) => {
+            const k = new SetNodeKernels(c, ConvertDomainParamsSchema);
+            const { shader, resources } = convertKernel(name, type, from, c.layout);
+            const vertices = c.input('mesh', 'vertices');
+            const triangles = c.input('mesh', 'triangles');
+            const bindings: (readonly [WgslResource, BindingSource])[] = [
+                [convertParams, k.params],
+                [R.countsRead, c.counts],
+                [R.trianglesIn, triangles.buffer],
+                [resources.pointIn, c.attributes('input', 'mesh', 'point')!.buffer],
+                [resources.faceIn, c.attributes('input', 'mesh', 'face')!.buffer],
+                [resources.out, c.attributes('output', 'mesh', to)!.buffer],
+            ];
+            const accum = from === 'face' ? k.storage('accum', vertices.capacity * 16) : undefined;
+            if (accum !== undefined) {
+                bindings.push([convertAccum, accum]);
+                k.kernel('accumulate', shader, 'convert_accumulate_main', bindings);
+            }
+            k.kernel('convert', shader, 'convert_domain_main', bindings);
+            return {
+                update: () => {
+                    k.write({ vertices_slot: vertices.slot, triangles_slot: triangles.slot });
+                },
+                record: (frame) => {
+                    if (accum !== undefined) {
+                        frame.clear(accum);
+                        k.indirect(
+                            frame,
+                            'set.convertDomain.accumulate',
+                            'accumulate',
+                            triangles.slot,
+                        );
+                    }
+                    k.indirect(
+                        frame,
+                        'set.convertDomain',
+                        'convert',
+                        from === 'point' ? triangles.slot : vertices.slot,
+                    );
+                },
+                dispose: () => {
+                    k.dispose();
+                },
+            };
+        },
+    });
+    conversions.set(key, node);
     return node;
 }
 

@@ -16,6 +16,8 @@ import {
 import {
     displaceHeight,
     displaceHeightTarget,
+    displaceSelection,
+    displaceSelectionTarget,
     setDisplace,
     setGrid,
     setNormals,
@@ -160,13 +162,15 @@ const sameMesh = {
 /**
  * `set.displace`: cada vértice anda `scale · height(position, normal, uv)` ao longo da normal. A entrada de ponto
  * `height` aceita um grafo de ponto com os argumentos `position`, `normal` e `uv` (nós `graphArgument`) que devolve
- * `f32`, fundido no kernel (sem grafo: 0). Normais, uv e triângulos seguem iguais; contagens as da entrada.
+ * `f32`, fundido no kernel (sem grafo: 0). A entrada `selection` (spec 049) limita o deslocamento aos vértices em que a
+ * regra dela passa de 0,5 (sem grafo: todos). Normais, uv e triângulos seguem iguais; contagens as da entrada.
  */
 export const displace = defineSetNode({
     name: 'set.displace',
     inputs: {
         mesh: MESH,
         height: setPointInput(displaceHeightTarget, displaceHeight, 'displace_height'),
+        selection: setPointInput(displaceSelectionTarget, displaceSelection, 'displace_selection'),
     },
     outputs: { mesh: MESH },
     params: { scale: { type: 'f32', default: 1 } },
@@ -176,10 +180,12 @@ export const displace = defineSetNode({
         const vin = c.input('mesh', 'vertices');
         const tin = c.input('mesh', 'triangles');
         const tout = c.output('mesh', 'triangles');
-        const fused = fusedKernel(setDisplace, displaceHeight, c.point('height'));
-        // A regra lê os atributos do vértice (spec 049): o carregador do layout no lugar do pronto.
+        const height = fusedKernel(setDisplace, displaceHeight, c.point('height'));
+        const fused = fusedKernel(height.shader, displaceSelection, c.point('selection'));
+        // As regras leem os atributos do vértice (spec 049): o carregador do layout no lugar do pronto.
         const { shader, bindings: attributes } = withAttributes(fused.shader, c, 'mesh', 'point');
         k.kernel('displace', shader, 'displace_main', [
+            ...height.bindings,
             ...fused.bindings,
             ...attributes,
             [R.displace, k.params],

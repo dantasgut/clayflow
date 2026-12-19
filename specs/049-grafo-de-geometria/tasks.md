@@ -9,7 +9,7 @@ de registrar; smokes só em casos pequenos, um por vez, com a memória conferida
 ## Fase A — Base: conferências e o layout de atributos
 
 - [ ] T001 Conferir M1 a M5 por leitura e registrar as respostas em `specs/049-grafo-de-geometria/research.md` (seção 3)
-      Parcial (2026-12-19): M1, M3 e M4 respondidas; M2 (fase E) e M5 (fase B) ficam para quando o código delas existir
+      Parcial (2026-12-19): M1, M3, M4 e M5 respondidas; M2 fica para a fase E
 - [x] T002 Criar `src/scene/graph/AttributeLayout.ts`: o atributo (nome, tipo, domínio), o layout por domínio, a união, o registro gerado (`StructSchema`) e os erros (mesmo nome com tipos diferentes; nome reservado)
 - [x] T003 [P] Testes de `AttributeLayout` em `src/scene/graph/__tests__/AttributeLayout.test.ts`
 - [x] T004 Em `src/scene/graph/SetNode.ts`: o nó declara os atributos que guarda e os que lê (`stores`, `reads`), e se muda a quantidade de elementos (`remaps`)
@@ -25,15 +25,15 @@ de registrar; smokes só em casos pequenos, um por vez, com a memória conferida
       Feito de outro jeito: o atributo é uma variável (`var<private>`) que o programa do nó carrega do registro do domínio antes de avaliar a regra; o compilador sabe o que a regra lê pelas marcas dos nós de leitura
 - [x] T010 [US1] O nó de ponto `input.attribute` em `src/elements/nodes/input/index.ts`, resolvido pelo compilador no registro do domínio
 - [x] T011 [US1] Os buffers de atributos por domínio nas portas `MESH` e `POINTS` em `src/elements/nodes/set/schemas.ts` e a alocação em `src/scene/graph/GraphFlow.ts`
-- [ ] T012 [US1] Os nós `set.storeAttribute` e `set.convertDomain` em `src/elements/nodes/set/attributes.ts`, com os kernels em `src/elements/gpu/wgsl/nodes/set/`
-      Parcial: `storeAttribute` feito (por ponto e por face na malha, por ponto na nuvem); falta `set.convertDomain`
-- [ ] T013 [US2] A seleção: a entrada `selection` e o seu uso em `set.displace` (`src/elements/nodes/set/mesh.ts`)
-      Parcial: a seleção está no `set.setPosition`; falta no `set.displace`
-- [ ] T014 [P] [US1] A referência na CPU dos nós de atributo em `src/elements/nodes/reference/` e os testes em `src/elements/nodes/__tests__/setAttributes.test.ts`
+- [x] T012 [US1] Os nós `set.storeAttribute` e `set.convertDomain` em `src/elements/nodes/set/attributes.ts`, com os kernels em `src/elements/gpu/wgsl/nodes/set/`
+      Feito: `storeAttribute` (por ponto e por face na malha, por ponto na nuvem) e `convertDomain` (número, vetor e cor; de face para ponto a soma é em ponto fixo, resolução ~1,5e-5)
+- [x] T013 [US2] A seleção: a entrada `selection` e o seu uso em `set.displace` (`src/elements/nodes/set/mesh.ts`)
+      Feito: a seleção no `set.setPosition` e no `set.displace`
+- [x] T014 [P] [US1] A referência na CPU dos nós de atributo em `src/elements/nodes/reference/` e os testes em `src/elements/nodes/__tests__/setAttributes.test.ts`
 - [x] T015 [US2] O nó `set.setPosition` (posição ou deslocamento por regra de vetor, com seleção) em `src/elements/nodes/set/mesh.ts`
 - [x] T016 [US1] [US2] Casos `atributo` (sem o material ainda: lido por outro nó) e `campo` em `src/__smokes__/geometryGraph.ts`
       Feito: `atributo` (4·10⁻⁸ por ponto, 7·10⁻⁸ por face) e `campo` (9·10⁻⁸; os não selecionados intactos)
-- [ ] T017 Ponto de controle da fase B
+- [x] T017 Ponto de controle da fase B
 
 ## Fase C — O mapa de origem, as primitivas e as operações (US4)
 

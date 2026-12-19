@@ -247,3 +247,121 @@ export function reduce(values: ArrayLike<number>, op: 'sum' | 'min' | 'max'): nu
 export function sequence(count: number, start: number, step: number): Uint32Array {
     return Uint32Array.from({ length: count }, (_, i) => (start + Math.imul(i, step)) >>> 0);
 }
+
+// ── Atributos e posição por regra (spec 049) ────────────────────────────────────────────────────────────────────────
+
+type Vec3 = readonly [number, number, number];
+
+/** O contexto de um elemento para uma regra: a posição, a normal, a coordenada de textura e o índice. */
+export interface ElementContext {
+    readonly position: Vec3;
+    readonly normal: Vec3;
+    readonly uv: readonly [number, number];
+    readonly index: number;
+}
+
+/** Uma regra avaliada por elemento. */
+export type ElementField<T> = (element: ElementContext) => T;
+
+/**
+ * O contexto de cada elemento da malha no domínio: por ponto, o vértice; por face, o centro, a normal unitária da face
+ * ((b − a) × (c − a); zero na face degenerada) e a média das coordenadas de textura.
+ */
+export function elementContexts(mesh: ReferenceMesh, domain: 'point' | 'face'): ElementContext[] {
+    const v = mesh.vertices;
+    if (domain === 'point')
+        return Array.from({ length: v.length / 8 }, (_, k) => ({
+            position: position(v, k),
+            normal: normal(v, k),
+            uv: uvOf(v, k),
+            index: k,
+        }));
+    return Array.from({ length: mesh.triangles.length / 3 }, (_, t) => {
+        const [a, b, c] = [0, 1, 2].map((k) => mesh.triangles[t * 3 + k]!) as [
+            number,
+            number,
+            number,
+        ];
+        const [pa, pb, pc] = [position(v, a), position(v, b), position(v, c)];
+        const e1 = pb.map((x, j) => x - pa[j]!);
+        const e2 = pc.map((x, j) => x - pa[j]!);
+        const across = [
+            e1[1]! * e2[2]! - e1[2]! * e2[1]!,
+            e1[2]! * e2[0]! - e1[0]! * e2[2]!,
+            e1[0]! * e2[1]! - e1[1]! * e2[0]!,
+        ];
+        const area = Math.hypot(across[0]!, across[1]!, across[2]!);
+        const uvs = [uvOf(v, a), uvOf(v, b), uvOf(v, c)];
+        return {
+            position: [0, 1, 2].map((j) => (pa[j]! + pb[j]! + pc[j]!) / 3) as unknown as Vec3,
+            normal: (area > 0 ? across.map((x) => x / area) : [0, 0, 0]) as unknown as Vec3,
+            uv: [0, 1].map((j) => (uvs[0]![j]! + uvs[1]![j]! + uvs[2]![j]!) / 3) as unknown as [
+                number,
+                number,
+            ],
+            index: t,
+        };
+    });
+}
+
+/** `set.storeAttribute`: o valor da regra em cada elemento do domínio (um número por elemento). */
+export function storeAttribute(
+    mesh: ReferenceMesh,
+    domain: 'point' | 'face',
+    value: ElementField<number>,
+): Float64Array {
+    return Float64Array.from(elementContexts(mesh, domain).map(value));
+}
+
+/**
+ * `set.convertDomain` de um atributo de número: de ponto para face, a média dos três vértices; de face para ponto, a
+ * média das faces que tocam o vértice (o vértice sem face fica com `before`, o valor que tinha).
+ */
+export function convertDomain(
+    mesh: ReferenceMesh,
+    values: ArrayLike<number>,
+    from: 'point' | 'face',
+    before?: ArrayLike<number>,
+): Float64Array {
+    const faces = mesh.triangles.length / 3;
+    if (from === 'point')
+        return Float64Array.from(
+            { length: faces },
+            (_, t) =>
+                [0, 1, 2].reduce((sum, k) => sum + values[mesh.triangles[t * 3 + k]!]!, 0) / 3,
+        );
+    const count = mesh.vertices.length / 8;
+    const sum = new Float64Array(count);
+    const touching = new Uint32Array(count);
+    for (let t = 0; t < faces; t++)
+        for (let k = 0; k < 3; k++) {
+            const vertex = mesh.triangles[t * 3 + k]!;
+            sum[vertex]! += values[t]!;
+            touching[vertex]!++;
+        }
+    return Float64Array.from({ length: count }, (_, k) =>
+        touching[k]! > 0 ? sum[k]! / touching[k]! : (before?.[k] ?? 0),
+    );
+}
+
+/**
+ * `set.setPosition`: cada vértice selecionado (a regra acima de 0,5; sem regra, todos) vai para `position + offset`
+ * (sem regra: a posição atual e zero); os outros ficam. Normais, uv e triângulos seguem iguais.
+ */
+export function setPosition(
+    mesh: ReferenceMesh,
+    rules: {
+        readonly position?: ElementField<Vec3>;
+        readonly offset?: ElementField<Vec3>;
+        readonly selection?: ElementField<number>;
+    },
+): ReferenceMesh {
+    const vertices = Float64Array.from(mesh.vertices);
+    for (const element of elementContexts(mesh, 'point')) {
+        if ((rules.selection?.(element) ?? 1) <= 0.5) continue;
+        const p = rules.position?.(element) ?? element.position;
+        const o = rules.offset?.(element) ?? [0, 0, 0];
+        for (let j = 0; j < 3; j++) vertices[element.index * 8 + j] = p[j]! + o[j]!;
+    }
+    return { vertices, triangles: mesh.triangles };
+}

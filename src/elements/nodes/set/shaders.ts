@@ -162,6 +162,22 @@ export const displaceHeightTarget = vertexFieldTarget(
     'DisplaceHeightParams',
 );
 
+/** Entrada `selection` de `set.displace` (spec 049): `displace_selection(position, normal, uv) -> f32`, pronto = 1 (todos). */
+export const displaceSelection: BindablePoint = Object.freeze({
+    name: 'displace_selection',
+    ready: wgslModule({
+        name: 'displace_selection_ready',
+        source: '// A seleção pronta do nó `set.displace` (spec 049): todos os vértices (verdadeiro acima de 0,5).\nfn displace_selection(position: vec3f, normal: vec3f, uv: vec2f) -> f32 {\n    return 1.0;\n}',
+    }),
+});
+
+/** Alvo do grafo de ponto da entrada `selection` de `set.displace`. */
+export const displaceSelectionTarget = vertexFieldTarget(
+    'set.displace.selection',
+    'displace_selection_graph',
+    'DisplaceSelectionParams',
+);
+
 /** `set.displace`. */
 export const setDisplace = wgslModule({
     name: 'set_displace',
@@ -170,6 +186,7 @@ export const setDisplace = wgslModule({
         setCommon,
         setCount,
         displaceHeight.ready,
+        displaceSelection.ready,
         attributesLoad.point.ready,
         R.displace,
         R.verticesIn,

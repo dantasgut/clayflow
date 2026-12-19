@@ -59,5 +59,25 @@ variáveis carregadas dos interpoladores.
   selecionados de 256 exatamente onde estavam). `nodeGraphs` parte b segue passando. Memória presa igual antes e depois
   (1,7 GB).
 
-**Falta da fase B**: converter atributo entre domínios; a seleção no `set.displace`; a referência dos nós de atributo na
-CPU como módulo (hoje a conta está no smoke); a contagem de buffers por estágio no pior nó (M5).
+## 2026-12-19 — Fase B concluída
+
+**Feito desde o ponto anterior**
+
+- A seleção no `set.displace` (a entrada `selection`; pronta: todos).
+- `convertDomain(nome, tipo, de)`: de ponto para face, a média dos três vértices; de face para ponto, a média das faces
+  que tocam o vértice, com a soma em ponto fixo por inteiros atômicos (a ordem das invocações não muda o resultado;
+  resolução ~1,5e-5, faixa ±32 768 na soma). Para número, vetor e cor.
+- A referência na CPU (`nodes/reference/set.ts`): o contexto do elemento por ponto e por face, `storeAttribute`,
+  `convertDomain` e `setPosition`.
+
+**Conferido**
+
+- 405 testes de `src/elements/nodes` e `src/scene/graph` passam.
+- Smoke `geometryGraph` `atributo`, na GPU: de ponto para face 1,2·10⁻⁷; de face para ponto 6,9·10⁻⁶ (limite 5·10⁻⁵, pela
+  resolução do ponto fixo). `campo` segue passando com a seleção no deslocar. Memória presa 1,7 GB antes e depois.
+- M5: o pior programa usa seis buffers de storage.
+
+**Ficou de fora desta fase**: a regra da densidade do `set.distributeOnMesh` ainda não lê atributos (ela é avaliada num
+ponto dentro do triângulo, não num elemento; pede os atributos interpolados) — entra com a distância mínima, na T024.
+
+**Próximo**: fase C — o mapa de origem e o transporte dos atributos; as primitivas e as operações de malha.

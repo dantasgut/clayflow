@@ -2,7 +2,7 @@
 //   - atributo: uma grade de 8 × 8 guarda por ponto a distância à origem (`storeAttribute`), e o nó seguinte desloca
 //     cada vértice por esse atributo lido numa regra (`attributeInput`); os vértices do alvo, lidos de volta só para a
 //     medida, conferem com a conta feita na CPU (≤ 1e-5). Um segundo atributo, por face (a altura do centro), é
-//     guardado e lido de volta do buffer do grafo.
+//     guardado; os dois são levados de um domínio ao outro (`convertDomain`) e lidos de volta dos buffers do grafo.
 //   - campo: `set.setPosition` com o deslocamento por uma regra de vetor e a seleção por outra (x > 0), numa grade de
 //     16 × 16: os selecionados conferem com a conta na CPU (≤ 1e-5) e os outros ficam exatamente onde estavam.
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
@@ -11,6 +11,7 @@ import {
     Application,
     attributeInput,
     Camera,
+    convertDomain,
     compareOps,
     compileSetGraph,
     createScene,
@@ -93,6 +94,9 @@ async function caseAttribute(): Promise<void> {
             fp: graphArgument('position'),
             y: nodes.math.split3,
             top: storeAttribute('top', 'f32', 'face'),
+            // De um domínio para o outro: `top` das faces para os pontos, `far` dos pontos para as faces.
+            tp: convertDomain('top', 'f32', 'face'),
+            ff: convertDomain('far', 'f32', 'point'),
             out: nodes.set.meshOutput,
         },
         links: [
@@ -104,7 +108,9 @@ async function caseAttribute(): Promise<void> {
             ['d.mesh', 'top.mesh'],
             ['fp.value', 'y.v'],
             ['y.y', 'top.value'],
-            ['top.mesh', 'out.mesh'],
+            ['top.mesh', 'tp.mesh'],
+            ['tp.mesh', 'ff.mesh'],
+            ['ff.mesh', 'out.mesh'],
         ],
     });
     const app = await createApp();
@@ -122,16 +128,14 @@ async function caseAttribute(): Promise<void> {
     await settle(app, 300);
     for (let k = 0; k < 4; k++) app.step(1 / 60);
 
-    check(
+    const names = (domain: 'point' | 'face'): string =>
         plan.attributes
-            .domain('point')
-            .map((a) => a.name)
-            .join() === 'far'
-            && plan.attributes
-                .domain('face')
-                .map((a) => a.name)
-                .join() === 'top',
-        'o layout do grafo tem `far` por ponto e `top` por face',
+            .domain(domain)
+            .map((x) => x.name)
+            .join();
+    check(
+        names('point') === 'far,top' && names('face') === 'far,top',
+        'o layout do grafo tem `far` e `top` por ponto e por face',
     );
     // Os vértices do alvo (a fatia atual da série): y = escala × distância à origem do vértice da grade.
     const series = app.resources.channelOf(geometry, 'vertices');
@@ -154,27 +158,71 @@ async function caseAttribute(): Promise<void> {
         `o deslocamento confere com o atributo guardado (erro ${worst.toExponential(2)} ≤ 1e-5)`,
     );
 
-    // O atributo por face, lido do buffer do grafo: a altura do centro de cada face.
+    // Os atributos lidos dos buffers do grafo (um registro do layout por elemento, os campos em ordem de nome).
+    const field = (domain: 'point' | 'face', name: string) => {
+        const schema = plan.attributes.schema(domain)!;
+        return { stride: schema.stride / 4, offset: schema.offsetOf(name) / 4 };
+    };
     const faces = await readBuffer(
         app,
-        graphBuffer(app, entity, 'top.mesh.@face'),
+        graphBuffer(app, entity, 'ff.mesh.@face'),
         'geometry_graph_faces',
+    );
+    const points = await readBuffer(
+        app,
+        graphBuffer(app, entity, 'tp.mesh.@point'),
+        'geometry_graph_points',
     );
     const tris = new Uint32Array(
         (await readBuffer(app, graphBuffer(app, entity, 'g.mesh.triangles'), 'geometry_graph_tris'))
             .buffer,
     );
+    const faceTop = field('face', 'top');
+    const faceFar = field('face', 'far');
+    const pointTop = field('point', 'top');
+    // Por face: `top` é a altura do centro; `far` (convertido de ponto) é a média da distância dos três vértices.
     let worstFace = 0;
+    let worstFar = 0;
+    const sum = new Float64Array(vertices);
+    const touching = new Uint32Array(vertices);
     for (let t = 0; t < triangles; t++) {
-        const y = [0, 1, 2].reduce((sum, k) => sum + out[tris[t * 3 + k]! * 8 + 1]!, 0) / 3;
-        worstFace = Math.max(worstFace, Math.abs(faces[t]! - y));
+        const corners = [0, 1, 2].map((k) => tris[t * 3 + k]!);
+        const y = corners.reduce((acc, v) => acc + out[v * 8 + 1]!, 0) / 3;
+        const far =
+            corners.reduce((acc, v) => acc + Math.hypot(out[v * 8]!, out[v * 8 + 2]!), 0) / 3;
+        const top = faces[t * faceTop.stride + faceTop.offset]!;
+        worstFace = Math.max(worstFace, Math.abs(top - y));
+        worstFar = Math.max(worstFar, Math.abs(faces[t * faceFar.stride + faceFar.offset]! - far));
+        for (const v of corners) {
+            sum[v]! += top;
+            touching[v]!++;
+        }
     }
     log(
-        `  atributo por face: ${triangles} faces; maior erro contra a altura do centro = ${worstFace.toExponential(2)}`,
+        `  por face: ${triangles} faces; \`top\` contra a altura do centro ${worstFace.toExponential(2)}; \`far\` convertido de ponto ${worstFar.toExponential(2)}`,
     );
     check(
         worstFace <= 1e-5,
         `o atributo por face confere (erro ${worstFace.toExponential(2)} ≤ 1e-5)`,
+    );
+    check(
+        worstFar <= 1e-5,
+        `de ponto para face: a média dos três vértices (erro ${worstFar.toExponential(2)} ≤ 1e-5)`,
+    );
+    // Por ponto: `top` convertido de face é a média das faces que tocam o vértice (soma em ponto fixo: ~1,5e-5).
+    let worstPoint = 0;
+    for (let v = 0; v < vertices; v++) {
+        if (touching[v] === 0) continue;
+        const expected = sum[v]! / touching[v]!;
+        worstPoint = Math.max(
+            worstPoint,
+            Math.abs(points[v * pointTop.stride + pointTop.offset]! - expected),
+        );
+    }
+    log(`  por ponto: \`top\` convertido de face, maior erro ${worstPoint.toExponential(2)}`);
+    check(
+        worstPoint <= 5e-5,
+        `de face para ponto: a média das faces do vértice (erro ${worstPoint.toExponential(2)} ≤ 5e-5)`,
     );
     app.dispose();
 }

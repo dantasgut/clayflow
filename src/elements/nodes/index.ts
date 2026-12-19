@@ -42,12 +42,15 @@ export { SetNodeKernels } from './set/SetNodeKernels';
 export { MESH, POINTS, U32S, MeshTriangleSchema, SetPointSchema, SetU32Schema } from './set';
 /**
  * Os atributos com nome na geometria de um grafo (spec 049): `storeAttribute(nome, tipo, domínio)` é o nó de conjunto
- * que guarda o valor de uma regra; `attributeInput(nome, tipo, domínio)`, o nó de ponto que o lê numa regra.
+ * que guarda o valor de uma regra; `attributeInput(nome, tipo, domínio)`, o nó de ponto que o lê numa regra;
+ * `convertDomain(nome, tipo, de)` leva um atributo da malha de ponto para face ou de face para ponto.
  */
 export {
     storeAttribute,
+    convertDomain,
     attribute as attributeInput,
     type AttributeCarrier,
+    type AveragedAttributeType,
 } from './set/attributes';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
