@@ -175,6 +175,22 @@ export const FluidFieldSchema = new StructSchema(
 );
 
 /**
+ * A superfície de nível de um campo de densidade na construção do campo (spec 047, T104; uma região por
+ * `DensitySurface`, offset dinâmico): o primeiro bloco da caixa e o corpo (índice + 1 na tabela `bodies`: a palavra dos
+ * blocos), os blocos da caixa por eixo e o slot do registro da função, e a origem da função no referencial do campo
+ * com o nível da superfície.
+ */
+export const FieldFunctionSchema = new StructSchema(
+    'FieldFunction',
+    {
+        lo: FieldType.vec4i,
+        dims: FieldType.vec4u,
+        origin: FieldType.vec4f,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/**
  * Corpo de partículas na junção (uma região por corpo, offset dinâmico): o primeiro slot no pool, o stride do registro e
  * o deslocamento de `pos` em `vec4f`, as partículas, o início no array compacto e o corpo (índice + 1 na tabela
  * `bodies` do campo: a palavra dos blocos), e o deslocamento do contato (`contact`: o sólido mais próximo, escrito

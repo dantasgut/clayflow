@@ -7,6 +7,11 @@ export {
 } from './FluidField';
 export { FluidFieldFlow, type FluidFieldSlots } from './FluidFieldFlow';
 export {
+    DensitySurface,
+    type DensitySurfaceData,
+    type DensitySurfaceOptions,
+} from './DensitySurface';
+export {
     FluidFieldSchema,
     FIELD_BRICK,
     FIELD_APRON,

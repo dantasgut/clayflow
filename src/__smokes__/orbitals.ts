@@ -8,6 +8,8 @@
 //     diferença das energias;
 //   - volume (T104): o mesmo campo como densidade de um `FogVolume` — os dois lobos do 2p acesos e o plano do nó
 //     escuro;
+//   - superficie (T104, C36): o mesmo campo como superfície de nível (`DensitySurface`) no campo dos fluidos — a do 1s
+//     é a esfera do raio em que a densidade vale o nível, e a do 2p são dois lobos separados pelo plano do nó;
 //   - tempo (T107): os saltos do caminhante por passo — em quanto tempo simulado a distribuição radial entra no limiar,
 //     e o tempo do passe com 1 milhão de partículas.
 // Para rodar: `npm run smoke -- orbitals [--query "case=s1"]`. Resultado: `ORBITALS SMOKE PASSED` ou `FAIL: …`.
@@ -15,9 +17,16 @@ import {
     Application,
     Camera,
     createScene,
+    DensitySurface,
+    fieldAtlasOffset,
+    fieldDataLayout,
+    FluidField,
     FogVolume,
     GravityField,
     HydrogenOrbital,
+    MaterialFunction,
+    NodeGraph,
+    nodes,
     OrbitalMix,
     ParticleSource,
     ParticleSystem,
@@ -25,8 +34,10 @@ import {
     SphereEmitterShape,
     Transform,
     type DensityFieldFunction,
+    type StagingBufferSpec,
 } from 'clayflow/web';
 import { PARTICLE_LIFE_FLAG } from '../elements/particles/ParticleLife';
+import { FIELD } from '../elements/fields/schemas';
 import { hdrLuminance, readHdrTexture } from './support/imageMeasures';
 import {
     hydrogenMeanRadius,
@@ -486,8 +497,159 @@ async function caseVolume(): Promise<void> {
     check(along.edge <= 0.05 * along.high, 'volume: longe do núcleo a névoa some');
 }
 
+/** A distância com sinal do campo dos fluidos num ponto, lida da GPU (a amostra trilinear dos voxels do bloco). */
+async function fieldDistance(app: Application): Promise<(p: readonly number[]) => number> {
+    const field = app.world.findResource(FluidField.schema, FluidField);
+    if (field === undefined) throw new Error('sem FluidField na cena');
+    const read = async (id: string): Promise<ArrayBuffer> => {
+        const spec = app.resources.bufferOf(field, id);
+        if (spec === undefined) throw new Error(`FluidField.${id} sem buffer`);
+        const staging = app.core.create<StagingBufferSpec>({
+            kind: 'buffer',
+            subkind: 'staging',
+            discriminator: `orbitals_field_${id}_${spec.byteSize}`,
+            byteSize: spec.byteSize,
+        });
+        app.core.record('orbitals-field-readback', (frame) => {
+            frame.copy(spec as Parameters<typeof frame.copy>[0], staging, spec.byteSize);
+        });
+        app.core.submit();
+        const out = await app.core.readback(staging);
+        app.core.destroy(staging);
+        return out;
+    };
+    const counts = new Uint32Array(await read('counts'));
+    const data = await read('data');
+    const B = FIELD.brick;
+    const S = B + 4;
+    const bricks = new Int32Array(
+        data,
+        fieldDataLayout(field.capacity).bricks * 4,
+        field.capacity.bricks * 4,
+    );
+    const voxels = new Float32Array(
+        data,
+        fieldAtlasOffset(field.capacity) * 4,
+        field.capacity.bricks * S ** 3,
+    );
+    const voxel = FIELD.voxel * 0.05;
+    const index = new Map<string, number>();
+    for (let k = 0; k < Math.min(counts[0]!, field.capacity.bricks); k++)
+        index.set(`${bricks[4 * k]},${bricks[4 * k + 1]},${bricks[4 * k + 2]}`, k);
+    log(`superficie: ${index.size} blocos no campo`);
+    return (p) => {
+        const b = p.map((v) => Math.floor(v / (voxel * B)));
+        const k = index.get(b.join(','));
+        if (k === undefined) return 3 * FIELD.band * voxel;
+        const g = p.map((v, a) => v / voxel - 0.5 - b[a]! * B);
+        const base = g.map((v) => Math.floor(v));
+        const f = g.map((v, a) => v - base[a]!);
+        let out = 0;
+        for (let c = 0; c < 8; c++) {
+            const o = [c & 1, (c >> 1) & 1, c >> 2];
+            const v = o.map((d, a) => Math.min(B + 1, Math.max(-2, base[a]! + d)) + 2);
+            const w = o.reduce((acc, d, a) => acc * (d === 1 ? f[a]! : 1 - f[a]!), 1);
+            out += w * voxels[k * S * S * S + v[0]! + S * (v[1]! + S * v[2]!)]!;
+        }
+        return out;
+    };
+}
+
+/** Um material fosco para a superfície de nível (a aparência pelo grafo). */
+function surfaceLook(): MaterialFunction {
+    return new MaterialFunction({
+        graph: new NodeGraph({
+            nodes: {
+                look: nodes.bsdf.diffuse.with({ color: [0.3, 0.5, 0.9] }),
+                material_out: nodes.output.closure,
+            },
+            links: [['look.value', 'material_out.closure']],
+            output: 'material_out.value',
+        }),
+    });
+}
+
+/**
+ * O mesmo campo como superfície de nível (T104, C36): a `DensitySurface` na entidade do orbital entra no campo dos
+ * fluidos. O voxel do campo mede 2,5 cm (o espaçamento padrão das partículas, 5 cm). No 1s (raio de Bohr 10 cm), o
+ * nível é a densidade a 30 cm do núcleo: a distância do campo em pontos dessa esfera é zero a menos de meio voxel,
+ * negativa dentro e positiva fora. No 2p real (eixo z), o nível é metade do pico: dentro dos dois lobos a distância é
+ * negativa, e no plano do nó, positiva.
+ */
+async function caseSuperficie(): Promise<void> {
+    const BOHR = 0.1;
+    const VOXEL = FIELD.voxel * 0.05;
+    {
+        const app = await createApp();
+        const RADIUS = 0.3;
+        const psi = hydrogenPsi(1, 0, 0, [RADIUS, 0, 0], BOHR);
+        app.world.insert(
+            new HydrogenOrbital({ n: 1, l: 0, m: 0, bohr: BOHR })
+                .add(new DensitySurface({ level: psi[0] ** 2 + psi[1] ** 2, size: [1, 1, 1] }))
+                .add(surfaceLook()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        await frames(app, 6);
+        const phi = await fieldDistance(app);
+        let worst = 0;
+        let inside = -Infinity;
+        let outside = Infinity;
+        // 200 direções pela espiral de Fibonacci.
+        for (let k = 0; k < 200; k++) {
+            const z = 1 - (2 * (k + 0.5)) / 200;
+            const a = k * Math.PI * (3 - Math.sqrt(5));
+            const d = [Math.sqrt(1 - z * z) * Math.cos(a), Math.sqrt(1 - z * z) * Math.sin(a), z];
+            worst = Math.max(worst, Math.abs(phi(d.map((v) => v * RADIUS))));
+            inside = Math.max(inside, phi(d.map((v) => v * (RADIUS - 2 * VOXEL))));
+            outside = Math.min(outside, phi(d.map((v) => v * (RADIUS + 2 * VOXEL))));
+        }
+        app.dispose();
+        check(
+            worst <= 0.5 * VOXEL,
+            `superficie: no 1s, a distância do campo na esfera de ${RADIUS * 100} cm vale no pior ponto ${(worst / VOXEL).toFixed(3)} voxel (limite 0,5)`,
+        );
+        check(
+            inside < -VOXEL && outside > VOXEL,
+            `superficie: no 1s, 2 voxels para dentro a distância é negativa (${(inside / VOXEL).toFixed(2)} voxel no pior ponto) e 2 para fora, positiva (${(outside / VOXEL).toFixed(2)})`,
+        );
+    }
+    {
+        const app = await createApp();
+        // O pico de |ψ|² do 2p real fica no eixo z, a 2 raios de Bohr do núcleo.
+        const peak = hydrogenPsi(2, 1, 0, [0, 0, 2 * BOHR], BOHR, true)[0] ** 2;
+        app.world.insert(
+            new HydrogenOrbital({ n: 2, l: 1, m: 0, bohr: BOHR, real: true })
+                .add(new DensitySurface({ level: 0.5 * peak, size: [1.6, 1.6, 1.6] }))
+                .add(surfaceLook()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        await frames(app, 6);
+        const phi = await fieldDistance(app);
+        const up = phi([0, 0, 2 * BOHR]);
+        const down = phi([0, 0, -2 * BOHR]);
+        // O plano do nó (z = 0), numa grade de pontos.
+        let node = Infinity;
+        for (let i = -4; i <= 4; i++)
+            for (let j = -4; j <= 4; j++) node = Math.min(node, phi([i * 0.05, j * 0.05, 0]));
+        app.dispose();
+        check(
+            up < -VOXEL && down < -VOXEL,
+            `superficie: no 2p, o centro dos dois lobos fica dentro (${(up / VOXEL).toFixed(2)} e ${(down / VOXEL).toFixed(2)} voxel)`,
+        );
+        check(
+            Math.abs(up - down) <= 0.25 * VOXEL,
+            `superficie: no 2p, os dois lobos são iguais (diferença de ${(Math.abs(up - down) / VOXEL).toFixed(3)} voxel)`,
+        );
+        check(
+            node > VOXEL,
+            `superficie: no 2p, o plano do nó fica fora (${(node / VOXEL).toFixed(2)} voxel no pior ponto)`,
+        );
+    }
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     volume: caseVolume,
+    superficie: caseSuperficie,
     s1: caseS1,
     p2: caseP2,
     d3: caseD3,

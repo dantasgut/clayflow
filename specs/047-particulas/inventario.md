@@ -42,5 +42,6 @@ Conferido por busca no código em 2026-12-18, na branch `feature/047-particulas-
 
 ## Pendências que a 047 deixa
 
-Em `specs/PENDENCIAS.md`: C33 (o fluido como origem de um subemissor), C36 (a superfície de nível de um campo de
-densidade, T104) e C37 (a rajada no instante zero).
+Em `specs/PENDENCIAS.md`: C33 (o fluido como origem de um subemissor) e C37 (a rajada no instante zero). A C36 (a
+superfície de nível de um campo de densidade, T104) foi feita em 2026-12-18: a `DensitySurface` entra no `FluidField`
+como um corpo a mais (dois programas por função no `FluidFieldFlow`; nenhum estágio novo).

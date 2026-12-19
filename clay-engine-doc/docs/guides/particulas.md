@@ -280,6 +280,7 @@ world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
 - `OrbitalMix({ a, b, weight, rate })` — dois estados somados; a densidade oscila na frequência da diferença das
   energias.
 - `orbital.fog(ganho)` — o mesmo campo como densidade de um `FogVolume`.
+- `DensitySurface({ level, size, center })` — o mesmo campo como superfície de nível (ver abaixo).
 - `sample.stepSize` — o tamanho do salto: da ordem do tamanho dos detalhes do campo (metade do raio médio do orbital
   funciona). `sample.steps` — os saltos por passo (padrão 1).
 
@@ -297,7 +298,31 @@ As distâncias são de variação total contra a distribuição analítica (limi
 Para um campo que muda no tempo, um salto por passo não basta: a mistura de 1s e 2p a um ciclo por segundo, com 16
 saltos por passo, segue o campo com 96 % da amplitude analítica e o período a 0,2 % do esperado.
 
-Limite: a superfície de nível do campo ainda não existe (pendência C36).
+### A superfície de nível
+
+A `DensitySurface` na entidade da função, com uma função `material`, desenha a superfície onde |ψ|² vale `level`:
+
+```ts
+const BOHR = 0.07;
+const peak = (4 * 6 ** 4 * Math.exp(-4)) / (81 ** 2 * 6 * Math.PI * BOHR ** 3);
+world.insert(
+    new HydrogenOrbital({ n: 3, l: 2, m: 0, bohr: BOHR, real: true })
+        .add(new DensitySurface({ level: 0.1 * peak, size: [2, 2, 2.4], center: [0, 1.2, 0] }))
+        .add(new MaterialFunction({ graph: vidro })),
+);
+```
+
+Ela entra no campo dos fluidos (`FluidField`) como um corpo a mais: a mesma grade de distância, a mesma malha e o mesmo
+material por raios da superfície da água (refração, sombra, cáusticas). A densidade é avaliada em cada voxel dos blocos
+da caixa `size` em que ela chega ao nível, a cada passo da física — a superfície segue o campo que muda no tempo.
+
+- `level` está na unidade de |ψ|² (para as funções do hidrogênio, 1/m³ com `bohr` em metros).
+- A resolução é a do campo: o voxel mede meio espaçamento de partícula do `ParticlePhysics` da cena (2,5 cm sem ele).
+- A `DensitySurface` não muda depois de criada; para outra caixa ou outro nível, troca-se o recurso na entidade.
+- Um bloco do campo (8 voxels de lado) tem um dono só: onde há água, a superfície de nível é cortada.
+
+Medido (smoke `orbitals`, caso `superficie`, voxel de 2,5 cm): a do 1s sai na esfera do raio analítico a 0,09 voxel no
+pior de 200 pontos; a do 2p são dois lobos iguais, com o plano do nó de fora.
 
 ## 11. Onde olhar
 

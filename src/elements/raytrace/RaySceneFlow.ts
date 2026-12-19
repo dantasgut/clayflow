@@ -47,6 +47,7 @@ import { particleAttributes } from '../particles/ParticleAttributes';
 import { ParticleSystem } from '../particles/ParticleSystem';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { isFieldBody } from '../fields/fieldBody';
+import { DensitySurface } from '../fields/DensitySurface';
 import { StandardMaterial } from '../material/StandardMaterial';
 import { materialPoint } from '../material/point/shaders';
 import { MaterialFunction } from '../extension/MaterialFunction';
@@ -114,6 +115,8 @@ export interface RaySceneSlots extends SlotMap {
      * deles entra na composição dos acertos (o campo guarda o índice dela por corpo).
      */
     readonly fluids: EntitiesSlot;
+    /** As superfícies de nível de campos de densidade com a função `material` (spec 047, T104): como os fluidos. */
+    readonly levelSets: EntitiesSlot;
     /** O espaço de trabalho da construção: temporários, a ordenação e os parâmetros por hierarquia (spec 039). */
     readonly work: WorkSlot<RaySceneWork>;
 }
@@ -456,6 +459,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             // Os corpos de partículas com material (os que têm a esfera dos raios: `Material.particleOccluder`).
             particles: slot.entities({ all: [ParticleBody, Material] }),
             fluids: slot.entities({ all: [FluidBody, MaterialFunction] }),
+            levelSets: slot.entities({ all: [DensitySurface, MaterialFunction] }),
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
@@ -508,6 +512,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         this.track(c.bound.slots.renderables.entries, []);
                         this.trackParticles(c.bound.slots.particles.entries, []);
                         this.trackFluids(c.bound.slots.fluids.entries, []);
+                        this.trackFluids(c.bound.slots.levelSets.entries, []);
                         this.functionsDirty = true;
                         // Uma espera pedida antes se perdeu.
                         this.timerArmed = false;
@@ -522,12 +527,15 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                                 ? c.bound.slots.particles
                                 : e.slot === 'fluids'
                                   ? c.bound.slots.fluids
-                                  : c.bound.slots.renderables;
+                                  : e.slot === 'levelSets'
+                                    ? c.bound.slots.levelSets
+                                    : c.bound.slots.renderables;
                         const added = e.added
                             .map((id) => set.entry(id))
                             .filter((x) => x !== undefined);
                         if (e.slot === 'particles') this.trackParticles(added, e.removed);
-                        else if (e.slot === 'fluids') this.trackFluids(added, e.removed);
+                        else if (e.slot === 'fluids' || e.slot === 'levelSets')
+                            this.trackFluids(added, e.removed);
                         else this.track(added, e.removed);
                         this.functionsDirty = true;
                     },
