@@ -14,7 +14,8 @@ import { composeWgsl } from '../../../scene/shaders/composeWgsl';
 import { specName, workHarness } from '../../gpu/__tests__/helpers/workHarness';
 import { recordingFrame } from '../../physics/__tests__/helpers/recordingFrame';
 import { nodes } from '../index';
-import { attribute, attributesLoader, storeAttribute } from '../set/attributes';
+import { attribute, storeAttribute } from '../set/attributes';
+import { attributesLoader } from '../set/attributeShaders';
 
 // Os nós de atributo (spec 049, US1): guardar o valor de uma regra como atributo e lê-lo adiante. O registro de cada
 // domínio é gerado do layout do grafo; aqui se confere a montagem dos programas, os passes e o plano.

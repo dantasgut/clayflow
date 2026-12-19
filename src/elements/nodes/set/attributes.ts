@@ -16,6 +16,15 @@ import {
     type SetNodeDefinition,
 } from '../../../scene/graph/SetNode';
 import { bindPoints, type BindablePoint } from '../../../scene/shaders/bindPoints';
+import {
+    attributeBuffer,
+    attributesLoader,
+    attributeVariable,
+    attributeVariableName,
+    storeConversion as store,
+    VALUE_TYPE,
+    ZERO,
+} from './attributeShaders';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { POINT_PARAMS } from '../../../scene/shaders/WgslPoint';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
@@ -29,53 +38,6 @@ import { SetNodeKernels } from './SetNodeKernels';
 // regra como atributo. O registro de cada domínio é gerado pelo layout do grafo (`AttributeLayout`), então os programas
 // daqui são gerados por layout: o que carrega os atributos do elemento nas variáveis que as regras leem, e o do nó que
 // guarda.
-
-/** O tipo WGSL do valor de um atributo numa regra. */
-const VALUE_TYPE: Readonly<Record<AttributeType, string>> = Object.freeze({
-    f32: 'f32',
-    vec3f: 'vec3f',
-    color: 'vec3f',
-    i32: 'i32',
-    bool: 'bool',
-});
-
-/** O valor nulo de cada tipo (o da regra pronta, sem nada ligado). */
-const ZERO: Readonly<Record<string, string>> = Object.freeze({
-    f32: '0.0',
-    vec3f: 'vec3f(0.0)',
-    i32: '0i',
-    bool: 'false',
-});
-
-/** O nome da variável em que o atributo `name` do domínio `domain` fica à mão das regras. */
-export function attributeVariableName(domain: AttributeDomain, name: string): string {
-    return `attr_${domain}_${name}`;
-}
-
-const variables = new Map<string, WgslModule>();
-
-/**
- * O módulo da variável do atributo (`var<private>`): o programa do nó a carrega com o valor do elemento antes de
- * avaliar a regra; o nó de leitura a devolve. Uma por (domínio, nome, tipo).
- */
-export function attributeVariable(
-    domain: AttributeDomain,
-    name: string,
-    type: AttributeType,
-): WgslModule {
-    const wgsl = VALUE_TYPE[type];
-    const key = `${domain}:${name}:${wgsl}`;
-    let module = variables.get(key);
-    if (module === undefined) {
-        const variable = attributeVariableName(domain, name);
-        module = wgslModule({
-            name: `${variable}_${wgsl}`,
-            source: `// O atributo '${name}' (${domain}) do elemento em avaliação (spec 049).\nvar<private> ${variable}: ${wgsl};`,
-        });
-        variables.set(key, module);
-    }
-    return module;
-}
 
 const readers = new Map<string, NodeDefinition>();
 
@@ -108,90 +70,6 @@ export function attribute(
         readers.set(key, node);
     }
     return node;
-}
-
-const buffers = new Map<string, WgslResource>();
-
-/** O recurso do buffer de atributos de um domínio (um registro do layout por elemento), de entrada ou de saída. */
-export function attributeBuffer(
-    schema: StructSchema,
-    domain: AttributeDomain,
-    side: 'in' | 'out',
-): WgslResource {
-    const key = `${schema.name}:${domain}:${side}`;
-    let resource = buffers.get(key);
-    if (resource === undefined) {
-        resource = wgslResource({
-            name: `${domain}_attributes_${side}`,
-            binding: { storage: side === 'in' ? 'read' : 'read_write' },
-            type: { schema, array: true },
-            frequency: 'stage',
-            provider: 'private',
-        });
-        buffers.set(key, resource);
-    }
-    return resource;
-}
-
-/** A conversão do campo guardado para o valor da regra, e de volta (o verdadeiro ou falso é guardado como `u32`). */
-const load = (a: AttributeSpec, field: string): string =>
-    a.type === 'bool' ? `${field} != 0u` : field;
-const store = (type: AttributeType, value: string): string =>
-    type === 'bool' ? `select(0u, 1u, ${value})` : value;
-
-/** O ponto em que o programa de um nó carrega os atributos do elemento `i`; pronto: nada a carregar. */
-export const attributesLoad: Readonly<Record<AttributeDomain, BindablePoint>> = Object.freeze(
-    Object.fromEntries(
-        (['point', 'face', 'instance'] as const).map((domain) => [
-            domain,
-            Object.freeze({
-                name: `set_load_${domain}_attributes`,
-                ready: wgslModule({
-                    name: `set_load_${domain}_attributes_ready`,
-                    source: `// Sem atributos por ${domain} no grafo: nada a carregar (spec 049).\nfn set_load_${domain}_attributes(i: u32) {}`,
-                }),
-            }),
-        ]),
-    ) as Record<AttributeDomain, BindablePoint>,
-);
-
-const loaders = new Map<string, { module: WgslModule; resource: WgslResource }>();
-
-/**
- * O módulo gerado que carrega os atributos do elemento `i` do domínio nas variáveis das regras, com o recurso do buffer
- * de entrada que ele lê; `undefined` sem atributos no domínio.
- */
-export function attributesLoader(
-    layout: AttributeLayout,
-    domain: AttributeDomain,
-): { module: WgslModule; resource: WgslResource } | undefined {
-    const schema = layout.schema(domain);
-    if (schema === undefined) return undefined;
-    let loader = loaders.get(`${schema.name}:${domain}`);
-    if (loader === undefined) {
-        const resource = attributeBuffer(schema, domain, 'in');
-        const list = layout.domain(domain);
-        const source = [
-            `// Os atributos por ${domain} do elemento \`i\`, nas variáveis que as regras leem (spec 049; gerado do layout).`,
-            `fn set_load_${domain}_attributes(i: u32) {`,
-            `    let a = ${resource.name}[i];`,
-            ...list.map(
-                (a) => `    ${attributeVariableName(domain, a.name)} = ${load(a, `a.${a.name}`)};`,
-            ),
-            '}',
-        ].join('\n');
-        loader = {
-            resource,
-            module: wgslModule({
-                name: `set_load_${domain}_attributes_${schema.name}`,
-                source,
-                requires: [resource, ...list.map((a) => attributeVariable(domain, a.name, a.type))],
-                structs: [schema],
-            }),
-        };
-        loaders.set(`${schema.name}:${domain}`, loader);
-    }
-    return loader;
 }
 
 /** Parâmetros do nó que guarda um atributo: o registro de contagem dos elementos do domínio. */

@@ -38,6 +38,11 @@ export { SetNodeKernels } from './set/SetNodeKernels';
  * motor (`defineSetNode`) liga as portas de malha, de pontos e de inteiros aos nós da biblioteca.
  */
 export { MESH, POINTS, U32S, MeshTriangleSchema, SetPointSchema, SetU32Schema } from './set';
+/**
+ * Os atributos com nome na geometria de um grafo (spec 049): `storeAttribute(nome, tipo, domínio)` é o nó de conjunto
+ * que guarda o valor de uma regra; `attributeInput(nome, tipo, domínio)`, o nó de ponto que o lê numa regra.
+ */
+export { storeAttribute, attribute as attributeInput, type AttributeCarrier } from './set/attributes';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';

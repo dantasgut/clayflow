@@ -5,6 +5,7 @@ import { POINT_PARAMS } from '../../../scene/shaders/WgslPoint';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import type { PointTarget } from '../../../scene/graph/SetNode';
 import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
+import { attributesLoad } from './attributeShaders';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
 import {
@@ -165,7 +166,15 @@ export const displaceHeightTarget = vertexFieldTarget(
 export const setDisplace = wgslModule({
     name: 'set_displace',
     source: displaceSource,
-    requires: [setCommon, setCount, displaceHeight.ready, R.displace, R.verticesIn, R.verticesOut],
+    requires: [
+        setCommon,
+        setCount,
+        displaceHeight.ready,
+        attributesLoad.point.ready,
+        R.displace,
+        R.verticesIn,
+        R.verticesOut,
+    ],
     structs: [DisplaceParamsSchema, MeshVertexSchema],
 });
 

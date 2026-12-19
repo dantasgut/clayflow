@@ -21,6 +21,7 @@ import {
     setNormals,
     setResources as R,
 } from './shaders';
+import { withAttributes } from './attributeShaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
 // Nós de conjunto de malha (spec 031, US3): grade, deslocamento por um grafo de ponto e normais recalculadas.
@@ -175,9 +176,12 @@ export const displace = defineSetNode({
         const vin = c.input('mesh', 'vertices');
         const tin = c.input('mesh', 'triangles');
         const tout = c.output('mesh', 'triangles');
-        const { shader, bindings } = fusedKernel(setDisplace, displaceHeight, c.point('height'));
+        const fused = fusedKernel(setDisplace, displaceHeight, c.point('height'));
+        // A regra lê os atributos do vértice (spec 049): o carregador do layout no lugar do pronto.
+        const { shader, bindings: attributes } = withAttributes(fused.shader, c, 'mesh', 'point');
         k.kernel('displace', shader, 'displace_main', [
-            ...bindings,
+            ...fused.bindings,
+            ...attributes,
             [R.displace, k.params],
             [R.countsRead, c.counts],
             [R.verticesIn, vin.buffer],
