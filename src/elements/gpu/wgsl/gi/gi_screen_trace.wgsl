@@ -130,8 +130,8 @@ fn gi_screen_hit_put(w: u32, n0: vec3f, origin: vec3f, dir: vec3f, hit: RayHit, 
         return;
     }
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
-    ray_wave_put_surface(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
-        0.0, s.material, vec4f(through, hit.t));
+    ray_wave_put_glowing(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
+        0.0, s.material, s.emission, vec4f(through, hit.t));
     // A direção do raio para a luz direta no acerto (`gi_wave_direct_main`).
     ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }
@@ -172,7 +172,7 @@ fn gi_screen_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         return;
     }
     let dir = ray.xyz;
-    let hit = ray_scene_hit(origin, dir, max_dist);
+    let hit = ray_scene_gather(origin, dir, max_dist);
     gi_kept_put_hit(r.i, r.k, hit.instance, hit.primitive, hit.bary,
         select(hit.t, -1.0, hit.face < 0.0 && hit.t < max_dist));
     gi_screen_hit_put(w, r.n0, origin, dir, hit, false);
@@ -216,7 +216,7 @@ fn gi_screen_kept_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(
     }
     var hit = ray_miss();
     if (gi_kept_retrace()) {
-        hit = ray_scene_hit(origin, ray.xyz, gi.tuning.w);
+        hit = ray_scene_gather(origin, ray.xyz, gi.tuning.w);
     } else {
         hit.instance = gi_screen_kept[at];
         hit.primitive = gi_screen_kept[at + 1u];

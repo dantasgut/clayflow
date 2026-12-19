@@ -572,6 +572,8 @@ export async function giApp(
     height: number,
     errors: string[],
     device?: DeviceOptions,
+    /** Com o tempo de GPU de cada passe (`gpuFrameTimed`). */
+    profiling?: 'passes',
 ): Promise<{ app: Application; canvas: HTMLCanvasElement }> {
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -583,6 +585,7 @@ export async function giApp(
         autoResize: false,
         captureErrors: true,
         ...(device !== undefined ? { device } : {}),
+        ...(profiling !== undefined ? { profiling, profilingCapacity: 2048 } : {}),
         // Antisserrilhado com que as medidas foram calibradas (MSAA, o padrão antes da 034; o temporal, padrão agora,
         // tem o smoke `antialiasing`). Diagnóstico: `?aa=off|temporal|msaa|accumulate` troca o de todas as cenas.
         antialias: (aaQuery ?? 'msaa') as AntialiasingMode,

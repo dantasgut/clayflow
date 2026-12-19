@@ -193,3 +193,33 @@ Limites:
   das somas em ponto fixo: 0,045 % em 20 passos na cena do smoke.
 - Os traçadores leem a velocidade do passo anterior do gás (um quadro de atraso).
 - Os passes de tamanho fixo do passo (a limpeza da tabela, a marcação, a vizinhança) ainda correm sobre a capacidade.
+
+## 2026-12-18 — Fase F: partículas que emitem luz
+
+Feito (T068–T075):
+
+- **A esfera de cada partícula com a luz dela** na estrutura de raios: a radiância pela cor da partícula ou pelo corpo
+  negro à temperatura dela (`PointSpriteMaterial.emission`, `Material.particleEmitter`).
+- **O amostrador de emissores aceita esferas**, com o mesmo orçamento de pontos: as brasas iluminam a cena sem uma luz
+  declarada por partícula.
+- **O sprite desenha a emissão**, e o raio que acerta uma brasa fora da iluminação global (a refração) a enxerga.
+
+Medidas (o smoke `embers`): a luz do chão de um quarto escuro contra a soma exata das esferas — 2,5 % com mil brasas
+paradas, 2,6 % andando, 2,1 % pela temperatura, 1,0 % com cem mil; o dobro da intensidade dá 1,98 a 2,02 × a luz; cem
+mil brasas custam 0,48 ms a mais que mil (2,9 % do quadro), com a cintilação em 0,13 %.
+
+Mudança de rumo: com os raios de quem junta luz acertando as esferas emissoras, cem mil custavam 9 % do quadro a mais
+(a travessia da nuvem) e, depois de frias, sobrava uma cauda de luz por mais de 15 s. As esferas emissoras passaram a
+entrar só pelos pontos sorteados (a saída que a T074 prevê): o custo caiu a 2,9 % e a cauda sumiu.
+
+Achado na medida: a conta exata tem de descontar as brasas que tapam umas às outras (mil esferas de 1 cm naquela caixa
+tiram uns 10 % da luz); sem isso o motor parecia 10 % abaixo.
+
+Desvios e limites:
+
+- Não há um atributo próprio de emissão: a intensidade por partícula vai na cor dela (T070).
+- Só o `PointSpriteMaterial` emite; os outros materiais de partícula (cartão, malha, rastro) não ganharam a opção.
+- A iluminação global não vê as brasas pelos raios (só pelos pontos): uma brasa não aparece na luz rebatida como
+  superfície, e muito perto de uma parede a luz dela tem o ruído de uma fonte pontual.
+- Com mais partículas que pontos, cada ponto representa muitas: a escolha entre quatro sorteadas pela potência segura
+  o ruído (medido com cem mil).

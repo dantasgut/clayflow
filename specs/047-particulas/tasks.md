@@ -443,27 +443,54 @@ sombra.
 **Independent Test**: o smoke `embers`: mil brasas num quarto escuro iluminam as paredes; a luz segue a energia
 emitida.
 
-- [ ] T068 [US4] A esfera da partícula entra na estrutura de raios com a marca de emissor:
+- [x] T068 [US4] A esfera da partícula entra na estrutura de raios com a marca de emissor:
       `src/elements/raytrace/RaySceneFlow.ts`, `src/elements/raytrace/schemas.ts` (`emitterCount`),
       `src/elements/gpu/wgsl/raytrace/ray_instances.wgsl`
-- [ ] T069 [US4] O amostrador de emissores aceita esferas além de triângulos, com o mesmo orçamento de pontos
+      Feito: cada esfera tem duas palavras na estrutura (o centro e o raio; a radiância que a partícula emite —
+      `ray_gather_spheres.wgsl`, com o módulo do desenho do layout do corpo), e a instância das esferas de um corpo
+      cujo material emite (`Material.particleEmitter`; o `PointSpriteMaterial` com `emission`) entra entre as emissoras
+      (`emitterCount`), com a marca de emissor. O `ray_instances.wgsl` não mudou (ele copia as marcas)
+- [x] T069 [US4] O amostrador de emissores aceita esferas além de triângulos, com o mesmo orçamento de pontos
       (`GI_EMITTER_POINTS` em `src/elements/lighting/schemas.ts`): `src/elements/gpu/wgsl/lighting/emitters_build.wgsl`
       e `emitters_light.wgsl`; o estágio é o `src/elements/lighting/ProbeFlow.ts`. A estrutura de raios continua da
       iluminação
-- [ ] T070 [US4] A intensidade pelo atributo de emissão ou pela temperatura (corpo negro, `blackbody.wgsl` da T062), a
+      Feito em `emitters_build.wgsl` (`emitters_sphere_point`): a instância de esferas no rodízio como as de
+      triângulos, uma esfera escolhida entre quatro sorteadas pela potência (a luminância vezes o raio ao quadrado) e
+      um ponto uniforme nela; o mesmo orçamento (`GI_EMITTER_POINTS`). O `emitters_light.wgsl` não mudou. Pela medida
+      da T074, as esferas emissoras entram só pelos pontos: os raios que juntam luz passam por elas
+      (`ray_scene_gather`, a marca `RAY_INSTANCE_POINT_EMITTER`) e o peso dos pontos delas é inteiro
+- [x] T070 [US4] A intensidade pelo atributo de emissão ou pela temperatura (corpo negro, `blackbody.wgsl` da T062), a
       cor e a intensidade seguindo a temperatura que cai (`particle_update`)
-- [ ] T071 [P] [US4] A referência com emissores esféricos em `src/elements/lighting/reference/pathTracer.ts` e o teste
+      Feito (`particle_emission.wgsl`, o mesmo para o desenho do sprite e para a esfera dos raios): a intensidade do
+      material vezes a cor da partícula (a do material × o atributo `color`), ou vezes o corpo negro à temperatura
+      dela (o atributo `temperature`). Desvio do texto: não há um atributo próprio de emissão — quem quer a
+      intensidade por partícula a põe na cor dela. Caso `esfria` do `embers`: a 1500 K o verde da luz do chão é o da
+      intensidade (a 2,1 % da conta exata) e a luz é quente; frias, a luz some
+- [x] T071 [P] [US4] A referência com emissores esféricos em `src/elements/lighting/reference/pathTracer.ts` e o teste
       `src/elements/lighting/reference/__tests__/pathTracerSources.test.ts`; `src/elements/raytrace/__tests__/RayScene.test.ts`
       ajustado
-- [ ] T072 [US4] Criar o smoke `src/__smokes__/embers.ts`: mil brasas num quarto escuro, paradas e em movimento a cada
+      Feito: a referência já amostrava esferas emissoras pela área (`sampledEmission`); o teste novo confere a luz
+      de uma (L · (r/d)², a 2 %), de duas e a oclusão. `RayScene.test.ts`: as esferas que emitem entre as emissoras, e
+      a saída delas quando o material deixa de emitir
+- [x] T072 [US4] Criar o smoke `src/__smokes__/embers.ts`: mil brasas num quarto escuro, paradas e em movimento a cada
       quadro; a luz recebida por uma parede contra a energia emitida dentro do limiar (SC-008); a brasa que esfria
-- [ ] T073 [GPU] [US4] Rodar `embers`; `globalIllumination` só no caso dos emissores de superfície (o amostrador mudou)
-- [ ] T074 [GPU] Medida (R8): o tempo do amostrador e da estrutura de raios com mil e com cem mil partículas emissoras,
+      Feito: os casos `parede` (mil brasas paradas: a luz do chão a 2,5 % da soma exata das mil esferas, com a
+      oclusão entre elas; o dobro da intensidade dá 1,98 a 2,02 × a luz), `movendo` (andando a cada quadro: 2,6 %),
+      `esfria` e `tempo`. O quarto tem o chão branco e o resto preto, para a conta exata valer (sem luz rebatida)
+- [x] T073 [GPU] [US4] Rodar `embers`; `globalIllumination` só no caso dos emissores de superfície (o amostrador mudou)
+      Feito em 2026-12-18: `embers` inteiro (43 s); do `globalIllumination`, os casos `emissive`, `emitter-direct`
+      e `emitter-cost` (a luz das superfícies emissoras a até 3,7 % da referência, como antes); também `rayScene` e
+      `particleEffects` inteiros
+- [x] T074 [GPU] Medida (R8): o tempo do amostrador e da estrutura de raios com mil e com cem mil partículas emissoras,
       e o ruído da luz na parede com muitos emissores pequenos. Critério: o custo a mais com cem mil emissoras dentro
       de 5% do quadro de 60 Hz e o ruído dentro do limiar do `giNoise`; se passar, os emissores pequenos são
       amostrados em rodízio pela janela que o amostrador já tem, sem aumentar o orçamento de pontos. Registrar em
       `baseline.md`
-- [ ] T075 Ponto de controle da fase F em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito (2026-12-18, `baseline.md`): com os raios atravessando as esferas emissoras, cem mil brasas custavam
+      1,5 ms a mais que mil (9 % do quadro: a travessia da nuvem, não o sorteio) — acima do critério; pela saída
+      prevista, elas passaram a entrar só pelos pontos sorteados: 0,48 ms a mais (2,9 %), com a cintilação da luz do
+      chão em 0,13 % e a luz a 1,0 % da conta
+- [x] T075 Ponto de controle da fase F em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 

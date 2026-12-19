@@ -15,7 +15,7 @@ const RAY_KIND_VOLUME: u32 = 2u;
 /** Palavras `vec4u` por elemento nos pools da estrutura (os `RAY_WORDS` do TypeScript). */
 const RAY_VERTEX_WORDS: u32 = 2u;
 const RAY_TRIANGLE_WORDS: u32 = 1u;
-const RAY_SPHERE_WORDS: u32 = 1u;
+const RAY_SPHERE_WORDS: u32 = 2u;
 const RAY_NODE_WORDS: u32 = 2u;
 const RAY_BLAS_WORDS: u32 = 2u;
 const RAY_INSTANCE_WORDS: u32 = 11u;
@@ -31,6 +31,9 @@ const RAY_INSTANCE_SHADOW_ONLY: u32 = 0x10000000u;
  * (`ray_scene_info.emitterCount`); quem sorteia pontos nas superfícies emissoras percorre só elas.
  */
 const RAY_INSTANCE_EMITTER: u32 = 0x08000000u;
+// A instância emite só pelos pontos sorteados (spec 047, T074: as esferas das partículas que emitem luz — pequenas e
+// muitas): os raios de quem junta luz passam por ela (`ray_scene_gather`), e a luz dela chega inteira pelos pontos.
+const RAY_INSTANCE_POINT_EMITTER: u32 = 0x04000000u;
 /** Distância de "sem acerto". */
 const RAY_MISS: f32 = 3.0e38;
 

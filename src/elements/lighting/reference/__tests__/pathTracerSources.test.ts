@@ -158,4 +158,43 @@ describe('traçador de referência — a luz de área (spec 042, T017)', () => {
         const bounced = radianceAt(lit([FLOOR]), [0.5, 0.5, 0], [-1, -1, 0], opts(2000, 1));
         for (let c = 0; c < 3; c++) expect(bounced[c]).toBeCloseTo(direct[c]!, 12);
     });
+
+    it('a esfera emissora amostrada pela área (as partículas que emitem luz, spec 047, T071): L · (r/d)² no plano de Lambert', () => {
+        // Uma esfera de 5 cm a 1 m do ponto, na vertical dele: a irradiância é L · π · (r/d)², e o plano devolve 1/π dela.
+        const ember = (center: Vec3): PtObject => ({
+            id: 9,
+            shape: { kind: 'sphere', center, radius: 0.05 },
+            material: { albedo: [0, 0, 0], emission: L, sampledEmission: true },
+        });
+        const one = radianceAt(
+            { objects: [ember([0, 1, 0]), FLOOR] },
+            [0.5, 0.5, 0],
+            [-1, -1, 0],
+            opts(40000),
+        );
+        for (let c = 0; c < 3; c++)
+            expect(Math.abs(one[c]! / (L[c]! * 0.05 ** 2) - 1)).toBeLessThan(0.02);
+        // Duas brasas à mesma distância, uma delas a 60° da normal (o cosseno ½): 1,5 × a luz de uma.
+        const two = radianceAt(
+            { objects: [ember([0, 1, 0]), ember([Math.sqrt(3) / 2, 0.5, 0]), FLOOR] },
+            [0.5, 0.5, 0],
+            [-1, -1, 0],
+            opts(40000),
+        );
+        for (let c = 0; c < 3; c++)
+            expect(Math.abs(two[c]! / (1.5 * one[c]!) - 1)).toBeLessThan(0.03);
+        // Uma placa entre a brasa e o ponto tapa a luz dela.
+        const shade: PtObject = {
+            id: 2,
+            shape: { kind: 'quad', corner: [-0.3, 0.5, -0.3], u: [0.6, 0, 0], v: [0, 0, 0.6] },
+            material: { albedo: [0, 0, 0] },
+        };
+        const hidden = radianceAt(
+            { objects: [ember([0, 1, 0]), shade, FLOOR] },
+            [0.5, 0.5, 0],
+            [-1, -1, 0],
+            opts(2000),
+        );
+        expect(hidden).toEqual([0, 0, 0]);
+    });
 });

@@ -101,7 +101,7 @@ fn gi_screen_adapt_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     }
     let ray = gi_camera_ray(gi_screen_fine_pixel(t));
     let max_dist = gi.tuning.w * 4.0;
-    let hit = ray_scene_hit(ray.origin, ray.dir, max_dist);
+    let hit = ray_scene_gather(ray.origin, ray.dir, max_dist);
     if (hit.t >= max_dist || hit.face < 0.0) { return; }
     let n = select(hit.normal, -hit.normal, dot(hit.normal, ray.dir) > 0.0);
     let tolerance = gi_screen_adapt_tolerance(hit.position);

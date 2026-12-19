@@ -103,6 +103,9 @@ fn ray_blas_hit(blas: vec4u, leaf_size: u32, o: vec3f, d: vec3f, t_max: f32, fir
  * Travessia de dois níveis: (t, u, v, primitiva) e a instância (`NONE` sem acerto), sem a instância `exclude`. Com
  * `first` (o raio de sombra: para no primeiro acerto), sem as instâncias cujo material não projeta sombra.
  */
+// As marcas de instância que os raios que não são de sombra pulam (0: nenhuma; ver `ray_scene_gather`).
+var<private> ray_scene_passes: u32;
+
 fn ray_scene_trace(origin: vec3f, dir: vec3f, t_max: f32, first: bool, exclude: u32) -> RayHit {
     var hit = ray_miss();
     let count = ray_scene_info.instanceCount;
@@ -129,6 +132,7 @@ fn ray_scene_trace(origin: vec3f, dir: vec3f, t_max: f32, first: bool, exclude: 
             if (ids.z == RAY_KIND_VOLUME || right == exclude) { continue; }
             if (first && (ids.w & RAY_INSTANCE_NO_SHADOW) != 0u) { continue; }
             if (!first && (ids.w & RAY_INSTANCE_SHADOW_ONLY) != 0u) { continue; }
+            if (!first && (ids.w & ray_scene_passes) != 0u) { continue; }
             let bw = ray_scene_info.blasFirst + ids.x * RAY_BLAS_WORDS;
             let to_object = ray_instance_to_object_at(iw);
             let o = (to_object * vec4f(origin, 1.0)).xyz;
@@ -228,6 +232,19 @@ fn ray_scene_hit(origin: vec3f, dir: vec3f, t_max: f32) -> RayHit {
  */
 fn ray_scene_hit_excluding(origin: vec3f, dir: vec3f, t_max: f32, exclude: u32) -> RayHit {
     return ray_scene_resolve(ray_scene_trace(origin, dir, t_max, false, exclude), origin, dir);
+}
+
+/**
+ * O acerto mais próximo para quem junta luz (a iluminação global): como `ray_scene_hit`, sem as instâncias que emitem
+ * só pelos pontos sorteados (`RAY_INSTANCE_POINT_EMITTER`: as partículas que emitem luz, spec 047) — a luz delas já
+ * vem inteira pelos pontos, e cem mil esferas pequenas no caminho de cada raio custam a travessia sem dar luz a mais.
+ * Os raios de sombra continuam parando nelas.
+ */
+fn ray_scene_gather(origin: vec3f, dir: vec3f, t_max: f32) -> RayHit {
+    ray_scene_passes = RAY_INSTANCE_POINT_EMITTER;
+    let hit = ray_scene_hit(origin, dir, t_max);
+    ray_scene_passes = 0u;
+    return hit;
 }
 
 /** A instância `instance` tem material que pode emitir (spec 042, R9)? `NONE`: não. */

@@ -10,7 +10,7 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
 // Palavras por elemento (as constantes `RAY_*_WORDS` do WGSL):
 //   - vértice (2): posição (w = u), normal (w = v), em espaço de objeto;
 //   - triângulo (1): os três vértices (índices relativos ao início da faixa de vértices), w livre;
-//   - esfera (1): centro e raio, em mundo;
+//   - esfera (2): centro e raio, em mundo; e a radiância que ela emite (spec 047: as partículas que emitem luz);
 //   - nó (2): caixa mínima com o filho esquerdo em `w`, caixa máxima com o direito (índices locais à hierarquia; na
 //     folha, o esquerdo tem o bit `RAY_LEAF` com a posição da folha e o direito a primeira primitiva);
 //   - hierarquia de baixo (2): (início dos nós, início das primitivas, primitivas, tipo `RAY_KIND_*`) e (início dos
@@ -30,7 +30,7 @@ export const RayBvhSchema = new StructSchema('RayBvh', { word: FieldType.vec4u }
 export const RAY_WORDS = Object.freeze({
     vertex: 2,
     triangle: 1,
-    sphere: 1,
+    sphere: 2,
     node: 2,
     blas: 2,
     instance: 11,
@@ -100,9 +100,16 @@ export const RayBuildParamsSchema = new StructSchema(
         leafSize: FieldType.u32,
         /** Partículas: deslocamento do campo `block` (spec 044); `NONE` sem ele. */
         blockOffsetVec4: FieldType.u32,
-        _pad1: FieldType.u32,
+        /** Partículas: deslocamento da cor no registro (`NONE` sem ela). */
+        colorOffsetVec4: FieldType.u32,
         /** Partículas: a âncora do domínio (spec 044); as esferas ficam locais a ela. */
         anchor: FieldType.vec4i,
+        /**
+         * Partículas que emitem luz (spec 047, T070): a intensidade (x; 0 = não emitem) e de onde vem a cor (y: 0 a cor
+         * da partícula, 1 o corpo negro à temperatura dela); e a cor do material, que multiplica a da partícula.
+         */
+        emission: FieldType.vec4f,
+        tint: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );
