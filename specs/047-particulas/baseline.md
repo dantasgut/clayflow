@@ -211,3 +211,92 @@ Critério da tarefa: o padrão é o menor número de saltos que cumpre o limiar 
 quadro. Um salto por passo cumpre (0,33 s, 2,7 %): `DEFAULT_WALK_STEPS = 1`. O tamanho do salto não precisou se
 adaptar. Para o campo que muda no tempo um salto por passo não basta: a mistura de 1s e 2p a um ciclo por segundo
 usa 16 saltos por passo e segue o campo com 96 % da amplitude analítica.
+
+## T112 — a bateria completa de smokes (2026-12-18, SC-001, SC-009)
+
+68 smokes, um por vez, sem janela, das 13:01 às 15:22, na branch `feature/047-particulas-j` (as fases A a I). Fora da
+bateria: o `materials` (a galeria e o smoke inteiro pedem o aval do usuário por caso). Entre um smoke e outro a memória
+presa ficou entre 2,1 e 2,5 GB; nenhum estourou o limite de tempo; nenhum relatório novo do servidor de janelas; nenhum
+processo de navegador órfão ao fim.
+
+**64 passaram, 4 falharam.** As falhas:
+
+| Smoke          | Caso                                                   | Medida                                            | Limite          | Situação                                                                                        |
+| -------------- | ------------------------------------------------------ | ------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
+| `clouds`       | `interior-timing`                                      | as nuvens em 31,07 % do quadro (1,274 ms de 4,10) | 31 %            | conhecida: oscila desde a 042 (registros nos `baseline.md` da 042 e da 043 e nos pontos da 044) |
+| `meshCollider` | `grande`                                               | o campo com 100 800 triângulos em 10,54 ms        | 8,3 ms          | nova nesta bateria; a 047 não mexe nesse código; não repetida sozinha (C39)                     |
+| `readiness`    | `lateFog`                                              | 0,66 % logo após a prontidão                      | 0,5 %           | nova nesta bateria; a fase D da 047 mexeu no volume de névoa; não repetida sozinha (C38)        |
+| `refraction`   | `gems-still`, `lights-turning`, `lights-turning-glass` | 0,15 %; 3,19 %; 4,19 %                            | 0,1 %; 3 %; 3 % | conhecidas: as três da 042 (C19)                                                                |
+
+Nenhuma referência foi regravada.
+
+| Smoke                | Resultado | Tempo    |
+| -------------------- | --------- | -------- |
+| `molecules`          | passou    | 144,5 s  |
+| `orbitals`           | passou    | 26,0 s   |
+| `particleEffects`    | passou    | 23,7 s   |
+| `particleVolume`     | passou    | 11,9 s   |
+| `smoke`              | passou    | 86,4 s   |
+| `embers`             | passou    | 44,0 s   |
+| `particles`          | passou    | 6,9 s    |
+| `fluidBehavior`      | passou    | 20,9 s   |
+| `coupling`           | passou    | 61,0 s   |
+| `energy`             | passou    | 97,5 s   |
+| `fog`                | passou    | 133,4 s  |
+| `clouds`             | falhou    | 1804,2 s |
+| `adapterLimits`      | passou    | 0,3 s    |
+| `antialiasing`       | passou    | 272,7 s  |
+| `bigMesh`            | passou    | 1,9 s    |
+| `bodyTypes`          | passou    | 20,4 s   |
+| `broadphase`         | passou    | 11,5 s   |
+| `caustics`           | passou    | 1,4 s    |
+| `churn`              | passou    | 4,4 s    |
+| `computeKernels`     | passou    | 9,6 s    |
+| `contactSet`         | passou    | 3,4 s    |
+| `deviceFloor`        | passou    | 84,0 s   |
+| `dispatchCost`       | passou    | 2,7 s    |
+| `drawCulling`        | passou    | 12,6 s   |
+| `extensionPoints`    | passou    | 11,3 s   |
+| `farOrigin`          | passou    | 15,9 s   |
+| `fastBodies`         | passou    | 7,0 s    |
+| `femElastic`         | passou    | 12,0 s   |
+| `fluidField`         | passou    | 1260,6 s |
+| `fluidSurface`       | passou    | 202,0 s  |
+| `giNoise`            | passou    | 255,7 s  |
+| `globalIllumination` | passou    | 790,8 s  |
+| `gpuTiming`          | passou    | 7,8 s    |
+| `hdr`                | passou    | 6,2 s    |
+| `integration`        | passou    | 2,9 s    |
+| `joints`             | passou    | 30,4 s   |
+| `lighting`           | passou    | 94,2 s   |
+| `limits`             | passou    | 1,4 s    |
+| `materials2`         | passou    | 16,5 s   |
+| `mechanics`          | passou    | 100,6 s  |
+| `meshCollider`       | falhou    | 14,5 s   |
+| `multiApp`           | passou    | 1,7 s    |
+| `nodeGraphs`         | passou    | 20,5 s   |
+| `parametricSurfaces` | passou    | 108,4 s  |
+| `particleCost`       | passou    | 23,3 s   |
+| `pointCloud`         | passou    | 1,9 s    |
+| `profilerAsync`      | passou    | 1,4 s    |
+| `rayScene`           | passou    | 9,5 s    |
+| `readiness`          | falhou    | 18,5 s   |
+| `refraction`         | falhou    | 593,2 s  |
+| `render`             | passou    | 4,5 s    |
+| `rigidContacts`      | passou    | 7,1 s    |
+| `rigidShapes`        | passou    | 9,4 s    |
+| `scale1m`            | passou    | 21,1 s   |
+| `shaderLibrary`      | passou    | 2,5 s    |
+| `shapePairs`         | passou    | 3,5 s    |
+| `sky`                | passou    | 49,4 s   |
+| `softEnergy`         | passou    | 14,7 s   |
+| `softSurface`        | passou    | 10,2 s   |
+| `spatialQueries`     | passou    | 8,4 s    |
+| `stacking`           | passou    | 44,0 s   |
+| `stress60s`          | passou    | 39,0 s   |
+| `time`               | passou    | 12,4 s   |
+| `trajectories`       | passou    | 17,3 s   |
+| `transforms`         | passou    | 2,4 s    |
+| `views`              | passou    | 64,7 s   |
+| `virtualTextures`    | passou    | 12,9 s   |
+| `wetting`            | passou    | 116,7 s  |
