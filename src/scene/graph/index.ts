@@ -50,7 +50,7 @@ export { SetGraph } from './SetGraph';
 export type { SetGraphData, SetGraphOptions } from './SetGraph';
 export { GraphFlow, SET_GROUP, setDispatchOffset } from './GraphFlow';
 export type { GraphFlowOptions, GraphFlowSlots } from './GraphFlow';
-export { compileSetGraph } from './compileSetGraph';
+export { compileSetGraph, attributeTag, ATTRIBUTE_TAG } from './compileSetGraph';
 export type { PlannedSet, PlannedNode, FusedPointPlan, SetGraphPlan } from './compileSetGraph';
 export { SetCountSchema, SET_COUNT_DISPATCH_OFFSET, SET_COUNT_DRAW_OFFSET } from './SetCountSchema';
 export { Subgraph, subgraphOrigin } from './Subgraph';

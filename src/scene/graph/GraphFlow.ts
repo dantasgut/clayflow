@@ -370,6 +370,15 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     params: r.points.get(`${nodeId}.${port}`)!,
                 };
             },
+            layout: r.plan.attributes,
+            attributes: (side, port, domain) => {
+                const s = (side === 'input' ? node.attributeInputs : node.attributeOutputs).get(
+                    `${port}.${domain}`,
+                );
+                return s === undefined
+                    ? undefined
+                    : { buffer: r.sets.get(s.key)!, capacity: s.capacity, slot: s.slot };
+            },
             values: () => r.graph.valuesOf(nodeId),
             target: (descId) => {
                 if (r.target === undefined) {
