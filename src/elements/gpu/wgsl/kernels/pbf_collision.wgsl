@@ -55,22 +55,20 @@ fn pbf_collision_main(
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento). Colisão contínua desde o início do passo
     // (`posOld`, a varredura comum, spec 046): a partícula rápida não atravessa um sólido fino.
     pos = collision_sweep(particles[i].posOld.xyz, pos, pbf_params.collision_radius);
-    // A fração do quadro desta passada: a colisão roda uma vez por substep de cada passo (C31).
-    let share = 1.0 / f32(max(pbf_params.substeps * time.steps, 1u));
-    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições do substep, e o corpo recebe
-    // no máximo o que ela foi empurrada para fora.
+    // A fração do quadro desta passada: a colisão roda a cada iteração do solver de cada substep de cada passo.
+    let share = 1.0 / f32(max(pbf_params.substeps * pbf_params.solver_iters * time.steps, 1u));
+    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições do substep; a colisão roda
+    // a cada iteração do solver, e cada passada leva a sua parte da aproximação, no máximo o que ela empurrou para fora.
     let inv_dt = 1.0 / max(pbf_params.dt, 1e-9);
     contact_push_out_coupled(
         &pos, &vel, pbf_params.collision_radius, restitution,
         fluid_materials[fluid_material_index(particles[i].block)].combine, (pos - particles[i].posOld.xyz) * inv_dt,
-        1.0, inv_dt, mass, share,
+        f32(max(pbf_params.solver_iters, 1u)), inv_dt, mass, share,
     );
 
-    // A pressão da fronteira sólida (`pbf_position_correct`: −λ·∇ do volume dentro do sólido, em cada iteração) deslocou
-    // a partícula no substep: a soma dos λ é a pressão do substep (`pressure` = −Σλ ρ₀/dt², C10), e o deslocamento,
-    // pressure dt²/ρ₀ · ∇ — o corpo rígido mais próximo recebe o impulso oposto, m·Δx/dt (P7).
-    let rho0 = fluid_materials[fluid_material_index(particles[i].block)].rest_density;
-    let boundary_push = particles[i].pressure * pbf_params.dt * pbf_params.dt / max(rho0, 1e-6) * pbf_boundary[i].xyz;
+    // A pressão da fronteira sólida (`pbf_position_correct`: −λ·∇ do volume dentro do sólido) deslocou a partícula
+    // nesta iteração: o corpo rígido mais próximo recebe o impulso oposto, m·Δx/dt (P7). O λ fica em `pos.w`.
+    let boundary_push = -particles[i].pos.w * pbf_boundary[i].xyz;
     contact_react_pressure(pos, pbf_params.h, mass * boundary_push / max(pbf_params.dt, 1e-9));
 
     // Tocada por um sólido que se move (C29): a marca para a atualização da velocidade — no corpo que dorme, ela guarda
