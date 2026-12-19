@@ -281,8 +281,9 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
-            // A fonte de volume (spec 047, T051) lê a grade do volume do quadro anterior: vem antes do depósito das
-            // partículas, que a reescreve.
+            // A fonte de volume (spec 047, T051) lê a grade do volume do quadro anterior: vem antes de quem a reescreve
+            // — o depósito das partículas e, depois dele, o gás (T062: a imagem dele).
+            'EmitterFlow → GasFlow: desc:FogVolume.grid',
             'EmitterFlow → ParticleDepositFlow: desc:FogVolume.grid',
             // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
             // campo dos fluidos escrevem: vêm depois deles.
@@ -302,6 +303,8 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'LCPFlow[LCPSchema] → BodySleepFlow: pool:LCPSchema',
             // A torneira (spec 047, T027) fica junto dos solvers de partículas: depois do solver rígido e dos colisores.
             'LCPFlow[LCPSchema] → FluidSourceFlow: pool:LCPSchema',
+            // O gás (spec 047, T059) contorna os colisores: depois do solver rígido e dos colisores de superfície.
+            'LCPFlow[LCPSchema] → GasFlow: pool:LCPSchema',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',
@@ -310,6 +313,7 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'PBFFlow[PBFSchema] → BodySleepFlow: pool:PBFSchema',
             'SPHFlow[SPHSchema] → BodySleepFlow: pool:SPHSchema',
             'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
+            'SurfaceColliderFlow[SurfaceCollider] → GasFlow: pool:SurfaceColliderCell',
             // A fonte de malha (spec 047, T023) lê os índices das geometrias que o estágio das superfícies escreve.
             'SurfaceFlow → EmitterFlow: desc:Geometry.indices',
             'XPBDFlow[XPBDSoftSchema] → BodySleepFlow: pool:XPBDSoftSchema',

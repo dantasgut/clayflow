@@ -28,13 +28,13 @@ fn field_apron_main(
     for (var row = lid; row < 144u; row += WORKGROUP_SIZE) {
         let y = i32(row % 12u) - FIELD_APRON;
         let z = i32(row / 12u) - FIELD_APRON;
-        for (var x = -FIELD_APRON; x < FIELD_BRICK + FIELD_APRON; x++) {
+        for (var x = -FIELD_APRON; x < BRICK_SIDE + FIELD_APRON; x++) {
             let v = vec3i(x, y, z);
             let d = vec3i(floor(vec3f(v) / 8.0));
             let k = u32((d.x + 1) + 3 * ((d.y + 1) + 3 * (d.z + 1)));
             let nb = field_links[brick * 28u + k];
             var phi = cap;
-            if (nb != NONE) { phi = field_src[field_interior_at(nb, v - d * FIELD_BRICK)]; }
+            if (nb != NONE) { phi = field_src[brick_interior_at(nb, v - d * BRICK_SIDE)]; }
             field_data_voxels[fluid_field.limits.w + field_atlas_index(brick, v)] = phi;
             if (all(d == vec3i(0))) { inside += clamp(0.5 - phi / voxel, 0.0, 1.0); }
         }

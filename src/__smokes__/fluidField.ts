@@ -180,22 +180,47 @@ interface Session {
     dispose(): void;
 }
 
+/** Um prazo para uma espera do smoke: vencido, o caso falha dizendo o que não terminou (em vez de ficar parado). */
+function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+            reject(new Error(`${what} não terminou em ${ms / 1000} s`));
+        }, ms);
+        promise.then(
+            (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            (error: unknown) => {
+                clearTimeout(timer);
+                reject(error instanceof Error ? error : new Error(String(error)));
+            },
+        );
+    });
+}
+
 async function session(width: number, height: number, profiling?: 'passes'): Promise<Session> {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     document.body.appendChild(canvas);
-    const app = await Application.create({
-        // Antisserrilhado com que as medidas deste smoke foram calibradas (MSAA, o padrão antes da 034; o
-        // temporal, padrão agora, tem o smoke `antialiasing`).
-        antialias: 'msaa',
-        canvas,
-        scene: createScene(),
-        autoResize: false,
-        captureErrors: true,
-        ...(profiling !== undefined ? { profiling, profilingCapacity: 2048 } : {}),
-    });
+    const app = await within(
+        Application.create({
+            // Antisserrilhado com que as medidas deste smoke foram calibradas (MSAA, o padrão antes da 034; o
+            // temporal, padrão agora, tem o smoke `antialiasing`).
+            antialias: 'msaa',
+            canvas,
+            scene: createScene(),
+            autoResize: false,
+            captureErrors: true,
+            ...(profiling !== undefined ? { profiling, profilingCapacity: 2048 } : {}),
+        }),
+        60_000,
+        `a criação do aplicativo (${width} × ${height})`,
+    );
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
+    // O dispositivo perdido (o processo da GPU caiu): os quadros em andamento não terminam mais.
+    app.events.on('deviceLost', (e) => engineErrors.push(`deviceLost: ${e.reason}: ${e.message}`));
     const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!;
     return {
         app,
@@ -275,9 +300,21 @@ async function settle(app: Application, ms = 0): Promise<void> {
  * na sessão de 2560 × 1440 do `close`, a fila passava de segundos de trabalho e o processo da GPU caía ("A valid external
  * Instance reference no longer exists") — nas rodadas em que os kernels já vinham compilados de um caso anterior.
  */
+/** Quanto `simulate` espera a GPU terminar os quadros em andamento antes de desistir (ms). */
+const SIMULATE_WAIT_MS = 30_000;
+
 async function simulate(app: Application, frames: number): Promise<void> {
     for (let i = 0; i < frames; i++) {
-        while (!app.readyForFrame()) await new Promise((r) => setTimeout(r, 1));
+        // A espera tem prazo: com o dispositivo perdido os quadros em andamento não terminam, e o caso falha em vez
+        // de ficar parado até o prazo do executor.
+        const waited = performance.now();
+        while (!app.readyForFrame()) {
+            if (performance.now() - waited > SIMULATE_WAIT_MS)
+                throw new Error(
+                    `a GPU não terminou os quadros em andamento em ${SIMULATE_WAIT_MS / 1000} s (quadro ${i} de ${frames}); erros: ${engineErrors.join(' | ') || 'nenhum'}`,
+                );
+            await new Promise((r) => setTimeout(r, 1));
+        }
         app.step(1 / 60);
         if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
     }
@@ -1658,6 +1695,7 @@ async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
     for (const [name, run] of Object.entries(CASES)) {
         if (only !== null && !only.split('-').includes(name)) continue;
+        log(`caso ${name}`);
         await run();
         // O Chrome recupera os dispositivos destruídos com atraso: em sequência rápida, depois da sessão de 2560 × 1440
         // do `close`, o pedido de adaptador seguinte falhava ("Failed to acquire GPUAdapter"); com a pausa, não.

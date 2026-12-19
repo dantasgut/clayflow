@@ -142,3 +142,54 @@ Desvios e limites, registrados nas tarefas:
 
 Achado: a função de emissão pronta tratava forma desconhecida como "ponto" (somava os vetores da forma como posição e
 velocidade); a forma nova entrou na lista das que não somam nada.
+
+## 2026-12-18 — Fase E: gás, fumaça e fogo
+
+Decisão do usuário antes da fase ("Gás B"): a grade do gás em blocos esparsos pelos módulos do campo dos fluidos
+generalizados, e não uma grade densa na caixa do volume.
+
+Feito (T057–T067):
+
+- **A tabela de blocos comum** (`wgsl/bricks/`, `brickTable`): o formato, os endereços, a busca e a inserção dos blocos
+  do campo dos fluidos saíram dele e servem a dois donos — o mesmo código, instanciado para a água e para o gás. A água
+  dá os mesmos resultados.
+- **O volume de gás** (`GasVolume`, `GasFlow`): a velocidade nas faces dos voxels, a fumaça e o calor no centro, em
+  blocos de 8³ só onde há fumaça ou calor. O passo: a tabela, a advecção, o empuxo e o confinamento de vórtices, os
+  obstáculos pelos colisores da cena, a projeção, a imagem na grade do `FogVolume`.
+- **As partículas como fontes** (`ParticleDeposit` com o gás de destino) e **como traçadores** (`GasField`).
+- **A imagem**: a fumaça recebe a luz da cena e projeta sombra; quente, emite (o corpo negro da fase D).
+- **A referência em CPU** na mesma representação (`reference/gas.ts`).
+
+Medidas (o smoke `smoke`): a massa cresce no ritmo da fonte a −0,11 % (fonte parada) e −0,13 % (andando); com a fonte
+desligada muda 0,045 % em 20 passos; a divergência que sobra é 0,012 % da velocidade máxima; a GPU a 0,006 % (velocidade
+e fumaça) e 0,0095 % (calor) da referência depois de 20 passos, com os mesmos blocos; o passo custa 1,83 ms (11,0 % do
+quadro) na cena do smoke e 3,06 ms com o dobro da resolução; 72,7 bytes por voxel.
+
+Mudanças de rumo durante a fase:
+
+- A advecção semi-lagrangiana pura fazia a massa crescer 3,6 % a mais que a fonte em um segundo (ela não conserva onde o
+  fluxo acelera). A fumaça e o calor passaram ao transporte conservativo de Lentine et al. (2011).
+- A grade começou com tudo no centro do voxel e passou a ter as velocidades nas faces antes da primeira medida: é o que
+  deixa a projeção exata.
+- O gás guarda o calor (densidade × kelvins), que é o que se conserva; a temperatura que a imagem lê é o calor sobre a
+  densidade. A primeira versão mandava o calor como temperatura e a chama não acendia.
+- O depósito das partículas no gás roda antes do passo do gás no mesmo quadro: as fontes não ficam guardadas entre
+  quadros.
+
+Desvios do texto das tarefas, registrados nelas:
+
+- O `GasVolume` recebe um `FogVolume` (a caixa e o material) em vez de ter os próprios.
+- A divergência, as iterações e a projeção ficam num arquivo só (`gas_pressure.wgsl`).
+- O `GasField` é uma função do ponto de campo, não um caso dos campos prontos (como o `VolumeField`).
+- O estágio do gás foi registrado junto do depósito, em `presentation/flows/defaults.ts`.
+
+Limites:
+
+- O gás faz um passo por quadro, do tamanho do tempo do quadro; a advecção é estável com qualquer passo, mas a fumaça
+  que anda mais de um bloco (8 voxels) num passo sai da faixa de blocos alocados.
+- Onde a faixa de blocos alocados acaba, do lado de cima de cada eixo, a face de fora não existe e vale a de dentro; do
+  lado de baixo e fora da caixa a pressão é zero (ar livre). Há um bloco de folga em volta da fumaça.
+- A soma da densidade perde o que está nos blocos que saem da grade (abaixo dos limiares do volume) e o arredondamento
+  das somas em ponto fixo: 0,045 % em 20 passos na cena do smoke.
+- Os traçadores leem a velocidade do passo anterior do gás (um quadro de atraso).
+- Os passes de tamanho fixo do passo (a limpeza da tabela, a marcação, a vizinhança) ainda correm sobre a capacidade.

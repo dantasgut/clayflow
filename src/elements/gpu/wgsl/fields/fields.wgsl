@@ -17,7 +17,7 @@ struct FieldHit {
 
 /** φ trilinear no ponto `p` dentro do bloco de índice `brick` e coordenadas `b` (a filtragem do atlas, T060f). */
 fn field_phi_linear(brick: u32, b: vec3i, p: vec3f) -> f32 {
-    return field_atlas_linear(brick, p / field_voxel() - 0.5 - vec3f(b * FIELD_BRICK));
+    return field_atlas_linear(brick, p / field_voxel() - 0.5 - vec3f(b * BRICK_SIDE));
 }
 
 /** Pesos da B-spline cúbica uniforme (x) e as derivadas (y) para a fração `t`. */
@@ -35,8 +35,8 @@ fn field_bspline(t: f32) -> mat4x2f {
 
 /** φ (w) e ∇φ (xyz) pela B-spline tricúbica no ponto `p` dentro do bloco `brick` de coordenadas `b`. */
 fn field_cubic(brick: u32, b: vec3i, p: vec3f) -> vec4f {
-    let g = p / field_voxel() - 0.5 - vec3f(b * FIELD_BRICK);
-    let base = clamp(vec3i(floor(g)), vec3i(-1), vec3i(FIELD_BRICK - 1));
+    let g = p / field_voxel() - 0.5 - vec3f(b * BRICK_SIDE);
+    let base = clamp(vec3i(floor(g)), vec3i(-1), vec3i(BRICK_SIDE - 1));
     let f = clamp(g - vec3f(base), vec3f(0.0), vec3f(1.0));
     let bx = field_bspline(f.x);
     let by = field_bspline(f.y);
@@ -63,10 +63,10 @@ fn field_cubic(brick: u32, b: vec3i, p: vec3f) -> vec4f {
  */
 fn field_curvature_at(p: vec3f, n: vec3f) -> f32 {
     let b = field_brick_of(p);
-    let brick = field_find(b);
+    let brick = brick_find_field(b);
     if (brick == NONE) { return 0.0; }
-    let g = p / field_voxel() - 0.5 - vec3f(b * FIELD_BRICK);
-    let base = clamp(vec3i(floor(g)), vec3i(-1), vec3i(FIELD_BRICK - 1));
+    let g = p / field_voxel() - 0.5 - vec3f(b * BRICK_SIDE);
+    let base = clamp(vec3i(floor(g)), vec3i(-1), vec3i(BRICK_SIDE - 1));
     let f = clamp(g - vec3f(base), vec3f(0.0), vec3f(1.0));
     let bx = field_bspline(f.x);
     let by = field_bspline(f.y);
@@ -107,7 +107,7 @@ fn field_curvature_at(p: vec3f, n: vec3f) -> f32 {
 /** φ tricúbico em `p` (vazio fora dos blocos: a faixa). */
 fn field_phi_at(p: vec3f) -> f32 {
     let b = field_brick_of(p);
-    let brick = field_find(b);
+    let brick = brick_find_field(b);
     if (brick == NONE) { return 3.0 * fluid_field.grid.w; }
     return field_cubic(brick, b, p).w;
 }
@@ -115,8 +115,8 @@ fn field_phi_at(p: vec3f) -> f32 {
 /** Caixa do campo em mundo (os limites em voxels do suporte das partículas); vazia com lo ≥ hi. */
 fn field_box() -> array<vec3f, 2> {
     let v = field_voxel();
-    let lo = vec3f(f32(field_bound(0u)), f32(field_bound(1u)), f32(field_bound(2u))) * v;
-    let hi = vec3f(f32(field_bound(3u)), f32(field_bound(4u)), f32(field_bound(5u))) * v;
+    let lo = vec3f(f32(brick_bound_field(0u)), f32(brick_bound_field(1u)), f32(brick_bound_field(2u))) * v;
+    let hi = vec3f(f32(brick_bound_field(3u)), f32(brick_bound_field(4u)), f32(brick_bound_field(5u))) * v;
     return array<vec3f, 2>(lo, hi);
 }
 
@@ -134,9 +134,9 @@ fn field_clip(o: vec3f, d: vec3f, t0: f32, t1: f32) -> vec2f {
 
 /** Corpo (índice + 1 na tabela `bodies`) do bloco que contém `p`; 0 fora dos blocos. */
 fn field_body_at(p: vec3f) -> u32 {
-    let brick = field_find(field_brick_of(p));
+    let brick = brick_find_field(field_brick_of(p));
     if (brick == NONE) { return 0u; }
-    return u32(field_brick_at(brick).w);
+    return u32(brick_at_field(brick).w);
 }
 
 /**
@@ -169,7 +169,7 @@ fn field_cell_exit(lo: vec3f, size: f32, p: vec3f, dir: vec3f) -> f32 {
 /** φ trilinear em `p` com o bloco em cache (`cache.xyz` as coordenadas, `cache.w` o índice; trocado quando sai dele). */
 fn field_phi_cached(p: vec3f, cache: ptr<function, vec4i>) -> f32 {
     let b = field_brick_of(p);
-    if (any(b != (*cache).xyz)) { *cache = vec4i(b, bitcast<i32>(field_find(b))); }
+    if (any(b != (*cache).xyz)) { *cache = vec4i(b, bitcast<i32>(brick_find_field(b))); }
     let brick = bitcast<u32>((*cache).w);
     if (brick == NONE) { return 3.0 * fluid_field.grid.w; }
     return field_phi_linear(brick, b, p);
@@ -230,15 +230,15 @@ fn field_march(origin: vec3f, dir: vec3f, t0: f32, t1: f32, inside: bool, refine
         let p = origin + dir * t;
         let b = field_brick_of(p);
         // Superbloco vazio: 4 blocos de uma vez (a busca na tabela pequena só quando o raio muda de superbloco).
-        let sb = field_super_of(b);
-        if (any(sb != super_cache.xyz)) { super_cache = vec4i(sb, select(0, 1, field_super_present(sb))); }
+        let sb = brick_super_of(b);
+        if (any(sb != super_cache.xyz)) { super_cache = vec4i(sb, select(0, 1, brick_super_present_field(sb))); }
         if (super_cache.w == 0) {
             if (inside) { return field_edge_exit(origin, dir, max(t - 2e-4, t0), sgn, body_seen); }
             t += field_cell_exit(vec3f(sb) * super_size, super_size, p, dir) + 1e-4;
             f_prev = 1e9;
             continue;
         }
-        if (any(b != cache.xyz)) { cache = vec4i(b, bitcast<i32>(field_find(b))); }
+        if (any(b != cache.xyz)) { cache = vec4i(b, bitcast<i32>(brick_find_field(b))); }
         let brick = bitcast<u32>(cache.w);
         let exit = field_brick_exit(b, p, dir) + 1e-4;
         if (brick == NONE) {
@@ -248,7 +248,7 @@ fn field_march(origin: vec3f, dir: vec3f, t0: f32, t1: f32, inside: bool, refine
             f_prev = 1e9;
             continue;
         }
-        body_seen = u32(field_brick_at(brick).w);
+        body_seen = u32(brick_at_field(brick).w);
         let f = sgn * field_phi_linear(brick, b, p);
         if (!armed) {
             if (f <= 0.0) {
@@ -276,25 +276,25 @@ fn field_march(origin: vec3f, dir: vec3f, t0: f32, t1: f32, inside: bool, refine
             // Vindo de um bloco vazio (pulado inteiro), o começo da secante fica nele, sem campo, e o cruzamento pode cair
             // ali: o ponto fica então na amostra deste bloco — quem parte da superfície parte de onde há campo (senão a
             // consulta seguinte, de "dentro", saía na hora pelo bloco vazio).
-            if (field_find(field_brick_of(origin + dir * tc)) == NONE) { tc = t; }
-            var body = field_brick_at(brick).w;
+            if (brick_find_field(field_brick_of(origin + dir * tc)) == NONE) { tc = t; }
+            var body = brick_at_field(brick).w;
             if (!refine) { return FieldHit(tc, origin + dir * tc, -dir * sgn, u32(body), true); }
             // Newton na tricúbica (a superfície lisa): o ponto e a normal dela.
             var n = -dir * sgn;
             var pc = origin + dir * tc;
             let bc = field_brick_of(pc);
-            let bi = field_find(bc);
+            let bi = brick_find_field(bc);
             if (bi != NONE) {
                 let g = field_cubic(bi, bc, pc);
                 let slope = dot(g.xyz, dir);
                 // O passo de Newton fica no trecho com campo (ele podia voltar até `a`, no bloco vazio de antes).
                 if (abs(slope) > 1e-6) {
                     let tn = clamp(tc - g.w / slope, a, c);
-                    if (field_find(field_brick_of(origin + dir * tn)) != NONE) { tc = tn; }
+                    if (brick_find_field(field_brick_of(origin + dir * tn)) != NONE) { tc = tn; }
                 }
                 pc = origin + dir * tc;
                 n = select(g.xyz / length(g.xyz), n, length(g.xyz) < 1e-8);
-                body = field_brick_at(bi).w;
+                body = brick_at_field(bi).w;
             }
             return FieldHit(tc, pc, n, u32(body), true);
         }

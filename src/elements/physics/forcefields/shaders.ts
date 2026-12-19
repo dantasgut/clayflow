@@ -3,6 +3,9 @@ import { poolArenaWriter } from '../../../scene/shaders/poolArena';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import copySource from '../../gpu/wgsl/kernels/volume_field_copy.wgsl?raw';
+import gasCopySource from '../../gpu/wgsl/gas/gas_field_copy.wgsl?raw';
+import { gasCommon, gasResources, gasSample } from '../../particles/gas/shaders';
+import { GasFieldGridSchema } from './GasField';
 import { VolumeFieldGridSchema } from './VolumeField';
 
 const privateWords = (name: string, wgsl: 'u32' | 'f32') =>
@@ -38,4 +41,26 @@ export const volumeFieldCopy = wgslModule({
         }),
     ],
     structs: [VolumeFieldGridSchema],
+});
+
+/**
+ * A cópia da velocidade de um volume de gás para o pool dos campos de gás (spec 047, T061; `gas_field_copy.wgsl`): as
+ * palavras da cópia (`vf_body`) e a fatia mais recente do gás, ligadas pelo estágio.
+ */
+export const gasFieldCopy = wgslModule({
+    name: 'gas_field_copy',
+    source: gasCopySource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        gasCommon,
+        gasSample,
+        gasResources.params,
+        volumeFieldCopyResources.body,
+        poolArenaWriter({
+            name: 'gas_field_cells',
+            pool: GasFieldGridSchema.name,
+            schema: GasFieldGridSchema,
+        }),
+    ],
+    structs: [GasFieldGridSchema],
 });

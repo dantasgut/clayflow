@@ -1,5 +1,5 @@
 import type { BindingKey, BindingSource } from '../../../scene/flows/FlowBinding';
-import type { Frame, IndirectBufferSpec } from '../../../scene/contracts/gpu';
+import type { ComputePass, Frame, IndirectBufferSpec } from '../../../scene/contracts/gpu';
 import type { WorkContext } from '../../../scene/flows/FlowWork';
 import { SET_COUNT_DISPATCH_OFFSET, SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import { FrameUniforms } from './FrameUniforms';
@@ -181,6 +181,20 @@ export class CountToArgs {
             kernel.bindTo(pass.bind, { draw: [entry.offset] });
             pass.dispatch.workgroups(1);
         });
+    }
+
+    /**
+     * Grava a conversão de argumentos fixos do lugar `place` num passe já aberto (quem grava a contagem e os despachos
+     * que a usam em passes seus — spec 047, T063: o passo do gás); sem o kernel compilado, nada.
+     */
+    recordFixedIn(pass: ComputePass, place: number): void {
+        const entry = this.fixed[place];
+        if (entry === undefined) return;
+        const kernel = this.ctx.work.pipelines.compute(entry.id);
+        if (kernel === undefined) return;
+        pass.bind.setPipeline(kernel.spec);
+        kernel.bindTo(pass.bind, { draw: [entry.offset] });
+        pass.dispatch.workgroups(1);
     }
 
     /** Prepara a conversão sobre `counts` para até `recordsPerFrame` gravações por quadro. Idempotente. */

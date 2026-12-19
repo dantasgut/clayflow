@@ -32,10 +32,10 @@ fn field_density_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     // Voxels cujo centro ((v + ½) · voxel) cai na caixa.
     let lo = vec3i(ceil((c - extent) / voxel - 0.5));
     let hi = vec3i(floor((c + extent) / voxel - 0.5));
-    let blo = vec3i(floor(vec3f(lo) / f32(FIELD_BRICK)));
+    let blo = vec3i(floor(vec3f(lo) / f32(BRICK_SIDE)));
     var bricks: array<u32, 8>;
     for (var k = 0u; k < 8u; k++) {
-        bricks[k] = field_find(blo + vec3i(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u)));
+        bricks[k] = brick_find_field(blo + vec3i(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u)));
     }
     let w0 = pow(fluid_field.grid.x, 3.0) * k0.w / FIELD_KERNEL_NORM * FIELD_DENSITY_ONE;
     let reach2 = reach * reach;
@@ -52,12 +52,12 @@ fn field_density_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
                 );
                 let q2 = dot(q, q);
                 if (q2 >= 1.0) { continue; }
-                let b = vec3i(floor(vec3f(v) / f32(FIELD_BRICK)));
+                let b = vec3i(floor(vec3f(v) / f32(BRICK_SIDE)));
                 let o = clamp(b - blo, vec3i(0), vec3i(1));
                 let brick = bricks[u32(o.x + 2 * o.y + 4 * o.z)];
                 if (brick == NONE) { continue; }
                 let s = 1.0 - q2;
-                atomicAdd(&field_density[field_interior_at(brick, v - b * FIELD_BRICK)], u32(w0 * s * s * s + 0.5));
+                atomicAdd(&field_density[brick_interior_at(brick, v - b * BRICK_SIDE)], u32(w0 * s * s * s + 0.5));
             }
         }
     }

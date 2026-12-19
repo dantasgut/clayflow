@@ -11,6 +11,7 @@ import { SetCountSchema } from '../../scene/graph/SetCountSchema';
 import { HashGridParamsSchema } from '../gpu/compute/schemas';
 import { poolLive, spatialHash } from '../gpu/compute/shaders';
 import fieldCommonSource from '../gpu/wgsl/fields/field_common.wgsl?raw';
+import fieldBricksAtomicSource from '../gpu/wgsl/fields/field_bricks_atomic.wgsl?raw';
 import fieldLookupSource from '../gpu/wgsl/fields/field_lookup.wgsl?raw';
 import fieldAtlasSource from '../gpu/wgsl/fields/field_atlas.wgsl?raw';
 import fieldGatherSource from '../gpu/wgsl/fields/field_gather.wgsl?raw';
@@ -67,7 +68,7 @@ import {
     linalg,
     random,
 } from '../gpu/shaders/math';
-import { pageAlloc } from '../gpu/shaders/pageAlloc';
+import { brickCommon, brickInsert, brickTable } from '../gpu/shaders/bricks';
 import { slot } from '../../scene/flows/slots';
 
 // Módulos do campo dos fluidos (spec 033, R11): a construção por quadro (junção das partículas, núcleos anisotrópicos,
@@ -273,15 +274,34 @@ export const fieldFrame = wgslModule({
 export const fieldCommon = wgslModule({
     name: 'field_common',
     source: fieldCommonSource,
-    requires: [R.params, hashAddress],
+    requires: [R.params, brickCommon],
 });
 
-/** Leitura do buffer das consultas: a busca de um bloco, o bloco, um voxel, os limites. */
-export const fieldLookup = wgslModule({
-    name: 'field_lookup',
-    source: fieldLookupSource,
-    requires: [NONE.module, R.params, fieldCommon, R.data],
+/**
+ * A tabela de blocos do campo (spec 047, T057): a comum às grades esparsas (`brickTable`), sobre o buffer das consultas
+ * — a leitura por `field_data` e a inserção pela vista atômica dele, com o contador em `field_counts`.
+ */
+const fieldBricks = brickTable({
+    suffix: '_field',
+    layout: fieldCommon,
+    load: wgslModule({
+        name: 'field_data_read',
+        source: fieldLookupSource,
+        requires: [R.params, fieldCommon, R.data],
+    }),
 });
+const fieldBricksInsert = brickInsert({
+    suffix: '_field',
+    layout: fieldCommon,
+    atomic: wgslModule({
+        name: 'field_bricks_atomic',
+        source: fieldBricksAtomicSource,
+        requires: [brickCommon, R.dataAtomic, R.countsWrite],
+    }),
+});
+
+/** Leitura do buffer das consultas: a busca de um bloco, o bloco, os limites e o nível da superfície. */
+export const fieldLookup = fieldBricks.lookup;
 
 /** O atlas dos voxels (T060f): a leitura pontual e a trilinear na página de um bloco. */
 export const fieldAtlas = wgslModule({
@@ -374,9 +394,10 @@ export const fieldMark = wgslModule({
         timeResource,
         WORKGROUP_SIZE.module,
         NONE.module,
-        pageAlloc,
         R.params,
         fieldCommon,
+        fieldBricks.layout,
+        fieldBricksInsert,
         R.sorted,
         R.kernel,
         R.dataAtomic,

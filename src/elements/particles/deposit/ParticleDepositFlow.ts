@@ -1,6 +1,6 @@
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import type { AnyBufferSpec, Frame } from '../../../scene/contracts/gpu';
+import type { AnyBufferSpec, ComputePass, Frame } from '../../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../../scene/contracts/ResourceDirectory';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { splitPosition } from '../../../scene/descriptors/blockPosition';
@@ -15,13 +15,23 @@ import type {
 import type { FlowContext } from '../../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import { FlowWork, type WorkContext, type WorkPart } from '../../../scene/flows/FlowWork';
-import { slot, type EntitiesSlot, type SlotMap, type WorkSlot } from '../../../scene/flows/slots';
+import {
+    slot,
+    type EntitiesSlot,
+    type SingletonSlot,
+    type SlotMap,
+    type WorkSlot,
+} from '../../../scene/flows/slots';
+import { Time } from '../../../scene/time/Time';
 import type { EntityId } from '../../../scene/world/EntityId';
 import type { World } from '../../../scene/world/World';
 import { wordBuffer } from '../../gpu/compute/schemas';
+import { BRICK_INSERT_GROUP, BRICK_VOXELS } from '../../gpu/shaders/bricks';
 import { particlePoolResource } from '../../material/renderResources';
 import { FogVolume } from '../../media/FogVolume';
 import { EffectParticleSchema } from '../EmitterSchemas';
+import { GasVolume } from '../gas/GasVolume';
+import { gasDepositOf, gasResources } from '../gas/shaders';
 import { particleLifeSchema } from '../ParticleLife';
 import { ParticleDeposit } from './ParticleDeposit';
 import {
@@ -34,6 +44,8 @@ import {
 export interface ParticleDepositSlots extends SlotMap {
     /** Os depósitos da cena. */
     readonly deposits: EntitiesSlot;
+    /** O relógio da cena: as fontes do gás só entram nos quadros em que a física avança. */
+    readonly time: SingletonSlot<false>;
     /** O espaço de trabalho: por depósito, as palavras dele e as somas. */
     readonly work: WorkSlot<ParticleDepositWork>;
 }
@@ -50,8 +62,22 @@ const BODY_WORDS = 24;
 /** Somas por nó da grade (o peso, a temperatura e a cor). */
 const SUMS = 5;
 
+/** Os programas do depósito num volume de gás (os da fatia do gás a que estão ligados). */
+interface GasKernels {
+    readonly mark: string;
+    readonly fresh: string;
+    readonly deposit: string;
+}
+
 /** O estado de um depósito: os buffers dele no trabalho e os dois kernels ligados. */
 interface DepositState {
+    /** O volume de gás de destino (`undefined` no depósito num volume de névoa). */
+    gas: GasVolume | undefined;
+    /** As duas fatias da tabela do gás e os programas ligados a cada uma. */
+    tables: readonly [AnyBufferSpec, AnyBufferSpec] | undefined;
+    gasKernels: readonly [GasKernels, GasKernels] | undefined;
+    /** Os voxels da capacidade do gás (as invocações do passe que zera os blocos novos). */
+    voxels: number;
     nodes: number;
     serial: number;
     /** O depósito e a resolução, ou `undefined` enquanto falta algum buffer. */
@@ -76,6 +102,12 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
         use.pool(EffectParticleSchema.name, { access: 'read', after: ['EmitterFlow'] }),
         use.pool(particleLifeSchema(EffectParticleSchema).name, { access: 'read' }),
         use.resource(FogVolume, 'grid', { access: 'write' }),
+        // Os volumes de gás de destino (T060): a fatia mais recente deles, antes do passo do gás no quadro (que
+        // recolhe as fontes).
+        use.resource(GasVolume, 'table', { access: 'write' }),
+        use.resource(GasVolume, 'state', { access: 'write' }),
+        use.resource(GasVolume, 'sources', { access: 'write' }),
+        use.resource(GasVolume, 'params'),
     ];
     readonly slots: ParticleDepositSlots;
     protected readonly initialState = 'idle' as const;
@@ -101,6 +133,7 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             deposits: slot.entities({ all: [ParticleDeposit] }),
+            time: slot.singleton(Time.schema),
             work: slot.work(() => work),
         };
         const part: WorkPart = { descriptors: () => this.descriptors() };
@@ -136,11 +169,16 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
     }
 
     /** Os despachos do quadro: por depósito, a soma das partículas e a grade pelas somas, num passe só. */
-    dispatch(frame: Frame, _bound: BoundFlow<ParticleDepositSlots>): void {
+    dispatch(frame: Frame, bound: BoundFlow<ParticleDepositSlots>): void {
         if (this.plan.length === 0) return;
         const pipelines = this.work.work.pipelines;
+        const advanced = (bound.slots.time.resource as Time).steps > 0;
         frame.compute('ParticleDepositFlow', (pass) => {
             for (const s of this.plan) {
+                if (s.gas !== undefined) {
+                    if (advanced) this.feed(pass, s, s.gas);
+                    continue;
+                }
                 // O depósito cujos kernels ainda compilam espera (a grade fica como está).
                 if (
                     s.kernels === undefined
@@ -156,6 +194,36 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
         });
     }
 
+    /**
+     * As fontes de um volume de gás (T060): os blocos que as partículas tocam entram na tabela da fatia mais recente
+     * do gás, os novos são zerados e as partículas somam nas fontes. Os programas são os ligados a essa fatia; o
+     * depósito cujos programas ainda compilam espera.
+     */
+    private feed(pass: ComputePass, s: DepositState, gas: GasVolume): void {
+        if (s.gasKernels === undefined || s.tables === undefined) return;
+        const current = this.resources.channelOf(gas, 'table')?.buffer(0);
+        const kernels =
+            current === s.tables[0]
+                ? s.gasKernels[0]
+                : current === s.tables[1]
+                  ? s.gasKernels[1]
+                  : undefined;
+        const pipelines = this.work.work.pipelines;
+        if (
+            kernels === undefined
+            || pipelines.compute(kernels.mark) === undefined
+            || pipelines.compute(kernels.fresh) === undefined
+            || pipelines.compute(kernels.deposit) === undefined
+        )
+            return;
+        pipelines.use(pass.bind, kernels.mark);
+        pass.dispatch.invocations(s.count, BRICK_INSERT_GROUP);
+        pipelines.use(pass.bind, kernels.fresh);
+        pass.dispatch.invocations(s.voxels, WORKGROUP_SIZE.value);
+        pipelines.use(pass.bind, kernels.deposit);
+        pass.dispatch.invocations(s.count, WORKGROUP_SIZE.value);
+    }
+
     override dispose(): void {
         for (const off of this.offs) off();
     }
@@ -164,10 +232,9 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
         const out: GPUDescriptor[] = [];
         for (const [entity, s] of this.states) {
             const p = this.prefix(entity, s);
-            out.push(
-                wordBuffer(`${p}:body`, BODY_WORDS * 4),
-                wordBuffer(`${p}:sums`, s.nodes * SUMS * 4),
-            );
+            out.push(wordBuffer(`${p}:body`, BODY_WORDS * 4));
+            // As somas por nó são do depósito na névoa; as do gás ficam no próprio volume (as fontes dele).
+            if (s.gas === undefined) out.push(wordBuffer(`${p}:sums`, s.nodes * SUMS * 4));
         }
         return out;
     }
@@ -191,12 +258,18 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
         }
         for (const entry of entries) {
             const deposit = entry.get(ParticleDeposit);
-            const size = deposit.to.data.gridSize;
+            const to = deposit.to;
+            const size = to instanceof GasVolume ? [0, 0, 0] : to.data.gridSize;
             const nodes = size[0]! * size[1]! * size[2]!;
             let s = this.states.get(entry.entityId);
             if (s === undefined) {
                 s = {
-                    nodes: 0,
+                    gas: to instanceof GasVolume ? to : undefined,
+                    tables: undefined,
+                    gasKernels: undefined,
+                    voxels: 0,
+                    // Nenhum tamanho ainda: o primeiro pede o trabalho do depósito (no gás, sem nós, também).
+                    nodes: -1,
                     serial: 0,
                     kernels: undefined,
                     boundKey: '',
@@ -229,6 +302,7 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
     private bind(entity: EntityId, deposit: ParticleDeposit, s: DepositState): boolean {
         const system = deposit.from;
         const fog = deposit.to;
+        if (fog instanceof GasVolume) return this.bindGas(entity, deposit, fog, s);
         const p = this.prefix(entity, s);
         const body = this.buffer(`${p}:body`);
         const sums = this.buffer(`${p}:sums`);
@@ -316,7 +390,125 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
         return true;
     }
 
+    /**
+     * O depósito num volume de gás: as palavras (o sistema, a quantidade e a temperatura; o lugar do gás vem do uniform
+     * dele) e os três programas, ligados a cada uma das duas fatias do gás.
+     */
+    private bindGas(
+        entity: EntityId,
+        deposit: ParticleDeposit,
+        gas: GasVolume,
+        s: DepositState,
+    ): boolean {
+        const system = deposit.from;
+        const p = this.prefix(entity, s);
+        const body = this.buffer(`${p}:body`);
+        const params = this.resources.bufferOf(gas, 'params');
+        const tables = this.resources.channelOf(gas, 'table');
+        const states = this.resources.channelOf(gas, 'state');
+        const sources = this.resources.bufferOf(gas, 'sources');
+        const t = [tables?.buffer(0), tables?.buffer(1)];
+        const q = [states?.buffer(0), states?.buffer(1)];
+        const poolKey = this.resources.poolKeyForResource(system);
+        const owner = this.world.entityIdOfResource(system);
+        const pool = poolKey === undefined ? undefined : this.resources.poolBufferSpec(poolKey);
+        const range =
+            poolKey === undefined || owner === undefined
+                ? undefined
+                : this.resources.poolRangeOf(poolKey, owner);
+        if (
+            body === undefined
+            || params === undefined
+            || t[0]?.subkind !== 'storage'
+            || t[1]?.subkind !== 'storage'
+            || q[0]?.subkind !== 'storage'
+            || q[1]?.subkind !== 'storage'
+            || sources?.subkind !== 'storage'
+            || pool === undefined
+            || range === undefined
+            || owner === undefined
+        )
+            return false;
+        const schema = system.particleSchema;
+        const lifeKey = particleLifeSchema(schema).name;
+        const life = this.resources.poolBufferSpec(lifeKey);
+        const lifeRange = this.resources.poolRangeOf(lifeKey, owner);
+        const words = new Uint32Array(BODY_WORDS);
+        const floats = new Float32Array(words.buffer);
+        words.set([
+            range.first,
+            schema.stride / 16,
+            schema.offsetOf('pos') / 16,
+            schema.fields.has('block') ? schema.offsetOf('block') / 16 : NONE.value,
+            life === undefined || lifeRange === undefined ? NONE.value : lifeRange.first,
+            NONE.value,
+            deposit.temperature ? 1 : 0,
+        ]);
+        words[11] = system.count;
+        floats[19] = deposit.data.amount;
+        floats[23] = deposit.data.temperature;
+        const wordsKey = words.join(':');
+        if (wordsKey !== s.wordsKey) {
+            this.resources.writeNow(this.work.work, `${p}:body`, words);
+            s.wordsKey = wordsKey;
+        }
+        s.count = system.count;
+        s.voxels = gas.capacity.bricks * BRICK_VOXELS;
+        const look = system.attributes.look;
+        const boundKey = [pool, life ?? pool, body, params, t[0], t[1], q[0], q[1], sources, look]
+            .map((o) => this.idOf(o))
+            .join(':');
+        if (boundKey === s.boundKey && s.gasKernels !== undefined) return true;
+        this.release(s);
+        const pipelines = this.work.work.pipelines;
+        const shader = gasDepositOf(look);
+        const tableSlices = [t[0], t[1]] as const;
+        const stateSlices = [q[0], q[1]] as const;
+        const kernels = (k: 0 | 1): GasKernels => {
+            const bindings = new Map<BindingKey, BindingSource>([
+                [particlePoolResource, pool],
+                [R.body, body as BindingSource],
+                [R.life, life ?? pool],
+                [gasResources.params, params as BindingSource],
+                [gasResources.tableLive, tableSlices[k]],
+                [gasResources.state, stateSlices[k]],
+                [gasResources.sources, sources],
+            ]);
+            return {
+                mark: pipelines.kernel({
+                    discriminator: `${p}:gas_mark${k}`,
+                    shader,
+                    entryPoint: 'gas_deposit_mark_main',
+                    bindings,
+                }),
+                fresh: pipelines.kernel({
+                    discriminator: `${p}:gas_fresh${k}`,
+                    shader,
+                    entryPoint: 'gas_deposit_fresh_main',
+                    bindings,
+                }),
+                deposit: pipelines.kernel({
+                    discriminator: `${p}:gas_deposit${k}`,
+                    shader,
+                    entryPoint: 'gas_deposit_main',
+                    bindings,
+                }),
+            };
+        };
+        s.tables = tableSlices;
+        s.gasKernels = [kernels(0), kernels(1)];
+        s.boundKey = boundKey;
+        return true;
+    }
+
     private release(s: DepositState): void {
+        for (const k of s.gasKernels ?? []) {
+            this.work.work.pipelines.release(k.mark);
+            this.work.work.pipelines.release(k.fresh);
+            this.work.work.pipelines.release(k.deposit);
+        }
+        s.gasKernels = undefined;
+        s.tables = undefined;
         if (s.kernels === undefined) return;
         this.work.work.pipelines.release(s.kernels.deposit);
         this.work.work.pipelines.release(s.kernels.resolve);

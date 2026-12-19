@@ -70,22 +70,40 @@ export function renameTokens(source: string, names: ReadonlySet<string>, suffix:
     return out;
 }
 
+/** As dependências próprias de uma instância (spec 047, T057): o que o código do módulo pede a quem o instancia. */
+export interface InstanceBinding {
+    /**
+     * Nomes da interface: as funções que o código chama e que as dependências da instância definem com o mesmo
+     * sufixo (ex.: `brick_load` → `brick_load_gas`).
+     */
+    readonly names: readonly string[];
+    /** As dependências da instância, no lugar das do módulo. */
+    readonly requires: readonly WgslModule[];
+}
+
 /**
  * Instância de um módulo (spec 031, R7): os símbolos de nível superior do módulo (`fn`, `struct`, `const`, `override`,
  * `alias`; variáveis não — recursos são declarados e compartilhados) recebem o sufixo, para que duas instâncias do
  * mesmo código convivam no mesmo shader (contribuintes de um ponto de cena, nós repetidos de um grafo). As
- * dependências não mudam. Memorizada por (módulo, sufixo).
+ * dependências não mudam — a não ser com `binding` (spec 047, T057): o mesmo código para dois donos, cada um com os
+ * seus recursos (a tabela de blocos do campo dos fluidos e a do gás); as chamadas aos nomes da interface levam o
+ * sufixo e as dependências são as do dono. Memorizada por (módulo, sufixo): o sufixo identifica o dono.
  */
-export function instantiateModule(module: WgslModule, suffix: string): WgslModule {
+export function instantiateModule(
+    module: WgslModule,
+    suffix: string,
+    binding?: InstanceBinding,
+): WgslModule {
     let bySuffix = memo.get(module);
     if (bySuffix === undefined) memo.set(module, (bySuffix = new Map()));
     const known = bySuffix.get(suffix);
     if (known !== undefined) return known;
     const names = new Set(module.symbols.filter((s) => s.kind !== 'var').map((s) => s.name));
+    for (const n of binding?.names ?? []) names.add(n);
     const instance = wgslModule({
         name: `${module.name}${suffix}`,
         source: renameTokens(module.source, names, suffix),
-        requires: module.requires,
+        requires: binding?.requires ?? module.requires,
         structs: module.structs,
     });
     bySuffix.set(suffix, instance);

@@ -27,11 +27,11 @@ fn field_cap() -> f32 {
 /** Bloco e voxel locais de um voxel `v` (que pode sair do bloco por um) via os vizinhos das faces. */
 fn field_neighbor_index(brick: u32, v: vec3i) -> u32 {
     let d = vec3i(floor(vec3f(v) / 8.0));
-    if (all(d == vec3i(0))) { return field_interior_at(brick, v); }
+    if (all(d == vec3i(0))) { return brick_interior_at(brick, v); }
     let k = u32((d.x + 1) + 3 * ((d.y + 1) + 3 * (d.z + 1)));
     let nb = field_links[brick * 28u + k];
     if (nb == NONE) { return NONE; }
-    return field_interior_at(nb, v - d * FIELD_BRICK);
+    return brick_interior_at(nb, v - d * BRICK_SIDE);
 }
 
 fn field_read_density(brick: u32, v: vec3i) -> f32 {
@@ -68,11 +68,11 @@ fn field_smooth_x_main(
     if (brick >= field_redistance_bricks()) { return; }
     for (var row = lid; row < 64u; row += WORKGROUP_SIZE) {
         let v0 = vec3i(0, i32(row % 8u), i32(row / 8u));
-        for (var x = 0; x < FIELD_BRICK; x++) {
+        for (var x = 0; x < BRICK_SIDE; x++) {
             let v = v0 + vec3i(x, 0, 0);
             let sum = field_read_density(brick, v - vec3i(1, 0, 0)) + 2.0 * field_read_density(brick, v)
                 + field_read_density(brick, v + vec3i(1, 0, 0));
-            field_dst[field_interior_at(brick, v)] = 0.25 * sum;
+            field_dst[brick_interior_at(brick, v)] = 0.25 * sum;
         }
     }
 }
@@ -80,10 +80,10 @@ fn field_smooth_x_main(
 /** y e z: o passo anterior (`field_src`) num eixo. */
 fn field_smooth_src(brick: u32, row: u32, axis: vec3i) {
     let v0 = vec3i(0, i32(row % 8u), i32(row / 8u));
-    for (var x = 0; x < FIELD_BRICK; x++) {
+    for (var x = 0; x < BRICK_SIDE; x++) {
         let v = v0 + vec3i(x, 0, 0);
         let sum = field_read_rho(brick, v - axis) + 2.0 * field_read_rho(brick, v) + field_read_rho(brick, v + axis);
-        field_dst[field_interior_at(brick, v)] = 0.25 * sum;
+        field_dst[brick_interior_at(brick, v)] = 0.25 * sum;
     }
 }
 
@@ -122,7 +122,7 @@ fn field_init_main(
     for (var row = lid; row < 64u; row += WORKGROUP_SIZE) {
         let y = i32(row % 8u);
         let z = i32(row / 8u);
-        for (var x = 0; x < FIELD_BRICK; x++) {
+        for (var x = 0; x < BRICK_SIDE; x++) {
             let v = vec3i(x, y, z);
             let g = vec3f(
                 field_read_rho(brick, v + vec3i(1, 0, 0)) - field_read_rho(brick, v - vec3i(1, 0, 0)),
@@ -131,9 +131,9 @@ fn field_init_main(
             ) / (2.0 * voxel);
             let iso = field_iso();
             let gl = max(length(g), iso / band);
-            let rho = field_src[field_interior_at(brick, v)];
+            let rho = field_src[brick_interior_at(brick, v)];
             let phi = clamp((iso - rho) / gl, -band, band);
-            field_phi0[field_interior_at(brick, v)] = phi;
+            field_phi0[brick_interior_at(brick, v)] = phi;
         }
     }
 }
@@ -174,9 +174,9 @@ fn field_classify_main(
     for (var row = lid; row < 64u; row += WORKGROUP_SIZE) {
         let y = i32(row % 8u);
         let z = i32(row / 8u);
-        for (var x = 0; x < FIELD_BRICK; x++) {
+        for (var x = 0; x < BRICK_SIDE; x++) {
             let v = vec3i(x, y, z);
-            let i = field_interior_at(brick, v);
+            let i = brick_interior_at(brick, v);
             let p = field_phi0[i];
             let inside = p <= 0.0;
             let theta = vec3f(
@@ -214,9 +214,9 @@ fn field_eikonal_main(
     for (var row = lid; row < 64u; row += WORKGROUP_SIZE) {
         let y = i32(row % 8u);
         let z = i32(row / 8u);
-        for (var x = 0; x < FIELD_BRICK; x++) {
+        for (var x = 0; x < BRICK_SIDE; x++) {
             let v = vec3i(x, y, z);
-            let i = field_interior_at(brick, v);
+            let i = brick_interior_at(brick, v);
             let flag = field_flags[i];
             if (abs(flag) < 1e29) {
                 field_dst[i] = flag;

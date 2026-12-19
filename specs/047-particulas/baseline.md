@@ -92,3 +92,38 @@ GPU, num canvas de 64 × 64.
 O critério (a soma dos estágios dentro do quadro de 60 Hz na máquina de referência) é atendido. A colisão medida é
 contra um plano (dentro do `EmitterFlow`: 1,40 ms, contra 1,22 ms do mesmo passo sem colisão na T014); a cena com muitos
 sólidos custa mais e não foi medida aqui.
+
+## T063 — o passo do gás em grade contra o método de rede (2026-12-18, R14)
+
+O caso `tempo` do `smoke`: a coluna de fumaça da cena do smoke (uma fonte quente de 512 partículas numa caixa de
+2 × 3 × 2 m), 110 quadros medidos, a mediana de cada passe. Duas resoluções, com 12 iterações da pressão:
+
+| Etapa                                             | 32 × 48 × 32 voxels (6,25 cm) | 64 × 96 × 64 voxels (3,13 cm) |
+| ------------------------------------------------- | ----------------------------- | ----------------------------- |
+| A tabela do passo e a vizinhança                  | 0,081 ms                      | 0,085 ms                      |
+| A advecção (com o transporte conservativo)        | 0,667 ms                      | 1,396 ms                      |
+| As forças (empuxo e confinamento de vórtices)     | 0,112 ms                      | 0,174 ms                      |
+| Os obstáculos                                     | 0,079 ms                      | 0,092 ms                      |
+| A pressão (divergência, 12 iterações, projeção)   | 0,792 ms                      | 1,197 ms                      |
+| As medidas e a imagem (a grade da névoa)          | 0,098 ms                      | 0,114 ms                      |
+| **O passo**                                       | **1,830 ms (11,0 %)**         | **3,057 ms (18,3 %)**         |
+| O depósito das partículas (fora do passo)         | 0,113 ms                      | 0,247 ms                      |
+| A divergência que sobra sobre a velocidade máxima | 0,012 %                       | 0,17 %                        |
+
+Memória: 72,7 bytes por voxel da capacidade — as duas fatias do estado (6 valores cada: 48 bytes), as fontes (8), o
+trabalho do passo (16) e, por bloco, a vizinhança e a tabela (0,7 por voxel).
+
+O caminho até esses números, na resolução do smoke: 4,44 ms (26,7 % do quadro) na primeira medida, com 24 iterações;
+1,64 ms depois de três mudanças — as medidas do passo com uma invocação por voxel reduzida no grupo (era uma por bloco
+com um laço de 512), a advecção chegando aos blocos vizinhos pela vizinhança em vez de buscar na tabela a cada amostra,
+e 12 iterações da pressão (com 24 a divergência que sobrava era 0,0005 % da velocidade: cem vezes abaixo do limiar).
+Na grade maior, despachar os passes só sobre os blocos alocados (a contagem na GPU) levou de 4,31 para 3,04 ms.
+
+O método de rede (LBM, D3Q19) na mesma cena, pela conta: 19 valores por célula em duas cópias, 152 bytes por célula
+(76 com a troca no lugar), contra 72,7; e o passo preso à velocidade do som da rede — a velocidade do fluido tem de
+ficar abaixo de ~0,1 célula por passo para o método valer, e a coluna do smoke anda a 2,4 m/s, 0,65 célula por quadro
+na grade de 6,25 cm: seriam 7 passos da rede por quadro (13 na grade de 3,13 cm), cada um varrendo todas as células.
+
+Decisão pelo critério da tarefa: o passo do gás em grade cabe em 25 % do quadro de 60 Hz na resolução do smoke
+(11,0 %) com a divergência depois da projeção abaixo do limiar (0,1 % da velocidade máxima; mede 0,012 %). A grade
+fica; o método de rede não foi escrito.

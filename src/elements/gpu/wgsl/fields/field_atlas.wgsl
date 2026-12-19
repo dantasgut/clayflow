@@ -18,7 +18,7 @@ fn field_atlas_linear(brick: u32, g: vec3f) -> f32 {
     var phi = 0.0;
     for (var k = 0u; k < 8u; k++) {
         let o = vec3i(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u));
-        let v = clamp(base + o, vec3i(-FIELD_APRON), vec3i(FIELD_BRICK + FIELD_APRON - 1));
+        let v = clamp(base + o, vec3i(-FIELD_APRON), vec3i(BRICK_SIDE + FIELD_APRON - 1));
         let w = mix(vec3f(1.0) - f, f, vec3f(o));
         phi += field_atlas_at(brick, v) * w.x * w.y * w.z;
     }

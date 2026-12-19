@@ -1,52 +1,15 @@
-// Leitura do campo dos fluidos (spec 033, R11) no buffer das consultas (`field_data`): a busca de um bloco na tabela
-// (sondagem com passo ímpar tirado da chave até achar a chave ou um balde vazio), o bloco e os limites (os voxels ficam no atlas, T060f).
-// Requer: NONE, fluid_field, field_common, field_data (leitura).
+// Leitura do campo dos fluidos (spec 033, R11) no buffer das consultas (`field_data`): a palavra que a tabela de blocos
+// comum lê (`brick_lookup`, na instância `_field`: a busca de um bloco, o bloco e os limites; os voxels ficam no atlas,
+// T060f) e o nível da superfície.
+// Requer: fluid_field, field_common, field_data (leitura).
 
-/** Índice do bloco de coordenadas `b`, ou `NONE`. */
-fn field_find(b: vec3i) -> u32 {
-    let key = field_key(b);
-    if (key == FIELD_EMPTY) { return NONE; }
-    var slot = field_bucket(b);
-    let step = field_step(b);
-    for (var k = 0u; k < fluid_field.limits.y; k++) {
-        let w = field_key_word(slot);
-        let found = field_data[w];
-        if (found == key) { return field_data[w + 1u]; }
-        if (found == FIELD_EMPTY) { return NONE; }
-        slot = (slot + step) & fluid_field.sizes.z;
-    }
-    return NONE;
-}
-
-/** O superbloco `s` tem algum bloco? */
-fn field_super_present(s: vec3i) -> bool {
-    let key = field_key(s);
-    if (key == FIELD_EMPTY) { return false; }
-    var slot = field_super_bucket(s);
-    let step = field_step(s);
-    for (var k = 0u; k < fluid_field.limits.y; k++) {
-        let found = field_data[field_super_word(slot)];
-        if (found == key) { return true; }
-        if (found == FIELD_EMPTY) { return false; }
-        slot = (slot + step) & field_super_mask();
-    }
-    return true;
-}
-
-/** Coordenadas (xyz) e corpo (w) do bloco `brick`. */
-fn field_brick_at(brick: u32) -> vec4i {
-    let w = field_brick_word(brick);
-    return vec4i(bitcast<i32>(field_data[w]), bitcast<i32>(field_data[w + 1u]), bitcast<i32>(field_data[w + 2u]),
-        bitcast<i32>(field_data[w + 3u]));
+/** Uma palavra do buffer das consultas. */
+fn brick_load_field(w: u32) -> u32 {
+    return field_data[w];
 }
 
 /** Nível da superfície do quadro (o do uniform antes do primeiro ajuste). */
 fn field_iso() -> f32 {
     let iso = bitcast<f32>(field_data[FIELD_ISO_WORD]);
     return select(fluid_field.tuning.w, iso, iso > 0.0);
-}
-
-/** Limite `k` do campo em voxels (0–2 o menor, 3–5 o maior). */
-fn field_bound(k: u32) -> i32 {
-    return field_unordered(field_data[k]);
 }
