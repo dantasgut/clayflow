@@ -6,7 +6,8 @@ import type {
 } from '../../../scene/contracts/gpu';
 import { AttributeLayout, type AttributeDomain } from '../../../scene/graph/AttributeLayout';
 import { compileSetGraph } from '../../../scene/graph/compileSetGraph';
-import { NodeGraph } from '../../../scene/graph/NodeGraph';
+import { NodeGraph, graphArgument } from '../../../scene/graph/NodeGraph';
+import { Subgraph } from '../../../scene/graph/Subgraph';
 import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import type { SetNodeContext, SetNodeDefinition } from '../../../scene/graph/SetNode';
 import { specName, workHarness } from '../../gpu/__tests__/helpers/workHarness';
@@ -510,5 +511,76 @@ describe('a serialização dos nós de geometria (spec 049, T057)', () => {
             };
         };
         expect(shape(back)).toEqual(shape(graph));
+    });
+});
+
+describe('sub-grafos de conjunto com atributos e regras (spec 049, T056)', () => {
+    // Um sub-grafo que guarda a altura como atributo e apaga o que fica abaixo do limite exposto.
+    const trim = Subgraph.set(
+        new NodeGraph({
+            nodes: {
+                p: graphArgument('position'),
+                xyz: nodes.math.split3,
+                keep: storeAttribute('height', 'f32'),
+                rd: attribute('height', 'f32').with({}),
+                limit: nodes.math.value.with({ value: 0.5 }),
+                below: nodes.condition.compare,
+                cut: deleteGeometry('point'),
+            },
+            links: [
+                ['p.value', 'xyz.v'],
+                ['xyz.y', 'keep.value'],
+                ['keep.mesh', 'cut.mesh'],
+                ['rd.value', 'below.a'],
+                ['limit.value', 'below.b'],
+                ['below.value', 'cut.selection'],
+            ],
+            open: ['keep.mesh'],
+        }),
+        { name: 'sub.trim', inputs: { mesh: 'keep.mesh' }, outputs: { mesh: 'cut.mesh' } },
+    );
+    const outer = (): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                g: nodes.set.sphere,
+                a: trim,
+                // Fora do sub-grafo, o atributo guardado dentro dele segue na geometria.
+                rd: attribute('height', 'f32').with({}),
+                up: nodes.set.displace,
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['g.mesh', 'a.mesh'],
+                ['a.mesh', 'up.mesh'],
+                ['rd.value', 'up.height'],
+                ['up.mesh', 'out.mesh'],
+            ],
+        });
+
+    it('o atributo guardado dentro do sub-grafo é lido dentro e fora dele; as regras ficam fundidas nos nós de dentro', () => {
+        const g = outer();
+        const p = compileSetGraph(g, (n) => g.node(n).values);
+        expect(p.attributes.all().map((a) => `${a.domain}.${a.name}`)).toEqual(['point.height']);
+        expect(g.setOrder()).toEqual(['g', 'a_keep', 'a_cut', 'up', 'out']);
+        const cut = p.nodes.find((n) => n.id === 'a_cut')!;
+        expect([...cut.points.keys()]).toEqual(['selection']);
+        // Depois de apagar, o atributo segue num buffer próprio do nó, e é esse que o deslocar lê.
+        expect(p.nodes.find((n) => n.id === 'up')!.attributeInputs.get('mesh.point')!.key).toBe(
+            'a_cut.mesh.@point',
+        );
+    });
+
+    it('vai a texto e volta com o mesmo plano', () => {
+        const g = outer();
+        const json = toJSON(g, defaultNodeRegistry);
+        const back = fromJSON(JSON.parse(JSON.stringify(json)) as typeof json, defaultNodeRegistry);
+        const keys = (x: NodeGraph) =>
+            compileSetGraph(x, (n) => x.node(n).values).sets.map((s) => [
+                s.key,
+                s.capacity,
+                s.slot,
+            ]);
+        expect(keys(back)).toEqual(keys(g));
+        expect(toJSON(back, defaultNodeRegistry)).toEqual(json);
     });
 });
