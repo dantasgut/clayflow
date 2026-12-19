@@ -35,14 +35,20 @@ export const MEDIA_MARCH_STEPS = 8;
 
 /** Forma de um `FogVolume` (código no registro). */
 export const FOG_SHAPE = { box: 0, sphere: 1 } as const;
+/**
+ * Palavras por célula da grade de um `FogVolume` com temperatura e cor (spec 047, T048): a densidade relativa, a
+ * temperatura (K) e a cor (rgb). A grade só de densidade tem uma palavra por célula.
+ */
+export const FOG_CELL_FULL = 5;
+
 /** Densidade de um `FogVolume` (código no registro). */
 export const FOG_DENSITY = { constant: 0, function: 1, grid: 2 } as const;
 
 /**
  * Registro de um `FogVolume` (pool, R12): `shape` = (forma, tipo da densidade, índice da função na composição, 0);
  * `center` (xyz, w = largura da borda suave); `extent` = meias-medidas da caixa (xyz) ou o raio (x); `optics` = (extinção
- * na densidade 1, anisotropia de Henyey-Greenstein, 0, 0); `albedo` (rgb, a = 1 vivo — o slot liberado volta a 0);
- * `emission` (rgb: a radiância de uma névoa opticamente espessa); `gridSize` = (nx, ny, nz, 0); `fnSlot` = o slot do
+ * na densidade 1, anisotropia de Henyey-Greenstein, incandescência, 0); `albedo` (rgb, a = 1 vivo — o slot liberado volta a 0);
+ * `emission` (rgb: a radiância de uma névoa opticamente espessa); `gridSize` = (nx, ny, nz, palavras por célula); `fnSlot` = o slot do
  * registro da `DensityFunction` (resolvido pela C2); `gridFirst` = o primeiro valor da grade no pool `FogGrid`
  * (resolvido pela C2).
  */
@@ -60,7 +66,10 @@ export const FogVolumeSchema = new StructSchema('FogVolume', {
     _pad1: FieldType.u32,
 });
 
-/** Valor de densidade de uma grade (pool `FogGrid`: os valores dos volumes por grade, contíguos por volume). */
+/**
+ * Uma palavra da grade de um volume: a densidade relativa de cada célula, ou — na grade com temperatura e cor
+ * (`FOG_CELL_FULL` palavras por célula) — densidade, temperatura (K), r, g, b.
+ */
 export const FogGridSchema = new StructSchema('FogGrid', { value: FieldType.f32 });
 
 /**

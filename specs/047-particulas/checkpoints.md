@@ -110,3 +110,35 @@ Achados:
 - O executor de smokes fechava o navegador com compilação em curso (a causa do travamento da máquina em 2026-12-16):
   corrigido em `bugfix/pendencias-c19`, que esta branch traz.
 - Na captura de imagem de um smoke, o quadro tem de ser lido no mesmo turno em que foi apresentado.
+
+## 2026-12-18 — Fase D: a ponte entre partículas e volumes
+
+Feito (T048–T056):
+
+- **A grade do volume de névoa com temperatura e cor** (`FogVolume`, `grid.full`): cinco valores por célula em vez de
+  um; a cor tinge o que a célula espalha; a grade pode nascer vazia, para quem a escreve na GPU.
+- **A emissão por célula** (`FogVolume.incandescence`): a célula quente emite a luz de um corpo negro à temperatura dela.
+- **O depósito** (`ParticleDeposit`, `ParticleDepositFlow`): as partículas vivas de um sistema escrevem a densidade, a
+  temperatura e a cor na grade do volume a cada quadro, por soma atômica em ponto fixo. A integral da densidade da grade
+  é a quantidade das partículas.
+- **O volume como fonte** (`VolumeEmitterShape`): as partículas nascem na caixa do volume com a taxa de cada lugar
+  proporcional à densidade dali.
+- **O volume como campo de força** (`VolumeField`, `VolumeFieldFlow`): contra o gradiente da densidade e para cima pela
+  temperatura, em todos os solvers.
+
+Medidas (o smoke `particleVolume`): a massa da grade igual à das partículas a 0,000 % (paradas e andando), a grade da
+GPU contra a referência na mesma representação a 4 × 10⁻⁵; a aceleração do campo (−1,000, 2,000, 0,000) m/s² contra o
+previsto (−1, 2, 0); a fonte com 33,7 % das candidatas nascidas (esperado 34,2 %). A névoa continua a 1,02 ms.
+
+Desvios e limites, registrados nas tarefas:
+
+- O estágio do depósito foi registrado junto dos estágios das partículas (o arquivo citado na tarefa só tem os solvers).
+- O campo de volume é uma função do ponto de campo, não um caso dos campos prontos: assim os solvers só mudam na cena
+  que tem o campo.
+- O campo e a fonte leem a grade do quadro anterior (um quadro de atraso), para o ciclo não virar ciclo na ordem do
+  quadro.
+- A fonte de volume conta no anel do sistema as candidatas, não só as nascidas.
+- A temperatura e a cor médias de um nó têm a resolução do ponto fixo (1/16384 de partícula por parcela).
+
+Achado: a função de emissão pronta tratava forma desconhecida como "ponto" (somava os vetores da forma como posição e
+velocidade); a forma nova entrou na lista das que não somam nada.

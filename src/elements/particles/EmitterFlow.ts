@@ -51,6 +51,9 @@ import { sourceBurstStep, sourceRebase, type SourceBase } from './sourceClock';
 import { ParticleEmitterShape } from './shapes/ParticleEmitterShape';
 import { FluidExitEmitterShape } from './shapes/FluidExitEmitterShape';
 import { MeshEmitterShape } from './shapes/MeshEmitterShape';
+import { VolumeEmitterShape } from './shapes/VolumeEmitterShape';
+import { FogVolume } from '../media/FogVolume';
+import { splitPosition } from '../../scene/descriptors/blockPosition';
 import { MeshGeometry } from '../geometry/MeshGeometry';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { PrefixSum } from '../gpu/compute/PrefixSum';
@@ -68,6 +71,8 @@ import {
     emitFromFluidFor,
     fluidOriginResources as O,
     emitMeshSpawnFor,
+    emitVolumeSpawnFor,
+    volumeSourceResources,
     meshResources as M,
     emitUpdateFor,
     updatePoint,
@@ -81,6 +86,21 @@ import { UpdateFunction } from './UpdateFunction';
 import type { ParticleAttributeLayout } from './ParticleAttributes';
 
 const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
+
+/** Os vetores da forma de uma fonte de volume (`emit_volume.wgsl`); vazio nas outras formas. */
+function volumeShapeParams(shape: unknown): Record<string, number[]> {
+    if (!(shape instanceof VolumeEmitterShape)) return {};
+    const d = shape.volume.data;
+    const local = [0, 0, 0, 0];
+    const block = [0, 0, 0, 0];
+    splitPosition(d.center, local, block);
+    return {
+        shape_a: [local[0]!, local[1]!, local[2]!, d.gridWords],
+        shape_b: [d.extent[0]!, d.extent[1]!, d.extent[2]!, 1 / shape.density],
+        shape_c: [d.gridSize[0]!, d.gridSize[1]!, d.gridSize[2]!, 0],
+        shape_s: [block[0]!, block[1]!, block[2]!, 0],
+    };
+}
 
 /** Slots do estágio das partículas de efeito. */
 export interface EmitterSlots extends SlotMap {
@@ -213,6 +233,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         // As malhas das fontes de malha (spec 047, T023): os vértices e os índices.
         use.resource(MeshGeometry, 'vertices'),
         use.resource(MeshGeometry, 'indices'),
+        // A grade do volume das fontes de volume (spec 047, T051): a do quadro anterior (quem a escreve — o depósito
+        // das partículas — vem depois deste estágio).
+        use.resource(FogVolume, 'grid', { previous: true }),
         // As fontes com origem num fluido (spec 047, C33): as partículas, a vida e as saídas dele, lidas depois de quem
         // as escreve (os solvers, o contato entre partículas, o campo dos fluidos).
         ...[SPHSchema, PBFSchema, MPMFluidSchema].flatMap((schema) =>
@@ -308,6 +331,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             const r = e.payload.resource;
             if (r instanceof GravityField) this.stepsDirty = true;
+            // O volume de uma fonte de volume mudou (de lugar, de grade): os parâmetros e a ligação dela.
+            if (r instanceof FogVolume) {
+                this.stepsDirty = true;
+                this.dirty = true;
+            }
             // A malha de uma fonte mudou: a tabela de áreas é refeita (spec 047, T023).
             if (r instanceof MeshGeometry)
                 for (const st of this.states.values())
@@ -578,8 +606,22 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             // A malha (spec 047, T023): o nascer pela malha, com a tabela de áreas dela.
             const shape = entry.get(ParticleSource).data.shape;
             const mesh = this.syncMesh(ctx, this.states.get(id)!, shape);
-            const host = mesh === undefined ? emitSpawnFor(layout) : emitMeshSpawnFor(layout);
-            const kind = mesh === undefined ? '' : 'mesh:';
+            // O volume (spec 047, T051): o nascer pela densidade da grade dele (a fonte espera a grade na cena).
+            const grid =
+                shape instanceof VolumeEmitterShape
+                    ? this.resources.bufferOf(shape.volume, 'grid')
+                    : undefined;
+            if (shape instanceof VolumeEmitterShape && grid === undefined) {
+                this.dirty = true;
+                continue;
+            }
+            const host =
+                grid !== undefined
+                    ? emitVolumeSpawnFor(layout)
+                    : mesh === undefined
+                      ? emitSpawnFor(layout)
+                      : emitMeshSpawnFor(layout);
+            const kind = grid !== undefined ? 'volume:' : mesh === undefined ? '' : 'mesh:';
             const key = `${layout.hash}:${kind}${fn?.module.name ?? 'shape'}`;
             const next: PipelineVariant = { key, id: `emit_spawn:${id}:${key}` };
             for (const { id: pid } of this.spawnPipelines.bindable(id, next))
@@ -588,6 +630,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         [R.params, params],
                         [R.events, events],
                         ...(mesh === undefined ? [] : this.meshSources(mesh)),
+                        ...(grid === undefined
+                            ? []
+                            : [[volumeSourceResources.grid, grid as BindingSource] as const]),
                     ]),
                 );
             this.spawnPipelines.select(
@@ -602,7 +647,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                                 ? host
                                 : bindPoints(host, new Map([[emitPoint, fn.module]])),
                         entryPoints: [
-                            mesh === undefined ? 'emit_spawn_main' : 'emit_mesh_spawn_main',
+                            grid !== undefined
+                                ? 'emit_volume_spawn_main'
+                                : mesh === undefined
+                                  ? 'emit_spawn_main'
+                                  : 'emit_mesh_spawn_main',
                         ],
                         ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
                     }).ready,
@@ -1229,6 +1278,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     ...(d.shape instanceof ParticleEmitterShape
                         ? { shape_s: [d.shape.rate * stepDt, d.shape.spread, 0, 0] }
                         : {}),
+                    // O volume (spec 047, T051): o centro em duas partes, a caixa, a grade e 1 ÷ a densidade cheia.
+                    ...volumeShapeParams(d.shape),
                     // A origem num fluido (spec 047, C33): o layout do pool dele e a herança e o espalhamento.
                     ...this.fluidOriginParams(d.shape),
                 });

@@ -46,6 +46,7 @@ import bondBreakSource from '../wgsl/math/bond_break.wgsl?raw';
 import { MPM_SNOW_HARDENING_MAX } from '../../physics/material/schemas';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
+import blackbodySource from '../wgsl/math/blackbody.wgsl?raw';
 import spatialHashSource from '../compute/wgsl/spatial_hash.wgsl?raw';
 import collisionLayoutSource from '../wgsl/math/collision_layout.wgsl?raw';
 import collisionIndexReadSource from '../wgsl/math/collision_index_read.wgsl?raw';
@@ -164,6 +165,9 @@ export const camera = wgslModule({
  * mundo e a inversa dela num referencial (`world_relative`, `inverse_relative`).
  */
 export const positionBlock = wgslModule({ name: 'position_block', source: positionBlockSource });
+
+/** A radiância de corpo negro pela temperatura (`blackbody_radiance`; spec 047: a névoa quente, as partículas que emitem). */
+export const blackbody = wgslModule({ name: 'blackbody', source: blackbodySource });
 
 /** Grade hash espacial: célula de um ponto e o seu balde (`sh_cell`, `sh_hash`) e os parâmetros da grade. */
 export const spatialHash = wgslModule({

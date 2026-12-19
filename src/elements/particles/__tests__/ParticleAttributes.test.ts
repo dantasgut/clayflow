@@ -37,13 +37,21 @@ describe('os atributos do autor (spec 047, T018)', () => {
         expect(() => particleAttributes({ _none: 'f32' })).toThrow(/nome/);
     });
 
-    it('o desenho (T035): sem cor, tamanho nem rotação, os valores de quem chama — o mesmo módulo, sem a arena', () => {
+    it('o desenho (T035): sem cor, tamanho, rotação nem temperatura, os valores de quem chama — o mesmo módulo, sem a arena', () => {
         const none = particleAttributes().look;
         expect(none.source).toContain('fn particle_look_color(slot: u32, color: vec4f) -> vec4f');
         expect(none.source).not.toContain('particle_look[');
         expect(none.requires ?? []).toHaveLength(0);
-        // Um layout sem nenhum dos três desenha como o sistema sem atributos.
-        expect(particleAttributes(['charge', 'temperature']).look).toBe(none);
+        expect(none.source).toContain(
+            'fn particle_look_temperature(slot: u32, kelvin: f32) -> f32',
+        );
+        // Um layout sem nenhum dos lidos pelo desenho desenha como o sistema sem atributos.
+        expect(particleAttributes(['charge', 'species']).look).toBe(none);
+        // A temperatura é lida (spec 047, T049: o depósito no volume): com ela, o módulo do layout.
+        const warm = particleAttributes(['charge', 'temperature']).look;
+        expect(warm).not.toBe(none);
+        expect(warm.source).toContain('return particle_look[slot].temperature;');
+        expect(warm.source).toContain('return color;');
     });
 
     it('o desenho (T035): os atributos que o layout tem são lidos da arena; os outros ficam com o valor de quem chama', () => {

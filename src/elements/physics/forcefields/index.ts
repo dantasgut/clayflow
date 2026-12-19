@@ -4,3 +4,5 @@ export { WindField, type WindFieldData } from './WindField';
 export { VortexField, type VortexFieldData } from './VortexField';
 export { DragField, type DragFieldData } from './DragField';
 export { BuoyancyField, type BuoyancyFieldData } from './BuoyancyField';
+export { VolumeField, VolumeFieldGridSchema, type VolumeFieldOptions } from './VolumeField';
+export { VolumeFieldFlow, type VolumeFieldSlots } from './VolumeFieldFlow';
