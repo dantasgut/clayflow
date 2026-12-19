@@ -935,6 +935,9 @@ async function caseInstances(): Promise<void> {
                 turn: nodes.math.combine3,
                 which: nodes.math.add,
                 rocks: instanceOnPoints([{ name: 'h', type: 'f32' }]),
+                // As cópias da peça 1 como malha: uma caixa pequena por cópia.
+                stone: nodes.set.box.with({ size: [0.2, 0.1, 0.3] }),
+                real: nodes.set.realizeCopies.with({ piece: 1 }),
                 out: nodes.set.meshOutput,
             },
             links: [
@@ -966,11 +969,13 @@ async function caseInstances(): Promise<void> {
                 ['ixyz.x', 'which.a'],
                 ['one.value', 'which.b'],
                 ['which.value', 'rocks.piece'],
-                ['h.mesh', 'out.mesh'],
+                ['rocks.instances', 'real.instances'],
+                ['stone.mesh', 'real.piece'],
+                ['real.mesh', 'out.mesh'],
             ],
         }),
-        N * N,
-        2 * (N - 1) * (N - 1),
+        N * N * 24,
+        N * N * 12,
     );
     // Os pontos são os vértices que a GPU produziu (lidos de volta): a referência das cópias parte deles.
     const vertices = await run.floats('nrm.mesh.vertices');
@@ -1020,6 +1025,14 @@ async function caseInstances(): Promise<void> {
         'cópias, o atributo levado',
         sources,
     );
+    // As cópias da peça 1 realizadas: 24 vértices e 12 triângulos da caixa por cópia, girados, escalados e movidos.
+    const realized = reference.realizeCopies(expected, reference.box([0.2, 0.1, 0.3]), 1);
+    const realizedCopies = realized.vertices.length / 8 / 24;
+    check(
+        realizedCopies > 0 && realizedCopies < want,
+        `cópias realizadas: a referência tem ${realizedCopies} cópias da peça 1, de ${want}`,
+    );
+    await checkMesh(run, 'real', 'cópias realizadas', realized);
     run.dispose();
 }
 

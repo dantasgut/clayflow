@@ -44,6 +44,7 @@ import {
     transform,
     joinGeometry,
     subdivide,
+    realizeCopies,
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
@@ -117,6 +118,7 @@ const set = {
     joinGeometry,
     subdivide,
     instanceOnPoints: instanceOnPoints(),
+    realizeCopies,
 } as const;
 
 /**

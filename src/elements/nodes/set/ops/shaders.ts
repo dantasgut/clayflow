@@ -31,6 +31,9 @@ import subdivideEdgesSource from '../../../gpu/wgsl/nodes/set/set_subdivide_edge
 import subdivideKeepSource from '../../../gpu/wgsl/nodes/set/set_subdivide_keep.wgsl?raw';
 import keepSource from '../../../gpu/wgsl/nodes/set/set_instance_keep.wgsl?raw';
 import onPointsSource from '../../../gpu/wgsl/nodes/set/set_instance_on_points.wgsl?raw';
+import realizeCopiesSource from '../../../gpu/wgsl/nodes/set/set_realize_copies.wgsl?raw';
+import realizeCopiesCountSource from '../../../gpu/wgsl/nodes/set/set_realize_copies_count.wgsl?raw';
+import realizeKeepSource from '../../../gpu/wgsl/nodes/set/set_realize_keep.wgsl?raw';
 import { elementFieldTarget } from '../attributes';
 import { attributesLoad } from '../attributeShaders';
 import { originWrite, SetOriginSchema } from '../origin';
@@ -464,4 +467,69 @@ export const onPoints = wgslModule({
         SCALE.at.ready,
     ],
     structs: [InstanceParamsSchema, SetPointSchema, SetInstanceSchema],
+});
+
+/** Parâmetros de `set.realizeCopies`: a peça, os registros de contagem e as capacidades da malha de saída. */
+export const RealizeCopiesParamsSchema = new StructSchema(
+    'RealizeCopiesParams',
+    {
+        piece: FieldType.u32,
+        piece_vertices_slot: FieldType.u32,
+        piece_triangles_slot: FieldType.u32,
+        vertices_slot: FieldType.u32,
+        triangles_slot: FieldType.u32,
+        vertex_capacity: FieldType.u32,
+        triangle_capacity: FieldType.u32,
+    },
+    uniform,
+);
+
+export const realizeCopiesParams = params('realize_copies', RealizeCopiesParamsSchema);
+export const realizeCopiesList = words('realize_copies_list', 'read');
+export const realizeCopiesRecords = wgslResource({
+    name: 'realize_copies_records',
+    binding: { storage: 'read_write' },
+    type: { schema: SetCountSchema, array: true },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+/** Predicado da compactação de `set.realizeCopies` (as cópias da peça). */
+export const realizeCopiesKeep = wgslModule({
+    name: 'set_realize_keep',
+    source: realizeKeepSource,
+    requires: [realizeCopiesParams, R.instancesIn],
+    structs: [RealizeCopiesParamsSchema, SetInstanceSchema],
+});
+/** Contagens de `set.realizeCopies`. */
+export const setRealizeCopiesCount = wgslModule({
+    name: 'set_realize_copies_count',
+    source: realizeCopiesCountSource,
+    requires: [realizeCopiesParams, R.countsWrite, realizeCopiesRecords],
+    structs: [RealizeCopiesParamsSchema, SetCountSchema],
+});
+/** Vértices e triângulos de `set.realizeCopies`. */
+export const setRealizeCopies = wgslModule({
+    name: 'set_realize_copies',
+    source: realizeCopiesSource,
+    requires: [
+        setCommon,
+        setCount,
+        realizeCopiesParams,
+        R.instancesIn,
+        realizeCopiesList,
+        R.verticesIn,
+        R.trianglesIn,
+        R.verticesOut,
+        R.trianglesOut,
+        originWrite.point.ready,
+        originWrite.face.ready,
+    ],
+    structs: [
+        RealizeCopiesParamsSchema,
+        SetInstanceSchema,
+        MeshVertexSchema,
+        MeshTriangleSchema,
+        SetOriginSchema,
+    ],
 });

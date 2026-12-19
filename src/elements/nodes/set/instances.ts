@@ -1,4 +1,6 @@
+import type { ExtensionParamValue } from '../../../scene/contracts/ExtensionParams';
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
+import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import type {
     AttributeLayout,
     AttributeSpec,
@@ -14,7 +16,8 @@ import { CountToArgs } from '../../gpu/compute/CountToArgs';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
 import { setCount } from '../../gpu/compute/shaders';
 import { attributeBuffer, withAttributes } from './attributeShaders';
-import { INSTANCES, POINTS, SetAcceptedParamsSchema, SetInstanceSchema } from './schemas';
+import { OriginTransfer } from './originTransfer';
+import { INSTANCES, MESH, POINTS, SetAcceptedParamsSchema, SetInstanceSchema } from './schemas';
 import { setAccepted, setCommon, setResources as R } from './shaders';
 import {
     InstanceParamsSchema,
@@ -25,6 +28,13 @@ import {
     SELECTION,
     keepPredicate,
     onPoints,
+    RealizeCopiesParamsSchema,
+    realizeCopiesKeep,
+    realizeCopiesList,
+    realizeCopiesParams,
+    realizeCopiesRecords,
+    setRealizeCopies,
+    setRealizeCopiesCount,
 } from './ops/shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
@@ -222,3 +232,134 @@ export function instanceOnPoints(carry: readonly CarriedAttribute[] = []): SetNo
     definitions.set(key, node);
     return node;
 }
+
+/** A peça e o teto de cópias de `set.realizeCopies` (0 = todas as que a entrada comporta). */
+export function realizeCopiesLimit(
+    values: Readonly<Record<string, ExtensionParamValue>>,
+    instances: number,
+): number {
+    const max = Math.max(0, Math.floor((values.max_copies as number | undefined) ?? 0));
+    return max === 0 ? instances : Math.min(max, instances);
+}
+
+/**
+ * `set.realizeCopies`: as cópias de uma peça como malha (spec 049, FR-015) — cada cópia vira os vértices e os
+ * triângulos da malha `piece`, escalados, girados e levados à posição da cópia. A malha resultante segue o caminho de
+ * qualquer malha de grafo (desenho, sombra, raios). O parâmetro `piece` diz qual número de peça esta malha é (padrão
+ * 0): com várias peças, um nó por peça e `set.joinGeometry` para juntá-las.
+ *
+ * Os atributos da peça seguem para cada cópia dela. Contagem da GPU: cópias da peça × vértices (e triângulos) da peça.
+ * Capacidade: o teto de cópias (`max_copies`; padrão 0 = a capacidade da entrada) × a capacidade da peça — é memória de
+ * malha por cópia; declare o teto quando as cópias desta peça são só uma parte das da entrada.
+ */
+export const realizeCopies = defineSetNode({
+    name: 'set.realizeCopies',
+    inputs: { instances: INSTANCES, piece: MESH },
+    outputs: { mesh: MESH },
+    params: { piece: { type: 'u32', default: 0 }, max_copies: { type: 'u32', default: 0 } },
+    capacity: (c) => {
+        const copies = realizeCopiesLimit(c.values, c.input('instances', 'instances'));
+        return {
+            'mesh.vertices': copies * c.input('piece', 'vertices'),
+            'mesh.triangles': copies * c.input('piece', 'triangles'),
+        };
+    },
+    counts: { 'mesh.vertices': 'gpu', 'mesh.triangles': 'gpu' },
+    attributes: { remaps: ['mesh'] },
+    create: (c) => {
+        const k = new SetNodeKernels(c, RealizeCopiesParamsSchema);
+        const iin = c.input('instances', 'instances');
+        const [pv, pt] = [c.input('piece', 'vertices'), c.input('piece', 'triangles')];
+        const [vout, tout] = [c.output('mesh', 'vertices'), c.output('mesh', 'triangles')];
+        const list = k.storage('list', iin.capacity * 4);
+        const counter = k.storage('accepted', AtomicAllocCounterSchema.stride);
+        const acceptedParams = k.uniform('accepted_params', SetAcceptedParamsSchema);
+        const records = k.records('copies', SetCountSchema.stride);
+        const transfer = new OriginTransfer(c, k, 'mesh', ['piece'], MESH.domains);
+        const compaction = new Compaction(c.work, {
+            discriminator: `${c.id}:compact`,
+            predicate: realizeCopiesKeep,
+            capacity: iin.capacity,
+            stable: true,
+            inputCapacity: iin.capacity,
+            bindings: new Map<WgslResource, BindingSource>([
+                [realizeCopiesParams, k.params],
+                [R.instancesIn, iin.buffer],
+            ]),
+        });
+        compaction.prepare(list, counter, 1, c.counts);
+        const args = new CountToArgs(c.work, { discriminator: `${c.id}:args` });
+        args.prepare(c.counts, 2);
+        // As cópias da peça, presas no teto, no registro próprio.
+        k.kernel('accepted', setAccepted, 'set_accepted_main', [
+            [R.acceptedParams, acceptedParams],
+            [R.accepted, counter],
+            [R.countsWrite, records],
+        ]);
+        k.kernel('count', setRealizeCopiesCount, 'realize_copies_count_main', [
+            [realizeCopiesParams, k.params],
+            [R.countsWrite, c.counts],
+            [realizeCopiesRecords, records],
+        ]);
+        const { shader, bindings: origin } = transfer.bind(setRealizeCopies, 'point', 'face');
+        const writing: (readonly [WgslResource, BindingSource])[] = [
+            [realizeCopiesParams, k.params],
+            [R.countsRead, c.counts],
+            ...origin,
+            [R.instancesIn, iin.buffer],
+            [realizeCopiesList, list],
+            [R.verticesIn, pv.buffer],
+            [R.trianglesIn, pt.buffer],
+            [R.verticesOut, vout.buffer],
+            [R.trianglesOut, tout.buffer],
+        ];
+        k.kernel('vertices', shader, 'realize_copies_vertices_main', writing);
+        k.kernel('triangles', shader, 'realize_copies_triangles_main', writing);
+        return {
+            update: () => {
+                const values = c.values();
+                k.write({
+                    piece: Math.max(0, Math.floor((values.piece as number | undefined) ?? 0)),
+                    piece_vertices_slot: pv.slot,
+                    piece_triangles_slot: pt.slot,
+                    vertices_slot: vout.slot,
+                    triangles_slot: tout.slot,
+                    vertex_capacity: vout.capacity,
+                    triangle_capacity: tout.capacity,
+                });
+                k.writeTo(acceptedParams, SetAcceptedParamsSchema, {
+                    slot: 0,
+                    capacity: realizeCopiesLimit(values, iin.capacity),
+                });
+                transfer.update();
+            },
+            record: (frame) => {
+                compaction.record(frame, {
+                    count: { counts: c.counts, index: iin.slot },
+                    out: list,
+                    counter,
+                });
+                k.single(frame, 'set.realizeCopies.accepted', 'accepted');
+                k.single(frame, 'set.realizeCopies.count', 'count');
+                args.record(frame, {
+                    counts: c.counts,
+                    index: vout.slot,
+                    workgroupSize: SET_GROUP,
+                });
+                args.record(frame, {
+                    counts: c.counts,
+                    index: tout.slot,
+                    workgroupSize: SET_GROUP,
+                });
+                k.indirect(frame, 'set.realizeCopies.vertices', 'vertices', vout.slot);
+                k.indirect(frame, 'set.realizeCopies.triangles', 'triangles', tout.slot);
+                transfer.record(frame, 'set.realizeCopies');
+            },
+            dispose: () => {
+                compaction.destroy();
+                args.destroy();
+                k.dispose();
+            },
+        };
+    },
+});

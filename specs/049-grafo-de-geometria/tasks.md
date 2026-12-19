@@ -91,7 +91,9 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [ ] T037 [US3] As cópias na sombra (`src/presentation/flows/ShadowFlow.ts`)
 - [ ] T038 [US3] As cópias nos raios (`src/elements/raytrace/RaySceneFlow.ts`)
 - [ ] T039 [US3] Os atributos por cópia até o material
-- [ ] T040 [US3] `set.realizeInstances` para qualquer peça, pelo mapa de origem (a versão de esferas fica como caso particular)
+- [x] T040 [US3] `set.realizeInstances` para qualquer peça, pelo mapa de origem (a versão de esferas fica como caso particular)
+      Feito como `set.realizeCopies` (as cópias de uma peça como malha; um nó por peça, `set.joinGeometry` junta); o
+      `set.realizeInstances` de esferas segue como estava. A normal sob escala vale também com escala zero num eixo.
 - [ ] T041 [P] [US3] A referência na CPU e os testes em `src/elements/nodes/__tests__/setInstances.test.ts`
 - [ ] T042 Ponto de controle da fase E
 

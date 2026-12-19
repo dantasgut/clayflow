@@ -149,3 +149,28 @@ ponto dentro do triângulo, não num elemento; pede os atributos interpolados) �
 **Limite registrado**: nos acertos dos raios os atributos valem zero.
 
 **Próximo**: o resto da fase E — o alvo das cópias e o desenho delas (sombra, raios, atributos por cópia no material).
+
+## 2026-12-19 — Capacidade excedida e cópias como malha; o desenho instanciado das cópias fica em aberto
+
+**Feito**
+
+- T046: o `GraphFlow` lê as contagens com atraso depois de cada execução (a cada 300 quadros no grafo refeito todo
+  quadro) e emite `graphCapacityExceeded` com a chave, a capacidade e o pedido de cada conjunto que passou — os
+  conjuntos de dentro do grafo e os tetos do alvo, que a saída de malha declara (`limits`). Um aviso por excesso.
+- T040: `set.realizeCopies` — as cópias de uma peça como malha, pelo mapa de origem (os atributos da peça seguem). Com
+  ele as cópias aparecem no desenho, na sombra e nos raios pelo caminho de malha que já existe.
+- A normal sob escala por eixo passou a ser calculada pelos cofatores (`set.transform` e `set.realizeCopies`): não dá
+  mais NaN com escala zero num eixo.
+
+**Conferido**: 3 131 testes de unidade; smoke `geometryGraph` — `capacidade` (64 vértices e 98 triângulos pedidos para
+40 e 60: um aviso, com os números; nenhum quando cabe) e `copias` (12 cópias da peça 1 realizadas: 288 vértices e 144
+triângulos, erro 1,3·10⁻⁷, os mesmos índices). Memória presa 1,7 GB antes e depois.
+
+**Em aberto — decisão de arquitetura (T034 a T039)**: o plano supunha que o descarte do desenho já aceitava um grupo
+com a quantidade de instâncias vinda da GPU. O levantamento mostrou que não: no desenho de malhas, na sombra e nos raios
+a lista de instâncias e a quantidade delas são sempre montadas pela CPU, uma entrada por entidade; só as partículas
+desenhadas como malha têm a quantidade vinda da GPU, e elas não passam pela sombra nem pelos raios como malha. Desenhar
+as cópias como instâncias de verdade (sem gastar memória de malha por cópia) pede uma peça nova no desenho, na sombra e
+nos raios. Fica para relatar ao usuário antes de criar.
+
+**Próximo**: fase F (a malha de grafo na colisão e nas consultas; a compilação em segundo plano) e fase G.

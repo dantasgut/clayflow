@@ -524,7 +524,7 @@ function rotate(q: readonly number[], v: readonly number[]): number[] {
     return v.map((x, j) => x + q[3]! * t[j]! + u[j]!);
 }
 
-/** `set.transform`: R · (S · p) + T; a normal por R · (n / S), normalizada. */
+/** `set.transform`: R · (S · p) + T; a normal por R · (n / S), normalizada (esmagada a zero pela escala, só girada). */
 export function transform(
     mesh: ReferenceMesh,
     translation: Vec3,
@@ -537,12 +537,15 @@ export function transform(
             rotation,
             position(mesh.vertices, k).map((x, j) => x * scale[j]!),
         ).map((x, j) => x + translation[j]!);
+        // n / S pelos cofatores, com o sinal do determinante: vale também com um eixo de escala zero.
+        const side = scale[0] * scale[1] * scale[2] < 0 ? -1 : 1;
+        const cofactors = [scale[1] * scale[2], scale[0] * scale[2], scale[0] * scale[1]];
         let n = rotate(
             rotation,
-            normal(mesh.vertices, k).map((x, j) => x / scale[j]!),
+            normal(mesh.vertices, k).map((x, j) => x * cofactors[j]! * side),
         );
         const len = Math.hypot(n[0]!, n[1]!, n[2]!);
-        if (len > 0) n = n.map((x) => x / len);
+        n = len > 0 ? n.map((x) => x / len) : rotate(rotation, normal(mesh.vertices, k));
         vertices.set([...p, ...n], k * 8);
     }
     return { vertices, triangles: mesh.triangles };
@@ -845,4 +848,47 @@ export function instanceOnPoints(
         );
     }
     return Float64Array.from(out);
+}
+
+/**
+ * `set.realizeCopies`: as cópias (12 números cada, como em `instanceOnPoints`) da peça de número `piece` como malha —
+ * por cópia, os vértices da peça em R · (S · p) + T, com a normal por R · (n / S), e os triângulos com os índices
+ * deslocados. A origem de cada elemento é o da peça.
+ */
+export function realizeCopies(
+    instances: ArrayLike<number>,
+    pieceMesh: ReferenceMesh,
+    piece = 0,
+): ReferenceRemapped {
+    const per = pieceMesh.vertices.length / 8;
+    const perFaces = pieceMesh.triangles.length / 3;
+    const vertices: number[] = [];
+    const triangles: number[] = [];
+    const pointOrigins: ReferenceOrigin[] = [];
+    const faceOrigins: ReferenceOrigin[] = [];
+    let copies = 0;
+    for (let k = 0; k < instances.length / 12; k++) {
+        const at = (j: number): number => instances[k * 12 + j]!;
+        if (at(3) !== piece) continue;
+        const moved = transform(
+            pieceMesh,
+            [at(0), at(1), at(2)],
+            [at(4), at(5), at(6), at(7)],
+            [at(8), at(9), at(10)],
+        );
+        vertices.push(...moved.vertices);
+        for (let v = 0; v < per; v++) pointOrigins.push(one(v));
+        for (let t = 0; t < perFaces; t++) {
+            for (let j = 0; j < 3; j++)
+                triangles.push(pieceMesh.triangles[t * 3 + j]! + copies * per);
+            faceOrigins.push(one(t));
+        }
+        copies++;
+    }
+    return {
+        vertices: Float64Array.from(vertices),
+        triangles: Uint32Array.from(triangles),
+        pointOrigins,
+        faceOrigins,
+    };
 }

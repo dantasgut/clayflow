@@ -4,9 +4,15 @@ import { compileSetGraph } from '../../../scene/graph/compileSetGraph';
 import { NodeGraph } from '../../../scene/graph/NodeGraph';
 import { NodeGraphError } from '../../../scene/graph/NodeGraphError';
 import { defaultNodeRegistry, nodes } from '../index';
-import { alignQuaternion, eulerQuaternion, instanceOnPoints as reference } from '../reference/set';
+import {
+    alignQuaternion,
+    box,
+    eulerQuaternion,
+    instanceOnPoints as reference,
+    realizeCopies as referenceRealize,
+} from '../reference/set';
 import { attribute, storeAttribute } from '../set/attributes';
-import { instanceOnPoints } from '../set/instances';
+import { instanceOnPoints, realizeCopiesLimit } from '../set/instances';
 import { meshToPoints } from '../set/meshOps';
 import { INSTANCES } from '../set/schemas';
 
@@ -160,5 +166,80 @@ describe('set.instanceOnPoints (spec 049, T032 e T033)', () => {
         expect(defaultNodeRegistry.get('set.storeAttribute.instances.instance.tone.f32')).toBe(
             storeAttribute('tone', 'f32', 'instance', 'instances'),
         );
+    });
+});
+
+describe('set.realizeCopies (spec 049, T040)', () => {
+    it('referência: só as cópias da peça; os vértices escalados, girados e movidos; os índices deslocados', () => {
+        const half = Math.SQRT1_2;
+        // Três cópias: a primeira e a terceira são da peça 0; a segunda, da peça 1.
+        const copies = [
+            ...[10, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0],
+            ...[0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1],
+            // Um quarto de volta em torno de z (+x vai a +y) e o dobro do tamanho em y.
+            ...[0, 5, 0, 0, 0, 0, half, half, 1, 2, 1, 2],
+        ];
+        const piece = box([2, 2, 2]);
+        const mesh = referenceRealize(copies, piece, 0);
+        expect(mesh.vertices.length / 8).toBe(48);
+        expect(mesh.triangles.length / 3).toBe(24);
+        // O vértice 0 da caixa é (1, −1, −1), normal +x: na primeira cópia só anda; na terceira, (1, −2, −1) girado
+        // dá (2, 1, −1), mais (0, 5, 0).
+        expect([...mesh.vertices.slice(0, 3)]).toEqual([11, -1, -1]);
+        expect(
+            [...mesh.vertices.slice(24 * 8, 24 * 8 + 3)].map((x) => Math.round(x * 1e9) / 1e9),
+        ).toEqual([2, 6, -1]);
+        expect(
+            [...mesh.vertices.slice(24 * 8 + 3, 24 * 8 + 6)].map(
+                (x) => Math.round(x * 1e9) / 1e9 + 0,
+            ),
+        ).toEqual([0, 1, 0]);
+        expect([...mesh.triangles.slice(36, 39)]).toEqual([24, 25, 26]);
+        expect(mesh.pointOrigins[25]).toEqual({ indices: [1], weights: [1], source: 0 });
+        expect(referenceRealize(copies, piece, 1).vertices.length / 8).toBe(24);
+        expect(referenceRealize(copies, piece, 2).vertices.length).toBe(0);
+    });
+
+    it('a capacidade é o teto de cópias vezes a da peça', () => {
+        const node = nodes.set.realizeCopies;
+        const input = (port: string, set: string): number =>
+            port === 'instances' ? 100 : set === 'vertices' ? 24 : 12;
+        expect(node.capacity({ values: {}, input })).toEqual({
+            'mesh.vertices': 2400,
+            'mesh.triangles': 1200,
+        });
+        expect(node.capacity({ values: { max_copies: 10 }, input })).toEqual({
+            'mesh.vertices': 240,
+            'mesh.triangles': 120,
+        });
+        expect(realizeCopiesLimit({ max_copies: 500 }, 100)).toBe(100);
+        expect(defaultNodeRegistry.get('set.realizeCopies')).toBe(node);
+    });
+
+    it('os atributos da peça seguem para a malha das cópias (buffer próprio, transporte pela origem)', () => {
+        const g = new NodeGraph({
+            nodes: {
+                g: nodes.set.grid,
+                pts: meshToPoints('vertices'),
+                rocks: instanceOnPoints(),
+                b: nodes.set.box,
+                tone: storeAttribute('tone', 'f32'),
+                real: nodes.set.realizeCopies,
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['g.mesh', 'pts.mesh'],
+                ['pts.points', 'rocks.points'],
+                ['b.mesh', 'tone.mesh'],
+                ['rocks.instances', 'real.instances'],
+                ['tone.mesh', 'real.piece'],
+                ['real.mesh', 'out.mesh'],
+            ],
+        });
+        const p = compileSetGraph(g, (n) => g.node(n).values);
+        const real = p.nodes.find((n) => n.id === 'real')!;
+        expect(real.attributeOutputs.get('mesh.point')!.key).toBe('real.mesh.@point');
+        expect(real.attributeInputs.get('piece.point')!.key).toBe('tone.mesh.@point');
+        expect(real.outputs.get('mesh.vertices')!.capacity).toBe(256 * 24);
     });
 });

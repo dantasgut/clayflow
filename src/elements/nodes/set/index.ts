@@ -7,7 +7,7 @@ export { meshOutput, meshOutputWith, pointsOutput } from './output';
 export { setPosition, setPointsPosition } from './position';
 export { box, sphere, cylinder, cone, disc, transform } from './primitives3d';
 export { joinGeometry, deleteGeometry, subdivide, meshToPoints } from './meshOps';
-export { instanceOnPoints, type CarriedAttribute } from './instances';
+export { instanceOnPoints, realizeCopies, type CarriedAttribute } from './instances';
 export {
     MESH,
     POINTS,
