@@ -137,7 +137,22 @@ fn taa_history_catmull(uv: vec2f, size: vec2f) -> vec4f {
     sum += textureSampleLevel(taa_history, src_smp, vec2f(tc3.x, tc12.y), 0.0) * (w3.x * w12.y);
     sum += textureSampleLevel(taa_history, src_smp, vec2f(tc12.x, tc3.y), 0.0) * (w12.x * w3.y);
     let weight = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-    return vec4f(max(taa_finite(sum.rgb / weight), vec3f(0.0)), sum.a / weight);
+    // Sem passar da faixa dos quatro texels em volta do ponto: os lóbulos negativos do filtro, junto a uma borda de
+    // muito contraste, deixam o histórico abaixo dos dois lados dela, e relido a cada quadro numa posição fracionária —
+    // a borda que anda devagar, abaixo do que aciona o recorte pela vizinhança — o erro se acumulava: uma linha escura
+    // ao longo da borda de um objeto claro sobre o fundo escuro (C40).
+    let dims = vec2i(size);
+    let base = vec2i(center - 0.5);
+    var lo = vec3f(3.0e38);
+    var hi = vec3f(0.0);
+    for (var dy = 0; dy <= 1; dy++) {
+        for (var dx = 0; dx <= 1; dx++) {
+            let t = taa_finite(textureLoad(taa_history, clamp(base + vec2i(dx, dy), vec2i(0), dims - 1), 0).rgb);
+            lo = min(lo, t);
+            hi = max(hi, t);
+        }
+    }
+    return vec4f(clamp(taa_finite(sum.rgb / weight), max(lo, vec3f(0.0)), hi), sum.a / weight);
 }
 
 /**
@@ -316,12 +331,12 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     // O que anda sem vetor de movimento (entre ¼ e ¾: o disco do sol no fundo): como em movimento, sem recomeçar.
     stirred = max(stirred, select(0.0, 1.0, reactive > 0.25 && !reacted));
     let prev_frames = textureLoad(taa_history_distance, prev_pixel, 0).b;
-    let frames = select(0.0, prev_frames, inside && !occluded && !reacted && !temporal_cut(cam.history));
+    let frames_before = select(0.0, prev_frames, inside && !occluded && !reacted && !temporal_cut(cam.history));
     var out: TaaOut;
     out.state = vec4f(distance, moving, 0.0, near_distance);
     if (taa_params.mode == TAA_ACCUMULATE) {
         out.light = light;
-        let n = min(frames, TAA_MAX_FRAMES - 1.0);
+        let n = min(frames_before, TAA_MAX_FRAMES - 1.0);
         out.color = vec4f(select(current, mix(history.rgb, current, temporal_weight_count(n, TAA_MAX_FRAMES)), n > 0.0), 1.0);
         out.state.z = n + 1.0;
         return out;
@@ -389,8 +404,17 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     // aparece em uns quadros e não em outros, é integrado como qualquer detalhe menor que o pixel.
     let prev_light = textureLoad(taa_history_light, prev_pixel, 0).rg;
     let beyond = max(prev_light.r - light_hi.r, light_lo.r - prev_light.r) / max(max(light_hi.r, prev_light.r), 1e-4);
-    let relit = select(0.0, smoothstep(TAA_LIGHT_CHANGE, 2.0 * TAA_LIGHT_CHANGE, beyond), frames > 0.0);
+    let relit_before = select(0.0, smoothstep(TAA_LIGHT_CHANGE, 2.0 * TAA_LIGHT_CHANGE, beyond), frames_before > 0.0);
     let background = depth <= 0.0;
+    // O objeto que acabou de sair da vizinhança de um pixel de fundo (C40): no quadro anterior havia uma superfície na
+    // vizinhança 3 × 3 dele (a distância da frente guardada), agora só fundo, e a luz acumulada — a mistura com a do
+    // objeto, da borda que passou devagar, abaixo do que conta como movimento — está fora da faixa do fundo. Reiluminar
+    // esse histórico pela razão das luzes (a do fundo sobre a do objeto, muito menor que 1) deixava o pixel quase preto
+    // por dezenas de quadros, um risco escuro atrás da borda; ele recomeça.
+    let left = background && near_depth <= 0.0 && relit_before > 0.0
+        && textureLoad(taa_history_distance, prev_pixel, 0).a < 0.5 * TAA_BACKGROUND_DISTANCE;
+    let frames = select(frames_before, 0.0, left);
+    let relit = select(relit_before, 0.0, left);
     let kept_lo = light_lo * (1.0 - TAA_LIGHT_TOLERANCE);
     let kept_hi = light_hi * (1.0 + TAA_LIGHT_TOLERANCE);
     // A luz direta (sem o ruído da rebatida): onde ela é suave em volta, a acumulada segue a do centro do pixel; onde
