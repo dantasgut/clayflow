@@ -31,7 +31,14 @@ import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslReso
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
 import { fixedPoint, setCount } from '../../gpu/compute/shaders';
-import { MESH, MeshTriangleSchema, POINTS, SetPointSchema } from './schemas';
+import {
+    INSTANCES,
+    MESH,
+    MeshTriangleSchema,
+    POINTS,
+    SetInstanceSchema,
+    SetPointSchema,
+} from './schemas';
 import { setCommon, setResources as R } from './shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
@@ -88,8 +95,11 @@ const storeParams = wgslResource({
     provider: 'private',
 });
 
-/** A geometria em que um atributo é guardado: a malha (por ponto ou por face) ou a nuvem de pontos (por ponto). */
-export type AttributeCarrier = 'mesh' | 'points';
+/**
+ * A geometria em que um atributo é guardado: a malha (por ponto ou por face), a nuvem de pontos (por ponto) ou as cópias
+ * (por cópia).
+ */
+export type AttributeCarrier = 'mesh' | 'points' | 'instances';
 
 /**
  * O contexto do elemento `i` de cada (geometria, domínio): a posição, a normal e a coordenada de textura que a regra
@@ -129,6 +139,19 @@ export const ELEMENT_CONTEXT: Readonly<
         ].join('\n'),
         requires: [R.verticesIn, R.trianglesIn],
         structs: [MeshVertexSchema, MeshTriangleSchema],
+    },
+    'instances.instance': {
+        code: [
+            '    let m = set_instances_in[i];',
+            '    let position = vec3f(m.px, m.py, m.pz);',
+            '    let rotation = vec4f(m.rx, m.ry, m.rz, m.rw);',
+            '    // O eixo +y da cópia girado pela rotação dela.',
+            '    let turned = 2.0 * cross(rotation.xyz, vec3f(0.0, 1.0, 0.0));',
+            '    let normal = vec3f(0.0, 1.0, 0.0) + rotation.w * turned + cross(rotation.xyz, turned);',
+            '    let uv = vec2f(0.0);',
+        ].join('\n'),
+        requires: [R.instancesIn],
+        structs: [SetInstanceSchema],
     },
     'points.point': {
         code: [
@@ -246,7 +269,8 @@ const stores = new Map<string, SetNodeDefinition>();
  * guardados, pelo nó `attribute`), que devolve o tipo do atributo; sem nada ligado, o valor nulo. A geometria passa
  * adiante sem cópia: só o buffer de atributos do domínio é novo.
  *
- * @param carrier A geometria: `'mesh'` (porta `mesh`; por ponto ou por face) ou `'points'` (porta `points`; por ponto).
+ * @param carrier A geometria: `'mesh'` (porta `mesh`; por ponto ou por face), `'points'` (porta `points`; por ponto) ou
+ *   `'instances'` (porta `instances`; por cópia — a regra recebe a posição da cópia e, como normal, o eixo +y dela).
  * @throws RangeError se a geometria não tem o domínio (por face numa nuvem de pontos).
  */
 export function storeAttribute(
@@ -258,7 +282,7 @@ export function storeAttribute(
     const key = `${carrier}:${domain}:${name}:${type}`;
     const known = stores.get(key);
     if (known !== undefined) return known;
-    const geometry = carrier === 'mesh' ? MESH : POINTS;
+    const geometry = { mesh: MESH, points: POINTS, instances: INSTANCES }[carrier];
     const elements = geometry.domains[domain];
     if (elements === undefined || ELEMENT_CONTEXT[`${carrier}.${domain}`] === undefined)
         throw new RangeError(
@@ -285,6 +309,7 @@ export function storeAttribute(
                 [R.verticesIn, 'vertices'],
                 [R.trianglesIn, 'triangles'],
                 [R.pointsIn, 'points'],
+                [R.instancesIn, 'instances'],
             ]);
             k.kernel(
                 'store',

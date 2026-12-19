@@ -773,3 +773,76 @@ export function spacePoints(
     }
     return Array.from({ length: count }, (_, i) => i).filter((i) => state[i] === 1);
 }
+
+// ── Cópias (spec 049, US3) ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** O quatérnio (x, y, z, w) dos ângulos de Euler aplicados em x, depois y, depois z. */
+export function eulerQuaternion(e: Vec3): [number, number, number, number] {
+    const c = e.map((a) => Math.cos(0.5 * a));
+    const s = e.map((a) => Math.sin(0.5 * a));
+    return [
+        s[0]! * c[1]! * c[2]! - c[0]! * s[1]! * s[2]!,
+        c[0]! * s[1]! * c[2]! + s[0]! * c[1]! * s[2]!,
+        c[0]! * c[1]! * s[2]! - s[0]! * s[1]! * c[2]!,
+        c[0]! * c[1]! * c[2]! + s[0]! * s[1]! * s[2]!,
+    ];
+}
+
+/** O menor giro que leva +y a `n` (unitária); meia-volta em torno de x quando `n` = −y. */
+export function alignQuaternion(n: Vec3): [number, number, number, number] {
+    if (n[1] < -0.999999) return [1, 0, 0, 0];
+    const q = [n[2], 0, -n[0], 1 + n[1]];
+    const len = Math.hypot(...q);
+    return q.map((x) => x / len) as [number, number, number, number];
+}
+
+/** O produto de quatérnios `a · b` (o giro `b` primeiro). */
+function composeQuaternions(a: readonly number[], b: readonly number[]): number[] {
+    return [
+        a[3]! * b[0]! + b[3]! * a[0]! + a[1]! * b[2]! - a[2]! * b[1]!,
+        a[3]! * b[1]! + b[3]! * a[1]! + a[2]! * b[0]! - a[0]! * b[2]!,
+        a[3]! * b[2]! + b[3]! * a[2]! + a[0]! * b[1]! - a[1]! * b[0]!,
+        a[3]! * b[3]! - a[0]! * b[0]! - a[1]! * b[1]! - a[2]! * b[2]!,
+    ];
+}
+
+/**
+ * `set.instanceOnPoints`: uma cópia por ponto selecionado, na ordem dos pontos — 12 números por cópia (a posição, a
+ * peça, o quatérnio, a escala e o ponto de origem). `points` tem 6 números por ponto (posição e normal).
+ */
+export function instanceOnPoints(
+    points: ArrayLike<number>,
+    rules: {
+        readonly piece?: ElementField<number>;
+        readonly rotation?: ElementField<Vec3>;
+        readonly scale?: ElementField<Vec3>;
+        readonly selection?: ElementField<number>;
+    },
+    align = true,
+): Float64Array {
+    const out: number[] = [];
+    for (let k = 0; k < points.length / 6; k++) {
+        const element: ElementContext = {
+            position: [points[k * 6]!, points[k * 6 + 1]!, points[k * 6 + 2]!],
+            normal: [points[k * 6 + 3]!, points[k * 6 + 4]!, points[k * 6 + 5]!],
+            uv: [0, 0],
+            index: k,
+        };
+        if ((rules.selection?.(element) ?? 1) <= 0.5) continue;
+        let q: number[] = eulerQuaternion(rules.rotation?.(element) ?? [0, 0, 0]);
+        const len = Math.hypot(...element.normal);
+        if (align && len > 0)
+            q = composeQuaternions(
+                alignQuaternion(element.normal.map((x) => x / len) as unknown as Vec3),
+                q,
+            );
+        out.push(
+            ...element.position,
+            Math.floor(Math.max(rules.piece?.(element) ?? 0, 0)),
+            ...q,
+            ...(rules.scale?.(element) ?? [1, 1, 1]),
+            k,
+        );
+    }
+    return Float64Array.from(out);
+}

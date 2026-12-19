@@ -71,8 +71,8 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 ## Fase E — As cópias (US3)
 
-- [ ] T032 [US3] O tipo `INSTANCES` e o registro `SetInstance` em `src/elements/nodes/set/schemas.ts`
-- [ ] T033 [US3] `set.instanceOnPoints` (peças, escolha, rotação, escala por regra) em `src/elements/nodes/set/instances.ts`
+- [x] T032 [US3] O tipo `INSTANCES` e o registro `SetInstance` em `src/elements/nodes/set/schemas.ts`
+- [x] T033 [US3] `set.instanceOnPoints` (peças, escolha, rotação, escala por regra) em `src/elements/nodes/set/instances.ts`
 - [ ] T034 [US3] O Resource `src/elements/geometry/GraphInstances.ts` e a saída `set.instancesOutput`
 - [ ] T035 [US3] As cópias no desenho: o grupo por peça com a contagem vinda da GPU em `src/presentation/flows/DrawCulling.ts` e `ForwardFlow.ts`
 - [ ] T036 [US3] Caso `copias` (SC-003) em `src/__smokes__/geometryGraph.ts`
@@ -104,8 +104,8 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 ## Fase H — Reuso e repetição (US7)
 
-- [ ] T056 [US7] `Subgraph.set` com os tipos novos (atributos, campos, cópias) em `src/scene/graph/Subgraph.ts`
-- [ ] T057 [US7] A serialização dos tipos novos em `src/scene/graph/serialize.ts`
+- [x] T056 [US7] `Subgraph.set` com os tipos novos (atributos, campos, cópias) em `src/scene/graph/Subgraph.ts`
+- [x] T057 [US7] A serialização dos tipos novos em `src/scene/graph/serialize.ts`
 - [ ] T058 [US7] A repetição exata: conferir que todo nó novo é estável; caso `semente` (SC-008), também a 10⁶ m da origem
 - [ ] T059 Ponto de controle da fase H
 

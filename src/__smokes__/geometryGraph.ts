@@ -12,6 +12,8 @@
 //   - pontos: a distribuição sobre a malha com a densidade lendo um atributo interpolado (contra a referência) e a
 //     variante com distância mínima (subconjunto, nenhum par a menos da distância, ninguém tirado à toa), as duas
 //     iguais bit a bit em duas execuções.
+//   - copias: uma cópia em cada ponto selecionado, com a peça, a rotação (alinhada à normal) e a escala por regra e
+//     um atributo levado do ponto, contra a referência da CPU.
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
 // Resultado: `GEOMETRYGRAPH SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -27,6 +29,7 @@ import {
     GraphFlow,
     GraphGeometry,
     graphArgument,
+    instanceOnPoints,
     meshToPoints,
     NodeGraph,
     nodes,
@@ -555,7 +558,7 @@ async function checkMesh(
 async function checkAttribute(
     run: Awaited<ReturnType<typeof runGraph>>,
     key: string,
-    domain: 'point' | 'face',
+    domain: 'point' | 'face' | 'instance',
     attribute: string,
     name: string,
     expected: ArrayLike<number>,
@@ -895,12 +898,132 @@ async function casePoints(): Promise<void> {
     );
 }
 
+async function caseInstances(): Promise<void> {
+    log('caso copias');
+    // Uma grade de 6 × 6 deslocada em y (para as normais variarem depois de recalculadas), com o atributo `h` = x por
+    // ponto. Uma cópia em cada vértice com x > −0,5: a peça por x + 1, a escala e o giro por regra, alinhada à normal;
+    // as cópias levam `h`.
+    const N = 6;
+    const run = await runGraph(
+        new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+                p: graphArgument('position'),
+                xyz: nodes.math.split3,
+                bump: nodes.math.mul,
+                d: nodes.set.displace.with({ scale: 0.5 }),
+                nrm: nodes.set.recomputeNormals,
+                hp: graphArgument('position'),
+                hxyz: nodes.math.split3,
+                h: storeAttribute('h', 'f32'),
+                pts: meshToPoints('vertices'),
+                rd: attributeInput('h', 'f32').with({}),
+                limit: nodes.math.value.with({ value: -0.5 }),
+                sel: nodes.condition.compare.with({ op: compareOps.greater }),
+                ip: graphArgument('position'),
+                ixyz: nodes.math.split3,
+                one: nodes.math.value.with({ value: 1 }),
+                zero: nodes.math.value.with({ value: 0 }),
+                wide: nodes.math.add,
+                size: nodes.math.combine3,
+                turn: nodes.math.combine3,
+                which: nodes.math.add,
+                rocks: instanceOnPoints([{ name: 'h', type: 'f32' }]),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['p.value', 'xyz.v'],
+                ['xyz.x', 'bump.a'],
+                ['xyz.z', 'bump.b'],
+                ['g.mesh', 'd.mesh'],
+                ['bump.value', 'd.height'],
+                ['d.mesh', 'nrm.mesh'],
+                ['nrm.mesh', 'h.mesh'],
+                ['hp.value', 'hxyz.v'],
+                ['hxyz.x', 'h.value'],
+                ['h.mesh', 'pts.mesh'],
+                ['pts.points', 'rocks.points'],
+                ['rd.value', 'sel.a'],
+                ['limit.value', 'sel.b'],
+                ['sel.value', 'rocks.selection'],
+                ['ip.value', 'ixyz.v'],
+                ['ixyz.z', 'wide.a'],
+                ['one.value', 'wide.b'],
+                ['wide.value', 'size.x'],
+                ['one.value', 'size.y'],
+                ['one.value', 'size.z'],
+                ['size.value', 'rocks.scale'],
+                ['zero.value', 'turn.x'],
+                ['ixyz.x', 'turn.y'],
+                ['zero.value', 'turn.z'],
+                ['turn.value', 'rocks.rotation'],
+                ['ixyz.x', 'which.a'],
+                ['one.value', 'which.b'],
+                ['which.value', 'rocks.piece'],
+                ['h.mesh', 'out.mesh'],
+            ],
+        }),
+        N * N,
+        2 * (N - 1) * (N - 1),
+    );
+    // Os pontos são os vértices que a GPU produziu (lidos de volta): a referência das cópias parte deles.
+    const vertices = await run.floats('nrm.mesh.vertices');
+    const points = new Float64Array(N * N * 6);
+    for (let k = 0; k < N * N; k++)
+        for (let j = 0; j < 6; j++) points[k * 6 + j] = vertices[k * 8 + j]!;
+    const expected = reference.instanceOnPoints(points, {
+        selection: (e) => (e.position[0] > -0.5 ? 1 : 0),
+        piece: (e) => Math.fround(e.position[0]) + 1,
+        scale: (e) => [e.position[2] + 1, 1, 1],
+        rotation: (e) => [0, e.position[0], 0],
+    });
+    const want = expected.length / 12;
+    const count = await run.count('rocks', 'instances.instances');
+    const data = await run.floats('rocks.instances.instances');
+    const words = new Uint32Array(data.buffer, data.byteOffset, data.length);
+    let worst = 0;
+    let wrong = 0;
+    let tilted = 0;
+    for (let k = 0; k < Math.min(count, want); k++) {
+        for (let j = 0; j < 12; j++) {
+            if (j === 3 || j === 11) {
+                if (words[k * 12 + j] !== expected[k * 12 + j]) wrong++;
+            } else worst = Math.max(worst, Math.abs(data[k * 12 + j]! - expected[k * 12 + j]!));
+        }
+        if (Math.abs(data[k * 12 + 4]!) + Math.abs(data[k * 12 + 6]!) > 1e-3) tilted++;
+    }
+    log(
+        `  cópias: ${count} de ${N * N} pontos (referência ${want}); maior erro ${worst.toExponential(2)}; peça ou origem diferente em ${wrong}; ${tilted} inclinadas pela normal`,
+    );
+    check(
+        count === want && want > 0 && want < N * N,
+        `cópias: ${count}, só nos pontos selecionados`,
+    );
+    check(
+        worst <= 1e-5,
+        `cópias: posição, rotação e escala conferem (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+    );
+    check(wrong === 0, 'cópias: a peça e o ponto de origem conferem');
+    check(tilted > want / 2, `cópias: a normal do ponto inclina a cópia (${tilted} de ${want})`);
+    const sources = Array.from({ length: want }, (_, k) => points[expected[k * 12 + 11]! * 6]!);
+    await checkAttribute(
+        run,
+        'rocks.instances.@instance',
+        'instance',
+        'h',
+        'cópias, o atributo levado',
+        sources,
+    );
+    run.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
     operacoes: caseOperations,
     malha: caseMesh,
     pontos: casePoints,
+    copias: caseInstances,
 };
 
 async function main(): Promise<void> {

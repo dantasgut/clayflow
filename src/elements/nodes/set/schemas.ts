@@ -36,6 +36,32 @@ export const MESH = setType(
 /** Porta de pontos: `SetPoint` (posição e normal); atributos por ponto. */
 export const POINTS = setType('points', { points: SetPointSchema }, { point: 'points' });
 
+/**
+ * Registro de uma cópia (spec 049): a posição (no referencial do grafo), a peça, a rotação (quatérnio unitário x, y, z,
+ * w), a escala por eixo e o ponto de origem.
+ */
+export const SetInstanceSchema = new StructSchema('SetInstance', {
+    px: FieldType.f32,
+    py: FieldType.f32,
+    pz: FieldType.f32,
+    piece: FieldType.u32,
+    rx: FieldType.f32,
+    ry: FieldType.f32,
+    rz: FieldType.f32,
+    rw: FieldType.f32,
+    sx: FieldType.f32,
+    sy: FieldType.f32,
+    sz: FieldType.f32,
+    source: FieldType.u32,
+});
+
+/** Porta de cópias: `SetInstance`; atributos por cópia. */
+export const INSTANCES = setType(
+    'instances',
+    { instances: SetInstanceSchema },
+    { instance: 'instances' },
+);
+
 /** Porta de conjunto u32 (entrada e saída das primitivas: soma de prefixos, ordenação, compactação, redução). */
 export const U32S = setType('u32s', { values: SetU32Schema });
 

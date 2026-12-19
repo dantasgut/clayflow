@@ -7,5 +7,15 @@ export { meshOutput, pointsOutput } from './output';
 export { setPosition, setPointsPosition } from './position';
 export { box, sphere, cylinder, cone, disc, transform } from './primitives3d';
 export { joinGeometry, deleteGeometry, subdivide, meshToPoints } from './meshOps';
-export { MESH, POINTS, U32S, MeshTriangleSchema, SetPointSchema, SetU32Schema } from './schemas';
+export { instanceOnPoints, type CarriedAttribute } from './instances';
+export {
+    MESH,
+    POINTS,
+    INSTANCES,
+    U32S,
+    MeshTriangleSchema,
+    SetPointSchema,
+    SetInstanceSchema,
+    SetU32Schema,
+} from './schemas';
 export { displaceHeightTarget, distributeDensityTarget } from './shaders';

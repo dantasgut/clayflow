@@ -50,6 +50,7 @@ import {
     RealizeParamsSchema,
     SequenceParamsSchema,
     SetAcceptedParamsSchema,
+    SetInstanceSchema,
     SetPointSchema,
     SpacedParamsSchema,
 } from './schemas';
@@ -90,6 +91,11 @@ export const setResources = Object.freeze({
     }),
     pointsIn: storage('set_points_in', 'read', { schema: SetPointSchema, array: true }),
     pointsOut: storage('set_points_out', 'read_write', { schema: SetPointSchema, array: true }),
+    instancesIn: storage('set_instances_in', 'read', { schema: SetInstanceSchema, array: true }),
+    instancesOut: storage('set_instances_out', 'read_write', {
+        schema: SetInstanceSchema,
+        array: true,
+    }),
     u32In: storage('set_u32_in', 'read', { wgsl: 'u32', array: true }),
     u32Out: storage('set_u32_out', 'read_write', { wgsl: 'u32', array: true }),
     /** Registros `SetCount` do grafo, em leitura (`set_count_level`, kernels despachados pelo mesmo registro). */
