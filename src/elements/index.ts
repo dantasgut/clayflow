@@ -54,6 +54,8 @@ export {
     meshSource,
     storeAttribute,
     convertDomain,
+    deleteGeometry,
+    meshToPoints,
     attributeInput,
     type AttributeCarrier,
     type AveragedAttributeType,

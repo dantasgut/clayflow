@@ -304,15 +304,23 @@ export function compileSetGraph(
                 if (elements === undefined || schema === undefined) continue;
                 const element = outputs.get(`${port}.${elements}`)!;
                 const rule = def.counts[`${port}.${elements}`];
+                // A contagem igual à de um conjunto da entrada só traz os atributos dela quando esse conjunto é o dos
+                // elementos do mesmo domínio (pontos tirados das faces de uma malha não herdam o buffer dos vértices).
+                const same = typeof rule === 'object' ? rule.same.split('.') : undefined;
+                const sameInput = same === undefined ? undefined : def.inputs[same[0]!];
+                const sameDomain =
+                    sameInput !== undefined
+                    && !isPointInput(sameInput)
+                    && sameInput.domains[domain] === same![1];
                 const source =
                     def.through[port]
                     ?? def.shares[`${port}.${elements}`]?.split('.')[0]
-                    ?? (typeof rule === 'object' ? rule.same.split('.')[0] : undefined);
+                    ?? (sameDomain ? same![0] : undefined);
                 const arrives =
                     source === undefined ? undefined : attributeInputs.get(`${source}.${domain}`);
                 const stores = def.attributes.stores.some((a) => a.domain === domain);
                 let planned = arrives;
-                if (planned === undefined || stores || def.attributes.remaps.includes(port)) {
+                if (planned === undefined || stores) {
                     planned = {
                         key: `${id}.${port}.@${domain}`,
                         schema,

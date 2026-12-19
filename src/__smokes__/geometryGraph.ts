@@ -7,6 +7,8 @@
 //     16 × 16: os selecionados conferem com a conta na CPU (≤ 1e-5) e os outros ficam exatamente onde estavam.
 //   - operacoes: as primitivas (caixa, esfera, cilindro com e sem tampas, cone, disco) e a caixa transformada, contra a
 //     referência da CPU (`nodes/reference/set.ts`): vértices ≤ 1e-5 e os mesmos triângulos.
+//   - malha: juntar, subdividir, apagar por ponto e por face e os pontos das faces, com atributos por ponto e por face
+//     levados pelo mapa de origem: contagens, vértices, triângulos e atributos contra a referência da CPU.
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
 // Resultado: `GEOMETRYGRAPH SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -17,10 +19,12 @@ import {
     compareOps,
     compileSetGraph,
     createScene,
+    deleteGeometry,
     DirectionalLight,
     GraphFlow,
     GraphGeometry,
     graphArgument,
+    meshToPoints,
     NodeGraph,
     nodes,
     SetGraph,
@@ -457,10 +461,279 @@ async function caseOperations(): Promise<void> {
     );
 }
 
+/** Um grafo em execução, com a leitura de volta dos conjuntos e das contagens dele (só para a medida). */
+async function runGraph(
+    graph: NodeGraph,
+    vertexCapacity: number,
+    triangleCapacity: number,
+): Promise<{
+    readonly plan: ReturnType<typeof compileSetGraph>;
+    count(node: string, set: string): Promise<number>;
+    floats(key: string): Promise<Float32Array>;
+    words(key: string): Promise<Uint32Array>;
+    dispose(): void;
+}> {
+    const app = await createApp();
+    const setGraph = new SetGraph({ graph });
+    const plan = compileSetGraph(graph, (n) => setGraph.valuesOf(n));
+    const geometry = new GraphGeometry({ vertexCapacity, indexCapacity: triangleCapacity * 3 });
+    const entity = app.world.insert(
+        setGraph
+            .add(geometry)
+            .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 300);
+    for (let k = 0; k < 4; k++) app.step(1 / 60);
+    let reads = 0;
+    const floats = (key: string): Promise<Float32Array> =>
+        readBuffer(app, graphBuffer(app, entity, key) as never, `geometry_graph_read_${reads++}`);
+    const flow = app.flows.frameOrder().find((f): f is GraphFlow => f instanceof GraphFlow);
+    const counts = (
+        flow as unknown as { running: Map<number, { counts: { readonly byteSize: number } }> }
+    ).running.get(entity)!.counts;
+    return {
+        plan,
+        floats,
+        words: async (key) => {
+            const data = await floats(key);
+            return new Uint32Array(data.buffer, data.byteOffset, data.length);
+        },
+        count: async (node, set) => {
+            const slot = plan.nodes.find((n) => n.id === node)!.outputs.get(set)!.slot;
+            const data = await readBuffer(app, counts as never, `geometry_graph_read_${reads++}`);
+            const stride = data.byteLength / 4 / plan.slots;
+            return new Uint32Array(data.buffer, data.byteOffset, data.length)[
+                slot * Math.floor(stride)
+            ]!;
+        },
+        dispose: () => {
+            app.dispose();
+        },
+    };
+}
+
+/** O maior erro entre `got` (da GPU) e `expected`, nos `count` primeiros valores. */
+function worstOf(got: ArrayLike<number>, expected: ArrayLike<number>, count: number): number {
+    let worst = 0;
+    for (let k = 0; k < count; k++) worst = Math.max(worst, Math.abs(got[k]! - expected[k]!));
+    return worst;
+}
+
+/** Confere uma malha de saída de um nó (contagens, vértices, triângulos) contra a referência. */
+async function checkMesh(
+    run: Awaited<ReturnType<typeof runGraph>>,
+    node: string,
+    name: string,
+    expected: ReferenceMesh,
+    vertexNode = node,
+): Promise<void> {
+    const vertices = expected.vertices.length / 8;
+    const triangles = expected.triangles.length / 3;
+    const gotTriangles = await run.count(node, 'mesh.triangles');
+    const gotVertices = await run.count(vertexNode, 'mesh.vertices');
+    check(
+        gotVertices === vertices && gotTriangles === triangles,
+        `${name}: ${gotVertices} vértices e ${gotTriangles} triângulos (referência: ${vertices} e ${triangles})`,
+    );
+    const v = await run.floats(`${vertexNode}.mesh.vertices`);
+    const t = await run.words(`${node}.mesh.triangles`);
+    const worst = worstOf(v, expected.vertices, vertices * 8);
+    let wrong = 0;
+    for (let k = 0; k < triangles * 3; k++) if (t[k] !== expected.triangles[k]) wrong++;
+    log(
+        `  ${name}: ${vertices} vértices, ${triangles} triângulos; maior erro ${worst.toExponential(2)}; índices diferentes ${wrong}`,
+    );
+    check(worst <= 1e-5, `${name}: os vértices conferem (erro ${worst.toExponential(2)} ≤ 1e-5)`);
+    check(wrong === 0, `${name}: os triângulos são os da referência`);
+}
+
+/** Confere um atributo de número lido do buffer do grafo contra o esperado. */
+async function checkAttribute(
+    run: Awaited<ReturnType<typeof runGraph>>,
+    key: string,
+    domain: 'point' | 'face',
+    attribute: string,
+    name: string,
+    expected: ArrayLike<number>,
+): Promise<void> {
+    const schema = run.plan.attributes.schema(domain)!;
+    const data = await run.floats(key);
+    const stride = schema.stride / 4;
+    const offset = schema.offsetOf(attribute) / 4;
+    let worst = 0;
+    let nonZero = 0;
+    for (let k = 0; k < expected.length; k++) {
+        worst = Math.max(worst, Math.abs(data[k * stride + offset]! - expected[k]!));
+        if (Math.abs(expected[k]!) > 1e-6) nonZero++;
+    }
+    log(
+        `  ${name}: ${expected.length} elementos (${nonZero} com valor); maior erro ${worst.toExponential(2)}`,
+    );
+    check(
+        worst <= 1e-5,
+        `${name}: o atributo seguiu os elementos (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+    );
+}
+
+async function caseMesh(): Promise<void> {
+    log('caso malha');
+    // (a) Juntar e subdividir: uma grade de 3 × 3 com um atributo por ponto (x) e um por face (z do centro), junta com
+    // uma caixa (sem atributos: zero nos elementos dela) e subdividida.
+    {
+        const run = await runGraph(
+            new NodeGraph({
+                nodes: {
+                    g: nodes.set.grid.with({ resolution: [3, 3], size: [2, 2] }),
+                    p: graphArgument('position'),
+                    xyz: nodes.math.split3,
+                    h: storeAttribute('h', 'f32'),
+                    fp: graphArgument('position'),
+                    fxyz: nodes.math.split3,
+                    fz: storeAttribute('fz', 'f32', 'face'),
+                    b: nodes.set.box.with({ size: [1, 1, 1] }),
+                    j: nodes.set.joinGeometry,
+                    s: nodes.set.subdivide,
+                    out: nodes.set.meshOutput,
+                },
+                links: [
+                    ['g.mesh', 'h.mesh'],
+                    ['p.value', 'xyz.v'],
+                    ['xyz.x', 'h.value'],
+                    ['h.mesh', 'fz.mesh'],
+                    ['fp.value', 'fxyz.v'],
+                    ['fxyz.z', 'fz.value'],
+                    ['fz.mesh', 'j.a'],
+                    ['b.mesh', 'j.b'],
+                    ['j.mesh', 's.mesh'],
+                    ['s.mesh', 'out.mesh'],
+                ],
+            }),
+            93,
+            80,
+        );
+        const grid = reference.grid(3, 3, 2, 2);
+        const box = reference.box([1, 1, 1]);
+        const h = reference.storeAttribute(grid, 'point', (e) => e.position[0]);
+        const fz = reference.storeAttribute(grid, 'face', (e) => e.position[2]);
+        const joined = reference.joinGeometry(grid, box);
+        await checkMesh(run, 'j', 'juntar', joined);
+        const hJoined = reference.transferAttribute(joined.pointOrigins, h, new Float64Array(24));
+        const fzJoined = reference.transferAttribute(joined.faceOrigins, fz, new Float64Array(12));
+        await checkAttribute(run, 'j.mesh.@point', 'point', 'h', 'juntar, por ponto', hJoined);
+        await checkAttribute(run, 'j.mesh.@face', 'face', 'fz', 'juntar, por face', fzJoined);
+        const divided = reference.subdivide(joined);
+        await checkMesh(run, 's', 'subdividir', divided);
+        await checkAttribute(
+            run,
+            's.mesh.@point',
+            'point',
+            'h',
+            'subdividir, por ponto (o vértice novo tem a média)',
+            reference.transferAttribute(divided.pointOrigins, hJoined),
+        );
+        await checkAttribute(
+            run,
+            's.mesh.@face',
+            'face',
+            'fz',
+            'subdividir, por face',
+            reference.transferAttribute(divided.faceOrigins, fzJoined),
+        );
+        run.dispose();
+    }
+    // (b) Apagar por ponto (x > 0,3) numa grade de 5 × 5 com o atributo x; e, noutro ramo, apagar por face (z do centro
+    // > 0,1) e tirar os pontos dos centros das faces que ficam.
+    {
+        const run = await runGraph(
+            new NodeGraph({
+                nodes: {
+                    g: nodes.set.grid.with({ resolution: [5, 5], size: [2, 2] }),
+                    p: graphArgument('position'),
+                    xyz: nodes.math.split3,
+                    h: storeAttribute('h', 'f32'),
+                    sp: graphArgument('position'),
+                    sxyz: nodes.math.split3,
+                    limit: nodes.math.value.with({ value: 0.3 }),
+                    sel: nodes.condition.compare.with({ op: compareOps.greater }),
+                    cut: deleteGeometry('point'),
+                    fp: graphArgument('position'),
+                    fxyz: nodes.math.split3,
+                    flimit: nodes.math.value.with({ value: 0.1 }),
+                    fsel: nodes.condition.compare.with({ op: compareOps.greater }),
+                    cutf: deleteGeometry('face'),
+                    pts: meshToPoints('faces'),
+                    out: nodes.set.meshOutput,
+                },
+                links: [
+                    ['g.mesh', 'h.mesh'],
+                    ['p.value', 'xyz.v'],
+                    ['xyz.x', 'h.value'],
+                    ['h.mesh', 'cut.mesh'],
+                    ['sp.value', 'sxyz.v'],
+                    ['sxyz.x', 'sel.a'],
+                    ['limit.value', 'sel.b'],
+                    ['sel.value', 'cut.selection'],
+                    ['h.mesh', 'cutf.mesh'],
+                    ['fp.value', 'fxyz.v'],
+                    ['fxyz.z', 'fsel.a'],
+                    ['flimit.value', 'fsel.b'],
+                    ['fsel.value', 'cutf.selection'],
+                    ['cutf.mesh', 'pts.mesh'],
+                    ['cut.mesh', 'out.mesh'],
+                ],
+            }),
+            25,
+            32,
+        );
+        const grid = reference.grid(5, 5, 2, 2);
+        const h = reference.storeAttribute(grid, 'point', (e) => e.position[0]);
+        const cut = reference.deleteGeometry(grid, 'point', (e) => (e.position[0] > 0.3 ? 1 : 0));
+        check(
+            cut.vertices.length < grid.vertices.length && cut.triangles.length > 0,
+            `apagar por ponto: a referência tira ${(grid.vertices.length - cut.vertices.length) / 8} vértices de 25`,
+        );
+        await checkMesh(run, 'cut', 'apagar por ponto', cut);
+        await checkAttribute(
+            run,
+            'cut.mesh.@point',
+            'point',
+            'h',
+            'apagar por ponto, o atributo dos que ficam',
+            reference.transferAttribute(cut.pointOrigins, h),
+        );
+        const cutf = reference.deleteGeometry(grid, 'face', (e) => (e.position[2] > 0.1 ? 1 : 0));
+        // Os vértices são os da entrada (o conjunto partilhado): conferidos no nó que os produziu.
+        await checkMesh(run, 'cutf', 'apagar por face', cutf, 'g');
+        const points = reference.meshToPoints(cutf, 'faces');
+        const count = await run.count('pts', 'points.points');
+        const got = await run.floats('pts.points.points');
+        const worst = worstOf(got, points.points, points.points.length);
+        log(
+            `  pontos das faces: ${count} pontos (referência ${points.points.length / 6}); maior erro ${worst.toExponential(2)}`,
+        );
+        check(count === points.points.length / 6, 'pontos das faces: um por face que ficou');
+        check(
+            worst <= 1e-5,
+            `pontos das faces: centro e normal (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+        );
+        await checkAttribute(
+            run,
+            'pts.points.@point',
+            'point',
+            'h',
+            'pontos das faces, a média dos três vértices',
+            reference.transferAttribute(points.origins, h),
+        );
+        run.dispose();
+    }
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
     operacoes: caseOperations,
+    malha: caseMesh,
 };
 
 async function main(): Promise<void> {

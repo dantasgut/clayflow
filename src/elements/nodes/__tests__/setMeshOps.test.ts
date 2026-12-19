@@ -1,0 +1,361 @@
+import { describe, expect, it } from 'vitest';
+import type {
+    EngineCore,
+    IndirectBufferSpec,
+    StorageBufferSpec,
+} from '../../../scene/contracts/gpu';
+import { AttributeLayout, type AttributeDomain } from '../../../scene/graph/AttributeLayout';
+import { compileSetGraph } from '../../../scene/graph/compileSetGraph';
+import { NodeGraph } from '../../../scene/graph/NodeGraph';
+import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
+import type { SetNodeContext, SetNodeDefinition } from '../../../scene/graph/SetNode';
+import { specName, workHarness } from '../../gpu/__tests__/helpers/workHarness';
+import { recordingFrame } from '../../physics/__tests__/helpers/recordingFrame';
+import { nodes } from '../index';
+import {
+    box,
+    deleteGeometry as referenceDelete,
+    grid,
+    joinGeometry as referenceJoin,
+    meshToPoints as referenceToPoints,
+    storeAttribute as referenceStore,
+    subdivide as referenceSubdivide,
+    transferAttribute,
+    type ReferenceMesh,
+} from '../reference/set';
+import { storeAttribute } from '../set/attributes';
+import { deleteGeometry, meshToPoints, subdivideTableSize } from '../set/meshOps';
+import { transferKernel } from '../set/originTransfer';
+
+// As operações de malha que mudam a quantidade de elementos (spec 049, US4): a referência na CPU (o que cada uma tem
+// de dar), a montagem dos programas, os passes e o plano dos atributos.
+
+describe('referência das operações de malha (spec 049, T025)', () => {
+    const quad: ReferenceMesh = grid(2, 2, 2, 2);
+
+    it('juntar: os elementos de a, depois os de b com os índices deslocados; a origem diz a entrada', () => {
+        const j = referenceJoin(quad, box([1, 1, 1]));
+        expect(j.vertices.length / 8).toBe(4 + 24);
+        expect(j.triangles.length / 3).toBe(2 + 12);
+        expect([...j.triangles.slice(0, 6)]).toEqual([...quad.triangles]);
+        expect([...j.triangles.slice(6, 9)]).toEqual([4, 5, 6]);
+        expect(j.pointOrigins[3]).toEqual({ indices: [3], weights: [1], source: 0 });
+        expect(j.pointOrigins[4]).toEqual({ indices: [0], weights: [1], source: 1 });
+        // O atributo de cada entrada segue com os elementos dela.
+        expect(
+            [...transferAttribute(j.pointOrigins, [1, 2, 3, 4], new Array(24).fill(9))].slice(2, 6),
+        ).toEqual([3, 4, 9, 9]);
+    });
+
+    it('apagar por ponto: saem os vértices selecionados e as faces que os usavam; os índices são refeitos', () => {
+        const mesh = grid(3, 3, 2, 2);
+        // Apaga o vértice do canto (índice 0): sai o único triângulo que o usa... e o outro da célula fica.
+        const d = referenceDelete(mesh, 'point', (e) => (e.index === 0 ? 1 : 0));
+        expect(d.vertices.length / 8).toBe(8);
+        expect(d.triangles.length / 3).toBe(7);
+        expect(d.pointOrigins.map((o) => o.indices[0])).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+        // O primeiro triângulo que fica era (1, 4, 3) e vira (0, 3, 2).
+        expect([...d.triangles.slice(0, 3)]).toEqual([0, 3, 2]);
+        expect(d.faceOrigins[0]!.indices).toEqual([1]);
+        // Nada selecionado: tudo fica; tudo selecionado: nada fica.
+        expect(referenceDelete(mesh, 'point', () => 0).triangles.length).toBe(
+            mesh.triangles.length,
+        );
+        expect(referenceDelete(mesh, 'point', () => 1).vertices.length).toBe(0);
+    });
+
+    it('apagar por face: saem as faces selecionadas; os vértices ficam todos', () => {
+        const mesh = grid(3, 3, 2, 2);
+        const d = referenceDelete(mesh, 'face', (e) => (e.index % 2 === 0 ? 1 : 0));
+        expect(d.vertices.length).toBe(mesh.vertices.length);
+        expect(d.faceOrigins.map((o) => o.indices[0])).toEqual([1, 3, 5, 7]);
+        expect([...d.triangles.slice(0, 3)]).toEqual([...mesh.triangles.slice(3, 6)]);
+    });
+
+    it('subdividir: um vértice por aresta (a partilhada, um só), quatro triângulos por triângulo, o mesmo sentido', () => {
+        const s = referenceSubdivide(quad);
+        // 4 vértices + 5 arestas (a diagonal é partilhada); 2 → 8 triângulos.
+        expect(s.vertices.length / 8).toBe(9);
+        expect(s.triangles.length / 3).toBe(8);
+        // A área total não muda, e todas as faces seguem viradas para +y.
+        const area = (m: ReferenceMesh): number => {
+            let sum = 0;
+            for (let t = 0; t < m.triangles.length / 3; t++) {
+                const [a, b, c] = [0, 1, 2].map((k) => m.triangles[t * 3 + k]!) as [
+                    number,
+                    number,
+                    number,
+                ];
+                const p = (v: number) => [m.vertices[v * 8]!, m.vertices[v * 8 + 2]!];
+                const [pa, pb, pc] = [p(a), p(b), p(c)];
+                // (b − a) × (c − a) em y, com x e z do plano.
+                const y =
+                    (pb[1]! - pa[1]!) * (pc[0]! - pa[0]!) - (pb[0]! - pa[0]!) * (pc[1]! - pa[1]!);
+                expect(y).toBeGreaterThan(0);
+                sum += y / 2;
+            }
+            return sum;
+        };
+        expect(area(s)).toBeCloseTo(area(quad), 12);
+        // O vértice novo fica no meio, e a origem são os dois da aresta, com metade cada.
+        expect(s.pointOrigins[4]).toEqual({ indices: [0, 1], weights: [0.5, 0.5], source: 0 });
+        expect([...transferAttribute(s.pointOrigins, [0, 2, 4, 6])].slice(4, 6)).toEqual([1, 3]);
+        expect(s.faceOrigins.map((o) => o.indices[0])).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+        // Caixa fechada: 24 vértices (os cantos não são partilhados entre as faces) + 5 arestas por face.
+        expect(referenceSubdivide(box([1, 1, 1])).vertices.length / 8).toBe(24 + 30);
+    });
+
+    it('malha em pontos: por vértice, o vértice; por face, o centro, a normal da face e a média dos três', () => {
+        const byVertex = referenceToPoints(quad, 'vertices');
+        expect([...byVertex.points.slice(0, 6)]).toEqual([...quad.vertices.slice(0, 6)]);
+        const byFace = referenceToPoints(quad, 'faces');
+        expect(byFace.points.length / 6).toBe(2);
+        expect([...byFace.points.slice(3, 6)]).toEqual([0, 1, 0]);
+        const height = referenceStore(quad, 'point', (e) => e.index * 3);
+        expect(transferAttribute(byFace.origins, height)[0]).toBeCloseTo((0 + 3 + 6) / 3, 12);
+    });
+});
+
+const counts: IndirectBufferSpec = {
+    kind: 'buffer',
+    subkind: 'indirect',
+    discriminator: 'counts',
+    byteSize: 16 * SetCountSchema.stride,
+};
+
+const storage = (discriminator: string): StorageBufferSpec => ({
+    kind: 'buffer',
+    subkind: 'storage',
+    discriminator,
+    byteSize: 1024,
+});
+
+const SLOTS: Record<string, number> = {
+    'in:mesh.vertices': 1,
+    'in:mesh.triangles': 2,
+    'in:a.vertices': 1,
+    'in:a.triangles': 2,
+    'in:b.vertices': 3,
+    'in:b.triangles': 4,
+    'out:mesh.vertices': 5,
+    'out:mesh.triangles': 6,
+    'out:points.points': 7,
+};
+
+function context(h: ReturnType<typeof workHarness>, layout: AttributeLayout): SetNodeContext {
+    const set = (side: string, port: string, name: string) => ({
+        buffer: storage(`${side}:${port}.${name}`),
+        capacity: 64,
+        slot: SLOTS[`${side}:${port}.${name}`] ?? 0,
+    });
+    return {
+        core: h.core,
+        work: h.ctx,
+        id: 'n',
+        counts,
+        input: (port, name) => set('in', port, name),
+        output: (port, name) => set('out', port, name),
+        point: () => undefined,
+        layout,
+        attributes: (side, port, domain: AttributeDomain) =>
+            layout.schema(domain) === undefined
+                ? undefined
+                : { buffer: storage(`${side}:${port}.@${domain}`), capacity: 64, slot: 0 },
+        values: () => ({}),
+        target: () => undefined,
+        targetSource: () => undefined,
+    };
+}
+
+const sourceOf = (core: EngineCore, discriminator: string): string => {
+    const calls = (core.create as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    const p = calls
+        .map((c) => c[0] as { kind: string; shader?: { source: string } })
+        .find((s) => s.kind === 'pipeline' && specName(s) === discriminator);
+    if (p === undefined) throw new Error(`sem pipeline ${discriminator}`);
+    return p.shader!.source;
+};
+
+function labels(def: SetNodeDefinition, ctx: SetNodeContext): string[] {
+    const instance = def.create(ctx);
+    instance.update();
+    const rec = recordingFrame();
+    instance.record(rec.frame);
+    instance.dispose();
+    return rec.passes.map((p) => p.label);
+}
+
+const layout = AttributeLayout.of([
+    { name: 'slope', type: 'f32', domain: 'point' },
+    { name: 'kind', type: 'i32', domain: 'point' },
+    { name: 'tint', type: 'color', domain: 'face' },
+]);
+
+describe('o transporte dos atributos pelo mapa de origem (spec 049, T018)', () => {
+    it('o programa gerado soma os números e os vetores com os pesos, e leva os inteiros do primeiro', () => {
+        const kernel = transferKernel(layout, 'point', 1)!;
+        expect(kernel.shader.source).toContain(
+            'r.slope = x.slope * o.wa + y.slope * o.wb + z.slope * o.wc;',
+        );
+        expect(kernel.shader.source).toContain('r.kind = x.kind;');
+        expect(kernel.shader.source).not.toContain('transfer_in_1');
+        const two = transferKernel(layout, 'face', 2)!;
+        expect(two.shader.source).toContain('if (o.source == 0u) {');
+        expect(two.shader.source).toContain('let x = transfer_in_1[o.a];');
+        expect(two.sources).toHaveLength(2);
+        expect(transferKernel(AttributeLayout.empty, 'point', 1)).toBeUndefined();
+    });
+});
+
+describe('nós de malha que mudam a quantidade de elementos (spec 049, T020–T024)', () => {
+    it('juntar: as contagens, os dois conjuntos e, com atributos, o transporte dos dois domínios', () => {
+        const h = workHarness();
+        expect(
+            labels(nodes.set.joinGeometry, context(h, layout)).filter((l) => l.startsWith('set.')),
+        ).toEqual([
+            'set.joinGeometry.count',
+            'set.joinGeometry.vertices',
+            'set.joinGeometry.triangles',
+            'set.joinGeometry.transfer.point',
+            'set.joinGeometry.transfer.face',
+        ]);
+        const source = sourceOf(h.core, 'n:vertices_pipeline');
+        expect(source).toContain(
+            'fn set_write_point_origin(i: u32, o: SetOrigin) { point_origin_out[i] = o; }',
+        );
+        expect(source).toContain(
+            'mesh_triangles_out[i] = MeshTriangle(t.a + shift, t.b + shift, t.c + shift);',
+        );
+        // Sem atributos no grafo: nada de transporte, e o escritor da origem não escreve.
+        const bare = workHarness();
+        expect(
+            labels(nodes.set.joinGeometry, context(bare, AttributeLayout.empty)).filter((l) =>
+                l.includes('transfer'),
+            ),
+        ).toEqual([]);
+        expect(sourceOf(bare.core, 'n:vertices_pipeline')).toContain(
+            'fn set_write_point_origin(i: u32, o: SetOrigin) {}',
+        );
+        expect(
+            nodes.set.joinGeometry.capacity({
+                values: {},
+                input: (port) => (port === 'a' ? 10 : 5),
+            }),
+        ).toEqual({ 'mesh.vertices': 15, 'mesh.triangles': 15 });
+    });
+
+    it('apagar por ponto: compacta os vértices, refaz os índices e compacta os triângulos', () => {
+        const h = workHarness();
+        const passes = labels(deleteGeometry('point'), context(h, layout));
+        const own = passes.filter((l) => l.startsWith('set.deleteGeometry'));
+        expect(own).toEqual([
+            'set.deleteGeometry.vertices.accepted',
+            'set.deleteGeometry.vertices',
+            'set.deleteGeometry.triangles.accepted',
+            'set.deleteGeometry.triangles',
+            'set.deleteGeometry.transfer.point',
+            'set.deleteGeometry.transfer.face',
+        ]);
+        expect(sourceOf(h.core, 'n:triangles_pipeline')).toContain('delete_remap[t.a] - 1u');
+        expect(deleteGeometry('point')).toBe(deleteGeometry());
+    });
+
+    it('apagar por face: só os triângulos; os vértices são os da entrada', () => {
+        const h = workHarness();
+        const node = deleteGeometry('face');
+        expect(node.shares).toEqual({ 'mesh.vertices': 'mesh.vertices' });
+        const own = labels(node, context(h, layout)).filter((l) =>
+            l.startsWith('set.deleteGeometry'),
+        );
+        expect(own).toEqual([
+            'set.deleteGeometry.triangles.accepted',
+            'set.deleteGeometry.triangles',
+            'set.deleteGeometry.transfer.face',
+        ]);
+    });
+
+    it('subdividir: a tabela das arestas, as donas, a compactação e os dois conjuntos', () => {
+        const h = workHarness();
+        const own = labels(nodes.set.subdivide, context(h, layout)).filter((l) =>
+            l.startsWith('set.subdivide'),
+        );
+        expect(own).toEqual([
+            'set.subdivide.edgesCount',
+            'set.subdivide.insert',
+            'set.subdivide.owner',
+            'set.subdivide.verticesCount',
+            'set.subdivide.vertices',
+            'set.subdivide.triangles',
+            'set.subdivide.transfer.point',
+            'set.subdivide.transfer.face',
+        ]);
+        expect(nodes.set.subdivide.capacity({ values: {}, input: () => 10 })).toEqual({
+            'mesh.vertices': 40,
+            'mesh.triangles': 40,
+        });
+        // A tabela tem pelo menos o dobro das arestas, em potência de dois.
+        expect(subdivideTableSize(1)).toBe(16);
+        expect(subdivideTableSize(100)).toBe(1024);
+        expect(subdivideTableSize(1000)).toBe(8192);
+    });
+
+    it('malha em pontos: por vértice, um programa; por face, o programa e o transporte', () => {
+        const h = workHarness();
+        expect(labels(meshToPoints('vertices'), context(h, layout))).toEqual(['set.meshToPoints']);
+        expect(labels(meshToPoints('faces'), context(workHarness(), layout))).toEqual([
+            'set.meshToPoints',
+            'set.meshToPoints.transfer.point',
+        ]);
+    });
+});
+
+describe('o plano dos atributos nas operações de malha (spec 049, T018)', () => {
+    const plan = (middle: Record<string, SetNodeDefinition>, links: [string, string][]) =>
+        compileSetGraph(
+            new NodeGraph({
+                nodes: {
+                    src: nodes.set.grid,
+                    keep: storeAttribute('slope', 'f32'),
+                    ...middle,
+                },
+                links: [['src.mesh', 'keep.mesh'], ...links],
+            }),
+            () => ({}),
+        );
+
+    it('quem muda a quantidade de elementos tem buffer de atributos próprio na saída', () => {
+        const p = plan({ cut: deleteGeometry('point'), out: nodes.set.meshOutput }, [
+            ['keep.mesh', 'cut.mesh'],
+            ['cut.mesh', 'out.mesh'],
+        ]);
+        const cut = p.nodes.find((n) => n.id === 'cut')!;
+        expect(cut.attributeOutputs.get('mesh.point')!.key).toBe('cut.mesh.@point');
+        expect(cut.attributeInputs.get('mesh.point')!.key).toBe('keep.mesh.@point');
+    });
+
+    it('apagar por face partilha os vértices: os atributos por ponto são os da entrada', () => {
+        const p = plan({ cut: deleteGeometry('face'), out: nodes.set.meshOutput }, [
+            ['keep.mesh', 'cut.mesh'],
+            ['cut.mesh', 'out.mesh'],
+        ]);
+        const cut = p.nodes.find((n) => n.id === 'cut')!;
+        expect(cut.attributeOutputs.get('mesh.point')!.key).toBe('keep.mesh.@point');
+    });
+
+    it('pontos dos vértices herdam o buffer da malha; pontos das faces têm o seu', () => {
+        const byVertex = plan({ pts: meshToPoints('vertices'), out: nodes.set.pointsOutput }, [
+            ['keep.mesh', 'pts.mesh'],
+            ['pts.points', 'out.points'],
+        ]);
+        expect(
+            byVertex.nodes.find((n) => n.id === 'pts')!.attributeOutputs.get('points.point')!.key,
+        ).toBe('keep.mesh.@point');
+        const byFace = plan({ pts: meshToPoints('faces'), out: nodes.set.pointsOutput }, [
+            ['keep.mesh', 'pts.mesh'],
+            ['pts.points', 'out.points'],
+        ]);
+        expect(
+            byFace.nodes.find((n) => n.id === 'pts')!.attributeOutputs.get('points.point')!.key,
+        ).toBe('pts.points.@point');
+    });
+});

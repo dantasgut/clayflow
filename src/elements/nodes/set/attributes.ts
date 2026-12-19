@@ -95,7 +95,7 @@ export type AttributeCarrier = 'mesh' | 'points';
  * O contexto do elemento `i` de cada (geometria, domínio): a posição, a normal e a coordenada de textura que a regra
  * recebe. Por face: o centro, a normal da face ((b − a) × (c − a), unitária; zero na face degenerada) e a média.
  */
-const CONTEXT: Readonly<
+export const ELEMENT_CONTEXT: Readonly<
     Record<
         string,
         { code: string; requires: readonly WgslModule[]; structs: readonly StructSchema[] }
@@ -202,7 +202,7 @@ function storeKernel(
     const key = `${schema.name}:${carrier}:${spec.domain}:${spec.name}:${spec.type}`;
     let shader = kernels.get(key);
     if (shader === undefined) {
-        const context = CONTEXT[`${carrier}.${spec.domain}`]!;
+        const context = ELEMENT_CONTEXT[`${carrier}.${spec.domain}`]!;
         const value = storeValue(VALUE_TYPE[spec.type]);
         const source = [
             `// Nó \`set.storeAttribute\` (spec 049): o atributo '${spec.name}' (${spec.domain}) de cada elemento recebe o valor da`,
@@ -260,7 +260,7 @@ export function storeAttribute(
     if (known !== undefined) return known;
     const geometry = carrier === 'mesh' ? MESH : POINTS;
     const elements = geometry.domains[domain];
-    if (elements === undefined || CONTEXT[`${carrier}.${domain}`] === undefined)
+    if (elements === undefined || ELEMENT_CONTEXT[`${carrier}.${domain}`] === undefined)
         throw new RangeError(
             `storeAttribute('${name}'): a geometria '${carrier}' não tem o domínio '${domain}'.`,
         );
@@ -280,7 +280,7 @@ export function storeAttribute(
             const { shader, attributesIn, attributesOut } = storeKernel(spec, carrier, c.layout);
             const fused = c.point('value');
             const slot = c.input(carrier, elements).slot;
-            const context = CONTEXT[`${carrier}.${domain}`]!;
+            const context = ELEMENT_CONTEXT[`${carrier}.${domain}`]!;
             const sources = new Map<WgslResource, string>([
                 [R.verticesIn, 'vertices'],
                 [R.trianglesIn, 'triangles'],

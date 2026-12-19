@@ -229,7 +229,7 @@ const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /**
  * Define um nó de conjunto (spec 031, R10): portas de conjunto e de ponto, parâmetros, a regra de capacidade e de
  * contagem de cada conjunto de saída e a fábrica da instância. Confere na criação os nomes e que toda regra nomeia um
- * conjunto de saída (`same`: um conjunto de entrada do mesmo schema).
+ * conjunto de saída (`same`: um conjunto de entrada; o registro pode ser outro).
  *
  * @throws NodeGraphError (`node-signature`) nomeando o nó e o problema.
  */
@@ -257,10 +257,9 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
     for (const [key, rule] of Object.entries(counts)) {
         const schema = outSets.get(key);
         if (schema === undefined) fail(`contagem para '${key}', que não é conjunto de saída`);
-        if (typeof rule === 'object' && inSets.get(rule.same) !== schema)
-            fail(
-                `a contagem de '${key}' segue '${rule.same}', que não é conjunto de entrada do mesmo schema`,
-            );
+        // A contagem pode seguir um conjunto de outro registro (um ponto por vértice, ou por triângulo, de uma malha).
+        if (typeof rule === 'object' && !inSets.has(rule.same))
+            fail(`a contagem de '${key}' segue '${rule.same}', que não é conjunto de entrada`);
     }
     const attributes: Required<SetNodeAttributes> = Object.freeze({
         stores: Object.freeze([...(options.attributes?.stores ?? [])]),

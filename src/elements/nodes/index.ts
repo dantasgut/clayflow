@@ -35,6 +35,8 @@ import {
     cone,
     disc,
     transform,
+    joinGeometry,
+    subdivide,
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
@@ -58,6 +60,11 @@ export {
     type AttributeCarrier,
     type AveragedAttributeType,
 } from './set/attributes';
+/**
+ * Nós de malha com modo (spec 049): `deleteGeometry('point' | 'face')` apaga os elementos selecionados por uma regra;
+ * `meshToPoints('vertices' | 'faces')` devolve a malha como nuvem de pontos.
+ */
+export { deleteGeometry, meshToPoints } from './set';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';
@@ -84,6 +91,8 @@ const set = {
     cone,
     disc,
     transform,
+    joinGeometry,
+    subdivide,
 } as const;
 
 /**

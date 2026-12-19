@@ -547,3 +547,176 @@ export function transform(
     }
     return { vertices, triangles: mesh.triangles };
 }
+
+// ── Operações que mudam a quantidade de elementos (spec 049, US4) ───────────────────────────────────────────────────
+
+/** A origem de cada elemento novo de uma operação: os índices na entrada e os pesos (e a entrada, no juntar). */
+export interface ReferenceOrigin {
+    readonly indices: readonly number[];
+    readonly weights: readonly number[];
+    readonly source: number;
+}
+
+/** Uma malha de referência com as origens dos vértices e das faces. */
+export interface ReferenceRemapped extends ReferenceMesh {
+    readonly pointOrigins: readonly ReferenceOrigin[];
+    readonly faceOrigins: readonly ReferenceOrigin[];
+}
+
+const one = (index: number, source = 0): ReferenceOrigin => ({
+    indices: [index],
+    weights: [1],
+    source,
+});
+
+/** O atributo de número levado pelas origens: a soma pesada dos valores de origem (de `sources[origem.source]`). */
+export function transferAttribute(
+    origins: readonly ReferenceOrigin[],
+    ...sources: readonly ArrayLike<number>[]
+): Float64Array {
+    return Float64Array.from(origins, (o) =>
+        o.indices.reduce((sum, index, k) => sum + sources[o.source]![index]! * o.weights[k]!, 0),
+    );
+}
+
+/** `set.joinGeometry`: `a` seguida de `b`, com os índices de `b` deslocados. */
+export function joinGeometry(a: ReferenceMesh, b: ReferenceMesh): ReferenceRemapped {
+    const shift = a.vertices.length / 8;
+    const vertices = new Float64Array(a.vertices.length + b.vertices.length);
+    vertices.set(a.vertices);
+    vertices.set(b.vertices, a.vertices.length);
+    const triangles = new Uint32Array(a.triangles.length + b.triangles.length);
+    triangles.set(a.triangles);
+    triangles.set(
+        b.triangles.map((v) => v + shift),
+        a.triangles.length,
+    );
+    const origins = (first: number, second: number): ReferenceOrigin[] => [
+        ...Array.from({ length: first }, (_, k) => one(k, 0)),
+        ...Array.from({ length: second }, (_, k) => one(k, 1)),
+    ];
+    return {
+        vertices,
+        triangles,
+        pointOrigins: origins(shift, b.vertices.length / 8),
+        faceOrigins: origins(a.triangles.length / 3, b.triangles.length / 3),
+    };
+}
+
+/**
+ * `set.deleteGeometry`: por ponto, saem os vértices selecionados (a regra acima de 0,5) e as faces que usavam algum
+ * deles; por face, saem as faces selecionadas e os vértices ficam todos. A ordem dos que ficam é a da entrada.
+ */
+export function deleteGeometry(
+    mesh: ReferenceMesh,
+    domain: 'point' | 'face',
+    selection: ElementField<number>,
+): ReferenceRemapped {
+    const selected = elementContexts(mesh, domain).map((e) => selection(e) > 0.5);
+    const count = mesh.vertices.length / 8;
+    const keptVertices =
+        domain === 'point'
+            ? Array.from({ length: count }, (_, k) => k).filter((k) => !selected[k])
+            : Array.from({ length: count }, (_, k) => k);
+    const renumbered = new Map(keptVertices.map((old, k) => [old, k]));
+    const keptFaces: number[] = [];
+    for (let t = 0; t < mesh.triangles.length / 3; t++) {
+        const corners = [0, 1, 2].map((k) => mesh.triangles[t * 3 + k]!);
+        if (domain === 'point' ? corners.every((v) => renumbered.has(v)) : !selected[t])
+            keptFaces.push(t);
+    }
+    const vertices = new Float64Array(keptVertices.length * 8);
+    keptVertices.forEach((old, k) =>
+        vertices.set(mesh.vertices.subarray(old * 8, old * 8 + 8), k * 8),
+    );
+    const triangles = new Uint32Array(keptFaces.length * 3);
+    keptFaces.forEach((t, k) => {
+        for (let j = 0; j < 3; j++)
+            triangles[k * 3 + j] = renumbered.get(mesh.triangles[t * 3 + j]!)!;
+    });
+    return {
+        vertices,
+        triangles,
+        pointOrigins: keptVertices.map((k) => one(k)),
+        faceOrigins: keptFaces.map((t) => one(t)),
+    };
+}
+
+/**
+ * `set.subdivide`: os vértices da entrada, depois um por aresta (na ordem da primeira aresta 3 · t + k de cada par de
+ * vértices), no meio dos dois; cada triângulo (a, b, c) vira (a, m_ab, m_ca), (m_ab, b, m_bc), (m_ca, m_bc, c) e
+ * (m_ab, m_bc, m_ca).
+ */
+export function subdivide(mesh: ReferenceMesh): ReferenceRemapped {
+    const v = mesh.vertices;
+    const count = v.length / 8;
+    const faces = mesh.triangles.length / 3;
+    const ends = (e: number): [number, number] => {
+        const t = Math.floor(e / 3);
+        const k = e % 3;
+        const a = mesh.triangles[t * 3 + k]!;
+        const b = mesh.triangles[t * 3 + ((k + 1) % 3)]!;
+        return [Math.min(a, b), Math.max(a, b)];
+    };
+    const middle = new Map<string, number>();
+    const added: number[] = [];
+    const pointOrigins: ReferenceOrigin[] = Array.from({ length: count }, (_, k) => one(k));
+    for (let e = 0; e < 3 * faces; e++) {
+        const [lo, hi] = ends(e);
+        const key = `${lo}:${hi}`;
+        if (middle.has(key)) continue;
+        middle.set(key, count + middle.size);
+        const n = normal(v, lo).map((x, j) => x + normal(v, hi)[j]!);
+        const len = Math.hypot(n[0]!, n[1]!, n[2]!);
+        added.push(
+            ...position(v, lo).map((x, j) => 0.5 * (x + position(v, hi)[j]!)),
+            ...(len > 0 ? n.map((x) => x / len) : normal(v, lo)),
+            ...uvOf(v, lo).map((x, j) => 0.5 * (x + uvOf(v, hi)[j]!)),
+        );
+        pointOrigins.push({ indices: [lo, hi], weights: [0.5, 0.5], source: 0 });
+    }
+    const vertices = new Float64Array(v.length + added.length);
+    vertices.set(v);
+    vertices.set(added, v.length);
+    const triangles = new Uint32Array(faces * 12);
+    const faceOrigins: ReferenceOrigin[] = [];
+    for (let t = 0; t < faces; t++) {
+        const [a, b, c] = [0, 1, 2].map((k) => mesh.triangles[t * 3 + k]!) as [
+            number,
+            number,
+            number,
+        ];
+        const [ab, bc, ca] = [0, 1, 2].map((k) => middle.get(ends(3 * t + k).join(':'))!) as [
+            number,
+            number,
+            number,
+        ];
+        triangles.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], t * 12);
+        for (let j = 0; j < 4; j++) faceOrigins.push(one(t));
+    }
+    return { vertices, triangles, pointOrigins, faceOrigins };
+}
+
+/** `set.meshToPoints`: um ponto por vértice, ou um no centro de cada face (a normal da face; a origem, os três vértices). */
+export function meshToPoints(
+    mesh: ReferenceMesh,
+    mode: 'vertices' | 'faces',
+): { points: Float64Array; origins: readonly ReferenceOrigin[] } {
+    const v = mesh.vertices;
+    if (mode === 'vertices') {
+        const count = v.length / 8;
+        const points = new Float64Array(count * 6);
+        for (let k = 0; k < count; k++) points.set(v.subarray(k * 8, k * 8 + 6), k * 6);
+        return { points, origins: Array.from({ length: count }, (_, k) => one(k)) };
+    }
+    const faces = elementContexts(mesh, 'face');
+    const points = new Float64Array(faces.length * 6);
+    const origins: ReferenceOrigin[] = [];
+    faces.forEach((f, t) => {
+        const corners = [0, 1, 2].map((k) => mesh.triangles[t * 3 + k]!);
+        const flat = f.normal.every((x) => x === 0);
+        points.set([...f.position, ...(flat ? normal(v, corners[0]!) : f.normal)], t * 6);
+        origins.push({ indices: corners, weights: [1 / 3, 1 / 3, 1 / 3], source: 0 });
+    });
+    return { points, origins };
+}

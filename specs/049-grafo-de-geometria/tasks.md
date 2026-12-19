@@ -37,11 +37,11 @@ de registrar; smokes só em casos pequenos, um por vez, com a memória conferida
 
 ## Fase C — O mapa de origem, as primitivas e as operações (US4)
 
-- [ ] T018 [US4] O mapa de origem (`SetOrigin`) em `src/elements/nodes/set/schemas.ts` e o kernel de transporte por domínio em `src/elements/gpu/wgsl/nodes/set/attribute_transfer.wgsl`, inserido pelo compilador depois dos nós com `remaps`
+- [x] T018 [US4] O mapa de origem (`SetOrigin`) em `src/elements/nodes/set/schemas.ts` e o kernel de transporte por domínio em `src/elements/gpu/wgsl/nodes/set/attribute_transfer.wgsl`, inserido pelo compilador depois dos nós com `remaps`
 - [x] T019 [P] [US4] As primitivas caixa, esfera, cilindro, cone e disco em `src/elements/nodes/set/primitives3d.ts`
-- [ ] T020 [US4] `set.joinGeometry` em `src/elements/nodes/set/mesh.ts`
-- [ ] T021 [US4] `set.deleteGeometry` (por seleção, compactação estável com remapeamento) em `src/elements/nodes/set/mesh.ts`
-- [ ] T022 [US4] `set.subdivide` (ponto médio, arestas partilhadas por tabela hash) em `src/elements/nodes/set/mesh.ts`
+- [x] T020 [US4] `set.joinGeometry` em `src/elements/nodes/set/mesh.ts`
+- [x] T021 [US4] `set.deleteGeometry` (por seleção, compactação estável com remapeamento) em `src/elements/nodes/set/mesh.ts`
+- [x] T022 [US4] `set.subdivide` (ponto médio, arestas partilhadas por tabela hash) em `src/elements/nodes/set/mesh.ts`
 - [x] T023 [P] [US4] `set.transform` em `src/elements/nodes/set/mesh.ts`
 - [ ] T024 [P] [US4] `set.meshToPoints` e a distância mínima de `set.distributeOnMesh` em `src/elements/nodes/set/points.ts`
 - [ ] T025 [P] [US4] A referência na CPU e os testes de cada nó em `src/elements/nodes/__tests__/setMeshOps.test.ts`
