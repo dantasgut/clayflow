@@ -1,4 +1,6 @@
 import softEnergySourceFluid from '../../gpu/wgsl/kernels/soft_energy_source_fluid.wgsl?raw';
+import softEnergySourcePair from '../../gpu/wgsl/kernels/soft_energy_source_pair.wgsl?raw';
+import { PairParticleSchema } from '../../particles/pairs/schemas';
 import softEnergyPressureSph from '../../gpu/wgsl/kernels/soft_energy_pressure_sph.wgsl?raw';
 import softEnergyPressurePbf from '../../gpu/wgsl/kernels/soft_energy_pressure_pbf.wgsl?raw';
 import softEnergySourceMpmFluid from '../../gpu/wgsl/kernels/soft_energy_source_mpm_fluid.wgsl?raw';
@@ -232,6 +234,8 @@ export const softEnergyResources = Object.freeze({
     sph: particles('soft_fluid_particles', SPHSchema),
     pbf: particles('soft_fluid_particles', PBFSchema),
     mpmFluid: particles('soft_mpm_fluid_particles', MPMFluidSchema),
+    /** As partículas que interagem aos pares (spec 047, T081). */
+    pair: particles('soft_pair_particles', PairParticleSchema as typeof XPBDSoftSchema),
 });
 
 const SR = softEnergyResources;
@@ -412,6 +416,13 @@ export const softEnergySources = Object.freeze({
         structs: [SoftBodyRangeSchema, MPMMaterialRowSchema],
     }),
     /** Os fluidos (spec 045, T044): a energia de pressão do modelo de cada solver. */
+    /** Os pares (spec 047, T081): a cinética e a energia potencial dos pares, guardada em cada partícula. */
+    pair: wgslModule({
+        name: 'soft_energy_source_pair',
+        source: softEnergySourcePair,
+        requires: [softEnergyTerms, WORKGROUP_SIZE.module, SOFT_ENERGY_CHUNK.module, SR.pair],
+        structs: [SoftBodyRangeSchema, PairParticleSchema],
+    }),
     sph: fluidSource('sph', SR.sph, softEnergyPressureSph, SPHSchema),
     pbf: fluidSource('pbf', SR.pbf, softEnergyPressurePbf, PBFSchema),
     mpmFluid: wgslModule({

@@ -1,3 +1,5 @@
+import { PairFlow } from '../../particles/pairs/PairFlow';
+import { PairParticleSchema } from '../../particles/pairs/schemas';
 import type { FlowFactory, RegisterOptions } from '../../../scene/flows/FlowRegistry';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -64,5 +66,10 @@ export const DEFAULT_SOLVER_REGISTRATIONS: readonly SolverRegistration[] = [
     {
         factory: (ctx) => new PBFFlow(ctx),
         options: { type: 'PBFFlow', phase: 'physics', bodyType: PBFSchema.name },
+    },
+    {
+        // As partículas que interagem aos pares (spec 047, US5): o Verlet de velocidade dos `PairBody`.
+        factory: (ctx) => new PairFlow(ctx),
+        options: { type: 'PairFlow', phase: 'physics', bodyType: PairParticleSchema.name },
     },
 ];

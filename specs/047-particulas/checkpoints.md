@@ -223,3 +223,46 @@ Desvios e limites:
   superfície, e muito perto de uma parede a luz dela tem o ruído de uma fonte pontual.
 - Com mais partículas que pontos, cada ponto representa muitas: a escolha entre quatro sorteadas pela potência segura
   o ruído (medido com cem mil).
+
+## 2026-12-18 — Fase G: forças entre pares por espécie
+
+Feito (T076–T087):
+
+- **As espécies e as interações**: `Species` (massa, carga, raio), `PairDomain` (a caixa, os limites periódicos por
+  eixo, o passo, os passos por quadro, a folga da grade), `PairInteraction` entre duas espécies — Lennard-Jones, a
+  força elétrica de curto alcance, a troca de calor, ou uma função escrita pelo autor (o ponto `pair_force`) — e
+  `PairBody` (as partículas, cada uma com a sua espécie).
+- **O passo**: Verlet de velocidade na GPU, separado dos fluidos, com os vizinhos pela grade de pontos do motor (feita
+  uma vez por quadro). Com o `Thermostat`, o atrito e o sorteio de Langevin no meio do passo (BAOAB); sem ele a energia
+  se conserva.
+- **A energia** cinética e a dos pares entram na série de energia do corpo; a temperatura do sistema sai da cinética
+  (`PairBody.temperature`).
+- **O passo estável** é calculado pelas massas, cargas e rigidezes (o período da oscilação mais rápida de um par sobre
+  40), com aviso quando o passo pedido passa dele. Outro aviso quando uma partícula anda num quadro mais que meia folga
+  da grade de vizinhos.
+
+Medidas (o smoke `molecules`, 90 s; unidades reduzidas): mil partículas no estado do líquido de Lennard-Jones dos
+resultados de referência do NIST (densidade 0,776, temperatura 0,85, corte de 3σ). Com o termostato a temperatura média
+fica entre 0,08 % e 1,4 % abaixo da alvo em três rodadas (limite 2 %). Sem ele, em 100 mil passos (25 por quadro, 81 s)
+a energia total desvia no máximo 0,004 % a 0,009 % (limite 0,2 %); a energia potencial por partícula fica a 0,02 % a
+0,09 % do valor publicado (−5,5121, corrigido pela temperatura medida; limite 1 %); a distribuição de distâncias fica a
+0,05 da simulação de 64 bits em CPU (limite 0,12), com o primeiro pico em 2,6 a 1,075σ. A função do autor entre duas
+espécies dá a mesma energia (0,0003 %) e a mesma trajetória (7·10⁻⁶ σ) que a pronta. Duas partículas a 100 e 300 chegam
+a 200 pela troca de calor com a soma conservada. O smoke `energy` segue passando (95 s).
+
+Defeito achado no caminho: nos eixos periódicos, a faixa de células vizinhas que dava a volta inteira na caixa contava
+uma célula só, e as partículas se sobrepunham (energia infinita). Corrigido.
+
+Mudança de rumo: com 100 passos por quadro uma partícula andava 1,47σ entre duas grades, mais que a meia folga
+(0,75σ) — o resultado passou, mas pares podiam ficar de fora. O caso passou a 25 passos por quadro (0,49σ) e o motor
+ganhou o aviso.
+
+Desvios e limites:
+
+- A grade de vizinhos é refeita uma vez por quadro, não a cada passo: quem pede muitos passos por quadro precisa de
+  folga maior (o aviso diz).
+- A força elétrica é de curto alcance (cortada e deslocada para zero no corte); não há soma de longo alcance (Ewald).
+- No máximo 16 espécies por domínio.
+- A temperatura cinética com o termostato fica um pouco abaixo da alvo (até 1,4 % medido): é o erro conhecido do passo
+  do esquema na medida cinética, mais o ruído de 30 amostras.
+- O custo do passo por quadro não foi medido em fração do quadro; só o tempo total do caso.

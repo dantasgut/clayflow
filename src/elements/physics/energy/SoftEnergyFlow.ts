@@ -1,6 +1,7 @@
 import { SPHSchema } from '../bodies/schemas/SPHSchema';
 import { PBFSchema } from '../bodies/schemas/PBFSchema';
 import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
+import { PairParticleSchema } from '../../particles/pairs/schemas';
 import { FluidMaterialRowSchema } from '../material/schemas';
 import { fluidMaterialRows } from '../material/shaders';
 import { TAIT_GAMMA } from '../ParticlePhysics';
@@ -108,6 +109,7 @@ const REGION: Readonly<Record<Algorithm, number>> = {
     SPH: 3,
     PBF: 4,
     MPM_FLUID: 5,
+    PAIR: 6,
 };
 const ALGORITHMS = Object.keys(REGION) as Algorithm[];
 const SERIES_REGION = ALGORITHMS.length;
@@ -137,6 +139,7 @@ const PIPELINES = Object.freeze({
     sph: pipeline('soft_energy_sph', softEnergySources.sph),
     pbf: pipeline('soft_energy_pbf', softEnergySources.pbf),
     mpmFluid: pipeline('soft_energy_mpm_fluid', softEnergySources.mpmFluid),
+    pair: pipeline('soft_energy_pair', softEnergySources.pair),
 });
 
 /**
@@ -166,6 +169,8 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         sph: slot.pool(SPHSchema.name, { optional: true }),
         pbf: slot.pool(PBFSchema.name, { optional: true }),
         mpmFluid: slot.pool(MPMFluidSchema.name, { optional: true }),
+        // As partículas que interagem aos pares (spec 047, T081).
+        pair: slot.pool(PairParticleSchema.name, { optional: true }),
         edges: slot.pool(DistanceConstraint.schema.name, { optional: true }),
         // As restrições novas do XPBD (spec 045, T075): as dobradiças, os volumes e as hastes.
         bends: slot.pool(BendingConstraintSchema.name, { optional: true }),
@@ -325,6 +330,7 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         if (s.sph !== undefined) want.set('SPH', PIPELINES.sph);
         if (s.pbf !== undefined) want.set('PBF', PIPELINES.pbf);
         if (s.mpmFluid !== undefined) want.set('MPM_FLUID', PIPELINES.mpmFluid);
+        if (s.pair !== undefined) want.set('PAIR', PIPELINES.pair);
         for (const [algorithm, desc] of this.active) {
             if (want.get(algorithm) !== desc) c.release(desc.id);
         }
