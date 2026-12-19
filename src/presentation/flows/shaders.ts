@@ -24,6 +24,9 @@ import shadowDepthSource from './shadow_depth.wgsl?raw';
 import drawCullSource from './draw_cull.wgsl?raw';
 import cullTestSource from './cull_test.wgsl?raw';
 import particleCullSource from './particle_cull.wgsl?raw';
+import particleDepthKeysSource from './particle_depth_keys.wgsl?raw';
+import particleTrailUpdateSource from './particle_trail_update.wgsl?raw';
+import particleWeightedCompositeSource from './particle_weighted_composite.wgsl?raw';
 import drawCullBoundsSource from './draw_cull_bounds.wgsl?raw';
 import drawCullHzbSingleSource from './draw_cull_hzb_single.wgsl?raw';
 import drawCullHzbMsSource from './draw_cull_hzb_ms.wgsl?raw';
@@ -69,11 +72,7 @@ import {
     worldsResource,
 } from '../../elements/scene/resources';
 import { RenderableSchema, RenderInstanceSchema } from '../../elements/scene/Renderable';
-import {
-    particlePoolResource,
-    pointSpriteMaterialsResource,
-} from '../../elements/material/renderResources';
-import { PointSpriteMaterialSchema } from '../../elements/material/PointSpriteMaterialSchema';
+import { particlePoolResource } from '../../elements/material/renderResources';
 import { Transform } from '../../elements/scene/Transform';
 import {
     DrawCullParamsSchema,
@@ -480,26 +479,75 @@ export const particleCullResources = {
 
 /**
  * O predicado da compactação estável das partículas de um corpo (spec 034, T060d): o tronco da vista e a hierarquia de
- * profundidade deste quadro (`particle_cull.wgsl`).
+ * profundidade deste quadro (`particle_cull.wgsl`). `look`: o módulo do desenho do layout dos atributos do corpo (spec
+ * 047, T035) — o raio de cada partícula; `bounds`: o tamanho do material (`ParticleDraw.bounds`: o sprite, o cartão).
+ * Memorizado pelos dois módulos.
  */
-export const particleCull = wgslModule({
-    name: 'particle_cull',
-    source: particleCullSource,
+export function particleCullOf(look: WgslModule, bounds: WgslModule): WgslModule {
+    let byBounds = particleCulls.get(look);
+    if (byBounds === undefined) {
+        byBounds = new WeakMap();
+        particleCulls.set(look, byBounds);
+    }
+    let out = byBounds.get(bounds);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_cull:${look.name}:${bounds.name}`,
+            source: particleCullSource,
+            requires: [
+                positionBlock,
+                NONE.module,
+                activeCameraResource,
+                cullTest,
+                camerasResource,
+                bounds,
+                particlePoolResource,
+                particleCullResources.body,
+                particleCullResources.life,
+                particleCullResources.cullState,
+                PARTICLE_ALIVE.module,
+                drawCullResources.hzb,
+                look,
+            ],
+            structs: [Camera.matricesSchema],
+        });
+        byBounds.set(bounds, out);
+    }
+    return out;
+}
+
+const particleCulls = new WeakMap<WgslModule, WeakMap<WgslModule, WgslModule>>();
+
+/** Recursos das chaves da ordenação das partículas transparentes (spec 047, T038), privados do descarte. */
+export const particleSortResources = {
+    /** A lista do descarte do corpo (as partículas visíveis). */
+    list: privateStorage('ps_list', 'read', 'u32'),
+    /** O contador da compactação (a palavra 0: quantas a lista tem). */
+    count: privateStorage('ps_count', 'read', 'u32'),
+    /** As chaves: uma por entrada da lista. */
+    keys: privateStorage('ps_keys', 'read_write', 'u32'),
+} as const;
+
+/**
+ * As chaves da ordenação de trás para a frente das partículas de um corpo transparente (spec 047, T038;
+ * `particle_depth_keys.wgsl`): a distância à câmera de cada entrada da lista do descarte.
+ */
+export const particleDepthKeys = wgslModule({
+    name: 'particle_depth_keys',
+    source: particleDepthKeysSource,
     requires: [
         positionBlock,
         NONE.module,
+        WORKGROUP_SIZE.module,
         activeCameraResource,
-        cullTest,
         camerasResource,
-        pointSpriteMaterialsResource,
         particlePoolResource,
         particleCullResources.body,
-        particleCullResources.life,
-        particleCullResources.cullState,
-        PARTICLE_ALIVE.module,
-        drawCullResources.hzb,
+        particleSortResources.list,
+        particleSortResources.count,
+        particleSortResources.keys,
     ],
-    structs: [Camera.matricesSchema, PointSpriteMaterialSchema],
+    structs: [Camera.matricesSchema],
 });
 
 /** A caixa da geometria de um grupo (um despacho por geometria, ligado aos vértices dela). */
@@ -645,6 +693,72 @@ export const fullscreen = wgslModule({
     name: 'fullscreen',
     source: fullscreenSource,
     requires: [viewSpace],
+});
+
+/** Recursos do histórico de posições dos rastros (spec 047, T041), privados da parte do trabalho que o grava. */
+export const particleTrailUpdateResources = {
+    /** O corpo (palavras: primeiro slot, stride, `pos`, bloco, vida, recomeço, intervalo). */
+    body: privateStorage('pt_body', 'read', 'u32'),
+    /** A vida das partículas do corpo (o pool `ParticleLife` dele, em palavras). */
+    life: privateStorage('pt_life', 'read', 'u32'),
+    /** A fatia anterior da série. */
+    previous: wgslResource({
+        name: 'pt_prev',
+        binding: { storage: 'read' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A fatia deste quadro. */
+    out: wgslResource({
+        name: 'pt_out',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+} as const;
+
+/** O kernel que grava a fatia nova do histórico de posições (`particle_trail_update.wgsl`). */
+export const particleTrailUpdate = wgslModule({
+    name: 'particle_trail_update',
+    source: particleTrailUpdateSource,
+    requires: [
+        positionBlock,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        timeResource,
+        particlePoolResource,
+        particleTrailUpdateResources.body,
+        particleTrailUpdateResources.life,
+        particleTrailUpdateResources.previous,
+        particleTrailUpdateResources.out,
+    ],
+});
+
+/** Os alvos da mistura ponderada das partículas transparentes (spec 047, T038), privados do `ParticleFlow`. */
+export const particleWeightedResources = {
+    /** O acúmulo: a cor pré-multiplicada e a opacidade, com o peso. */
+    accum: wgslResource({
+        name: 'pw_accum',
+        binding: { texture: { sample: 'f32' } },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A transmitância que sobrou (o produto de 1 − opacidade). */
+    reveal: wgslResource({
+        name: 'pw_reveal',
+        binding: { texture: { sample: 'f32' } },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+} as const;
+
+/** A composição da mistura ponderada sobre a cor da cena (`particle_weighted_composite.wgsl`). */
+export const particleWeightedComposite = wgslModule({
+    name: 'particle_weighted_composite',
+    source: particleWeightedCompositeSource,
+    requires: [fullscreen, particleWeightedResources.accum, particleWeightedResources.reveal],
 });
 
 /**

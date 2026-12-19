@@ -3,6 +3,57 @@ import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
+import type { StructSchema } from '../../scene/descriptors/StructSchema';
+import type { WgslModule } from '../../scene/shaders/WgslModule';
+import type { Geometry } from '../geometry/Geometry';
+
+/**
+ * O desenho de um material num corpo de partículas (spec 047, fase C): o que o estágio que desenha os corpos precisa
+ * saber do material, sem conhecer o tipo dele.
+ */
+export interface ParticleDraw {
+    /** Nome do desenho (entra no id dos pipelines do corpo). */
+    readonly name: string;
+    /** O pool do material (o slot dele vai aos parâmetros do desenho e ao recorte). */
+    readonly schema: StructSchema;
+    /**
+     * O shader do desenho (`vs_main`, `fs_main`, `fs_motion`) para o módulo do desenho do layout dos atributos do corpo
+     * (`ParticleAttributeLayout.look`: a cor, o raio e o giro de cada partícula).
+     */
+    shader(look: WgslModule): WgslModule;
+    /**
+     * O tamanho do material para o recorte: `particle_material_radius(slot)` (o raio ou a meia-altura, que o atributo
+     * `size` da partícula substitui) e `particle_material_extent(slot)` (por quanto multiplicá-lo para cobrir o que é
+     * desenhado).
+     */
+    readonly bounds: WgslModule;
+    /** O fechamento vem do ponto `material_eval`: a função `material` da entidade (um grafo) entra no shader. */
+    readonly materialFunction: boolean;
+    /**
+     * O desenho mistura com o que está atrás pela opacidade (spec 047, T038): depois dos opacos, sem escrever
+     * profundidade nem movimento, com as partículas de trás para a frente.
+     */
+    readonly transparent: boolean;
+    /**
+     * A malha desenhada em cada partícula (spec 047, T040): o desenho é indexado, com os buffers de vértice e de
+     * índice dela, uma instância por partícula. Sem ela, um quadrado por partícula (o sprite, o cartão).
+     */
+    readonly geometry?: Geometry;
+    /**
+     * O rastro (spec 047, T041): o desenho lê o histórico de posições de cada partícula (`points` pontos, um a cada
+     * `interval()` segundos de tempo simulado), que o estágio guarda de um quadro ao outro, e desenha `points − 1`
+     * trechos de fita por partícula.
+     */
+    readonly trail?: { readonly points: number; readonly interval: () => number };
+}
+
+/** A esfera de uma partícula para a sombra e para os raios (`Material.particleOccluder`). */
+export interface ParticleOccluder {
+    /** Raio, em unidades de mundo. */
+    readonly radius: number;
+    /** Cor RGBA linear. */
+    readonly color: readonly number[];
+}
 
 /**
  * Base dos materiais de render; `TData` tipa o `data` (ver `Entity`). O material decide como a geometria é desenhada
@@ -38,6 +89,24 @@ export abstract class Material<TData extends object = Record<string, unknown>>
      */
     get drawsParticles(): boolean {
         return false;
+    }
+
+    /**
+     * Como este material desenha um corpo de partículas pelo estágio dos corpos (sprites, cartões); `undefined`: não
+     * é desenhado por ele (outro estágio o desenha, ou nenhum).
+     */
+    get particleDraw(): ParticleDraw | undefined {
+        return undefined;
+    }
+
+    /**
+     * A esfera que representa cada partícula de um corpo com este material para a sombra e para os raios (spec 047,
+     * T042): o raio em unidades de mundo e a cor (o albedo nos acertos dos raios). As páginas de sombra e a estrutura
+     * de raios não desenham o cartão, a malha ou a fita de cada partícula: usam a esfera. `undefined`: o corpo não entra
+     * nelas (o material não desenha partículas, ou é transparente).
+     */
+    get particleOccluder(): ParticleOccluder | undefined {
+        return undefined;
     }
 
     /**

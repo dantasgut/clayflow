@@ -4,6 +4,9 @@ import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
 import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
+import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
+import { ParticleMeshMaterialSchema } from './ParticleMeshMaterialSchema';
+import { ParticleTrailMaterialSchema } from './ParticleTrailMaterialSchema';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { WireframeMaterialSchema } from './WireframeMaterialSchema';
@@ -52,6 +55,12 @@ const materials = (schema: typeof StandardMaterialSchema): ArenaReader =>
 export const standardMaterialsResource = materials(StandardMaterialSchema);
 /** Pool `PointSpriteMaterial` (sprites nos vértices e nas partículas). */
 export const pointSpriteMaterialsResource = materials(PointSpriteMaterialSchema);
+/** Pool `ParticleBillboardMaterial` (os cartões das partículas; spec 047, T037). */
+export const particleBillboardMaterialsResource = materials(ParticleBillboardMaterialSchema);
+/** Pool `ParticleMeshMaterial` (as malhas das partículas; spec 047, T040). */
+export const particleMeshMaterialsResource = materials(ParticleMeshMaterialSchema);
+/** Pool `ParticleTrailMaterial` (os rastros das partículas; spec 047, T041). */
+export const particleTrailMaterialsResource = materials(ParticleTrailMaterialSchema);
 /** Pool `DiffuseMaterial` (partículas secundárias de fluido). */
 export const diffuseMaterialsResource = materials(DiffuseMaterialSchema);
 /** Pool `WireframeMaterial` (arame). */
@@ -102,6 +111,18 @@ export const particleListResource = wgslResource({
     name: 'particle_list',
     binding: { storage: 'read' },
     type: { wgsl: 'u32', array: true },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+/**
+ * O histórico de posições das partículas do corpo (spec 047, T041): a fatia deste quadro da série, por partícula o
+ * bloco e o relógio e depois os pontos. Ligado por pipeline (um por corpo e por fatia).
+ */
+export const particleTrailResource = wgslResource({
+    name: 'particle_trail',
+    binding: { storage: 'read' },
+    type: { wgsl: 'vec4f', array: true },
     frequency: 'stage',
     provider: 'private',
 });

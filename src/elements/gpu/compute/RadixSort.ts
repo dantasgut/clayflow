@@ -312,6 +312,23 @@ export class RadixSort implements WorkPart {
         if (args.values !== undefined) frame.copy(this.tmpValues, args.values, bytes);
     }
 
+    /** Os temporários e o histograma já foram alocados pela C2 (`prepare` exige): falso logo depois de criada. */
+    get allocated(): boolean {
+        return this.descriptors().every(
+            (d) => this.ctx.resources.bufferOf(this.ctx.work, d.id) !== undefined,
+        );
+    }
+
+    /** Os kernels preparados (e os da soma de prefixos do histograma) estão compilados. */
+    get ready(): boolean {
+        for (const byKeys of this.prepared.values())
+            for (const p of byKeys.values())
+                for (const k of [p.fromCaller, p.fromTemp])
+                    for (const id of [k.histogram, k.scatter])
+                        if (this.ctx.work.pipelines.compute(id) === undefined) return false;
+        return this.scan.ready;
+    }
+
     /** Libera os kernels e solta os temporários e a soma interna (a C2 os libera); `prepare` os declara de novo. */
     destroy(): void {
         this.releaseKernels();

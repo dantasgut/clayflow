@@ -21,6 +21,10 @@ import {
     diffuseMaterialsResource,
     drawVisibleResource,
     forwardFrameResource,
+    particleBillboardMaterialsResource,
+    particleMeshMaterialsResource,
+    particleTrailMaterialsResource,
+    particleTrailResource,
     particleDrawResource,
     particleListResource,
     particlePoolResource,
@@ -52,6 +56,9 @@ import forwardSource from '../gpu/wgsl/forward.wgsl?raw';
 import forwardCameraReadySource from '../gpu/wgsl/forward_camera_ready.wgsl?raw';
 import forwardCameraFnSource from '../gpu/wgsl/forward_camera_fn.wgsl?raw';
 import particleSpriteSource from '../gpu/wgsl/particle_sprite.wgsl?raw';
+import particleBillboardSource from '../gpu/wgsl/particle_billboard.wgsl?raw';
+import particleMeshSource from '../gpu/wgsl/particle_mesh.wgsl?raw';
+import particleTrailSource from '../gpu/wgsl/particle_trail.wgsl?raw';
 import pointSpriteSource from '../gpu/wgsl/point_sprite.wgsl?raw';
 import diffuseSpriteSource from '../gpu/wgsl/diffuse/diffuse_sprite.wgsl?raw';
 import wireSource from '../gpu/wgsl/wire.wgsl?raw';
@@ -73,6 +80,9 @@ import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSch
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
+import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
+import { ParticleMeshMaterialSchema } from './ParticleMeshMaterialSchema';
+import { ParticleTrailMaterialSchema } from './ParticleTrailMaterialSchema';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
 import { WireframeMaterialSchema } from './WireframeMaterialSchema';
 
@@ -173,28 +183,238 @@ export const forwardBackground = wgslModule({
 /**
  * Sprites de partículas (spec 008): quad por partícula com a posição lida do pool do corpo pelo índice da instância,
  * esfera impostora iluminada pelo ponto de cena `scene_lighting` (spec 011). Usado pelo estágio de desenho de corpos de
- * partículas.
+ * partículas. `look`: o módulo do desenho do layout dos atributos do corpo (`ParticleAttributeLayout.look`; spec 047,
+ * T035) — a cor e o raio de cada partícula. Memorizado por módulo (o mesmo layout dá o mesmo shader).
  */
-export const particleSprite = wgslModule({
-    name: 'particle_sprite',
-    source: particleSpriteSource,
-    requires: [
-        positionBlock,
-        activeCameraResource,
-        camera,
-        NONE.module,
-        materialPointTypes,
-        closure,
-        sceneLightingReady,
-        sceneFogReady,
-        camerasResource,
-        timeResource,
-        particlePoolResource,
-        pointSpriteMaterialsResource,
-        particleDrawResource,
-        particleListResource,
-    ],
-    structs: [Camera.matricesSchema, PointSpriteMaterialSchema, ParticleDrawParamsSchema],
+export function particleSpriteOf(look: WgslModule): WgslModule {
+    let out = particleSprites.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_sprite:${look.name}`,
+            source: particleSpriteSource,
+            requires: [
+                positionBlock,
+                activeCameraResource,
+                camera,
+                NONE.module,
+                materialPointTypes,
+                closure,
+                sceneLightingReady,
+                sceneFogReady,
+                camerasResource,
+                timeResource,
+                particlePoolResource,
+                pointSpriteMaterialsResource,
+                particleDrawResource,
+                particleListResource,
+                look,
+            ],
+            structs: [Camera.matricesSchema, PointSpriteMaterialSchema, ParticleDrawParamsSchema],
+        });
+        particleSprites.set(look, out);
+    }
+    return out;
+}
+
+const particleSprites = new WeakMap<WgslModule, WgslModule>();
+
+/** O tamanho do sprite para o recorte das partículas: o raio do material, sem folga. */
+export const pointSpriteBounds = wgslModule({
+    name: 'point_sprite_bounds',
+    source: `fn particle_material_radius(slot: u32) -> f32 {
+    return materials[slot].radius;
+}
+
+fn particle_material_extent(slot: u32) -> f32 {
+    return 1.0;
+}
+`,
+    requires: [pointSpriteMaterialsResource],
+    structs: [PointSpriteMaterialSchema],
+});
+
+/**
+ * Cartões de partículas (spec 047, T037): um retângulo voltado à câmera por partícula, com o fechamento do ponto
+ * `material_eval` (o das constantes, ou a função `material` da entidade pelo adaptador do forward) e a luz da cena.
+ * `look`: o módulo do desenho do layout dos atributos do corpo. Memorizado por módulo.
+ */
+export function particleBillboardOf(look: WgslModule): WgslModule {
+    let out = particleBillboards.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_billboard:${look.name}`,
+            source: particleBillboardSource,
+            requires: [
+                positionBlock,
+                cameraSpace,
+                activeCameraResource,
+                camera,
+                NONE.module,
+                materialPointTypes,
+                closure,
+                closureEval,
+                forwardMaterialReady,
+                sceneLightingReady,
+                sceneFogReady,
+                camerasResource,
+                timeResource,
+                particlePoolResource,
+                particleBillboardMaterialsResource,
+                particleDrawResource,
+                particleListResource,
+                look,
+            ],
+            structs: [
+                Camera.matricesSchema,
+                ParticleBillboardMaterialSchema,
+                ParticleDrawParamsSchema,
+                StandardMaterialSchema,
+            ],
+        });
+        particleBillboards.set(look, out);
+    }
+    return out;
+}
+
+const particleBillboards = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * Malhas de partículas (spec 047, T040): uma cópia da malha do material por partícula (o buffer de vértices dela), com
+ * o fechamento do ponto `material_eval` e a luz da cena. `look`: o módulo do desenho do layout dos atributos do corpo.
+ * Memorizado por módulo.
+ */
+export function particleMeshOf(look: WgslModule): WgslModule {
+    let out = particleMeshes.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_mesh:${look.name}`,
+            source: particleMeshSource,
+            requires: [
+                positionBlock,
+                cameraSpace,
+                activeCameraResource,
+                camera,
+                NONE.module,
+                materialPointTypes,
+                closure,
+                closureEval,
+                forwardMaterialReady,
+                sceneLightingReady,
+                sceneFogReady,
+                camerasResource,
+                timeResource,
+                particlePoolResource,
+                particleMeshMaterialsResource,
+                particleDrawResource,
+                particleListResource,
+                look,
+            ],
+            structs: [
+                Camera.matricesSchema,
+                ParticleMeshMaterialSchema,
+                ParticleDrawParamsSchema,
+                StandardMaterialSchema,
+            ],
+        });
+        particleMeshes.set(look, out);
+    }
+    return out;
+}
+
+const particleMeshes = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * Rastros de partículas (spec 047, T041): uma fita voltada à câmera por partícula, pelos pontos do histórico de
+ * posições dela, com a luz da cena e a emissão do material. `look`: o módulo do desenho do layout dos atributos do
+ * corpo. Memorizado por módulo.
+ */
+export function particleTrailOf(look: WgslModule): WgslModule {
+    let out = particleTrails.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_trail:${look.name}`,
+            source: particleTrailSource,
+            requires: [
+                positionBlock,
+                cameraSpace,
+                activeCameraResource,
+                camera,
+                NONE.module,
+                materialPointTypes,
+                closure,
+                closureEval,
+                sceneLightingReady,
+                sceneFogReady,
+                camerasResource,
+                timeResource,
+                particlePoolResource,
+                particleTrailMaterialsResource,
+                particleDrawResource,
+                particleListResource,
+                particleTrailResource,
+                look,
+            ],
+            structs: [Camera.matricesSchema, ParticleTrailMaterialSchema, ParticleDrawParamsSchema],
+        });
+        particleTrails.set(look, out);
+    }
+    return out;
+}
+
+const particleTrails = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * O tamanho do rastro para o recorte das partículas: a meia-largura do material e, em torno da cabeça, o alcance da
+ * fita (em múltiplos dela).
+ */
+export const particleTrailBounds = wgslModule({
+    name: 'particle_trail_bounds',
+    source: `fn particle_material_radius(slot: u32) -> f32 {
+    return materials[slot].radius;
+}
+
+fn particle_material_extent(slot: u32) -> f32 {
+    return max(materials[slot].reach / max(materials[slot].radius, 1e-6), 1.0);
+}
+`,
+    requires: [particleTrailMaterialsResource],
+    structs: [ParticleTrailMaterialSchema],
+});
+
+/**
+ * O tamanho da malha para o recorte das partículas: a escala do material e o raio da esfera que envolve a malha
+ * (unidades do objeto).
+ */
+export const particleMeshBounds = wgslModule({
+    name: 'particle_mesh_bounds',
+    source: `fn particle_material_radius(slot: u32) -> f32 {
+    return materials[slot].radius;
+}
+
+fn particle_material_extent(slot: u32) -> f32 {
+    return materials[slot].bound;
+}
+`,
+    requires: [particleMeshMaterialsResource],
+    structs: [ParticleMeshMaterialSchema],
+});
+
+/**
+ * O tamanho do cartão para o recorte das partículas: a meia-altura do material e, girado, a meia-diagonal do
+ * retângulo (√(1 + razão²) vezes ela).
+ */
+export const particleBillboardBounds = wgslModule({
+    name: 'particle_billboard_bounds',
+    source: `fn particle_material_radius(slot: u32) -> f32 {
+    return materials[slot].radius;
+}
+
+fn particle_material_extent(slot: u32) -> f32 {
+    return length(vec2f(materials[slot].aspect, 1.0));
+}
+`,
+    requires: [particleBillboardMaterialsResource],
+    structs: [ParticleBillboardMaterialSchema],
 });
 
 /**

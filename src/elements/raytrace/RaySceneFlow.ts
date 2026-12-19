@@ -158,7 +158,8 @@ interface SphereSource {
     readonly vertices: Geometry | undefined;
     /** A escala uniforme do objeto (o raio do sprite é de mundo: no espaço do objeto, dividido por ela). */
     readonly scale: number;
-    readonly material: PointSpriteMaterial;
+    /** O material: a esfera de cada partícula vem dele (`Material.particleOccluder`: o raio e a cor). */
+    readonly material: Pick<Material, 'particleOccluder' | 'castsShadow'>;
     /** As marcas da instância das esferas: a cor constante e, se o material não projeta sombra, `MATERIAL_NO_SHADOW`. */
     readonly marks: number;
     /**
@@ -326,7 +327,7 @@ function emittingFunctions(functions: Iterable<MaterialFunction>): Set<MaterialF
 }
 
 /** As marcas da instância das esferas de um corpo de partículas desenhado com `material`. */
-function sphereMarks(material: PointSpriteMaterial): number {
+function sphereMarks(material: Pick<Material, 'castsShadow'>): number {
     return (MATERIAL_CONSTANT | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)) >>> 0;
 }
 
@@ -380,6 +381,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     private readonly blasOf = new Map<EntityId, Blas>();
     /** Hierarquia de esferas de cada corpo de sprites. */
     private readonly sphereOf = new Map<EntityId, Blas>();
+    /** Os pools dos materiais com esfera vistos nos corpos (um material deles enviado muda o raio ou a cor). */
+    private readonly occluderPools = new Set<string>();
     private readonly materialOf = new Map<EntityId, EntityMaterial>();
     /** A função `material` dos corpos de fluido (volume pelo campo). */
     private readonly fluidFunctions = new Map<EntityId, MaterialFunction>();
@@ -415,7 +418,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 all: [Geometry, Material, Transform],
                 record: renderableRecord,
             }),
-            particles: slot.entities({ all: [ParticleBody, PointSpriteMaterial] }),
+            // Os corpos de partículas com material (os que têm a esfera dos raios: `Material.particleOccluder`).
+            particles: slot.entities({ all: [ParticleBody, Material] }),
             fluids: slot.entities({ all: [FluidBody, MaterialFunction] }),
             work: slot.work(() => work),
         };
@@ -426,11 +430,16 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             ctx.events.on('resourceReady', (e) => {
                 const r = e.payload.resource;
                 if (r instanceof MaterialFunction) this.functionsDirty = true;
-                if (r instanceof PointSpriteMaterial) this.paramsDirty = true;
+                if (r instanceof Material && r.particleOccluder !== undefined)
+                    this.paramsDirty = true;
             }),
             ctx.events.on('poolWritten', (e) => {
                 if (materialPoint.isRecord(e.schema)) this.functionsDirty = true;
-                if (e.schema.name === PointSpriteMaterial.schema.name) this.paramsDirty = true;
+                if (
+                    e.schema.name === PointSpriteMaterial.schema.name
+                    || this.occluderPools.has(e.schema.name)
+                )
+                    this.paramsDirty = true;
             }),
             ctx.events.on('entitiesRecomposed', () => {
                 this.functionsDirty = true;
@@ -867,8 +876,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     }
 
     /**
-     * Corpos de partículas desenhados como sprites que entraram (uma hierarquia de esferas cada, do raio e da cor do
-     * `PointSpriteMaterial`) e saíram. Os corpos da superfície de água ficam de fora: entram como volume pelo campo.
+     * Corpos de partículas desenhados pelo material deles que entraram (uma hierarquia de esferas cada, do raio e da
+     * cor da esfera do material: `Material.particleOccluder`) e saíram. Os corpos da superfície de água ficam de fora: entram como volume pelo campo.
      */
     private trackParticles(added: readonly EntityEntry[], removed: readonly EntityId[]): void {
         for (const id of removed) {
@@ -881,6 +890,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         for (const entry of added) {
             const id = entry.entityId;
             if (this.sphereOf.has(id) || isFieldBody(entry.resources)) continue;
+            // A esfera de cada partícula pelo material (o sprite, o cartão, a malha, a cabeça do rastro; spec 047,
+            // T042); o corpo com geometria (a superfície de um corpo mole) entra como malha; sem esfera, fica fora.
+            const material = entry.get(Material);
+            if (material.particleOccluder === undefined) continue;
+            if (entry.resources.some((r) => r instanceof Geometry)) continue;
+            const pooled = material.getDescriptors()[0]?.schema?.name;
+            if (pooled !== undefined) this.occluderPools.add(pooled);
             const body = entry.get(ParticleBody);
             const poolKey = this.resources.poolKeyForResource(body);
             if (poolKey === undefined) continue;
@@ -894,8 +910,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     poolKey,
                     vertices: undefined,
                     scale: 1,
-                    material: entry.get(PointSpriteMaterial),
-                    marks: sphereMarks(entry.get(PointSpriteMaterial)),
+                    material,
+                    marks: sphereMarks(material),
                     anchor: [...ParticlePhysics.of(this.world).anchor, 0],
                     blockOffsetVec4: body.particleSchema.fields.has('block')
                         ? body.particleSchema.offsetOf('block') / 16
@@ -1070,7 +1086,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         // matriz dele). Sem registro de desenho: a cor do sprite como albedo.
         for (const b of this.sphereOf.values()) {
             if (!b.built && b.action !== 'build') continue;
-            const c = b.particles!.material.data.color;
+            const c = b.particles!.material.particleOccluder?.color ?? [1, 1, 1, 1];
             const world =
                 b.particles!.vertices === undefined
                     ? NONE.value
@@ -1505,7 +1521,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     posOffsetVec4: schema === undefined ? 0 : schema.offsetOf('pos') / 16,
                     blockOffsetVec4: p.blockOffsetVec4,
                     anchor: p.anchor,
-                    radius: p.material.data.radius / p.scale,
+                    radius: (p.material.particleOccluder?.radius ?? 0) / p.scale,
                     kind: KIND_SPHERES,
                     keyShift: 0,
                     leaves: b.leaves,

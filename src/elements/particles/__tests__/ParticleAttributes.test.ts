@@ -36,4 +36,26 @@ describe('os atributos do autor (spec 047, T018)', () => {
         expect(() => particleAttributes({ m: 'mat3x3f' as never })).toThrow(/tipo/);
         expect(() => particleAttributes({ _none: 'f32' })).toThrow(/nome/);
     });
+
+    it('o desenho (T035): sem cor, tamanho nem rotação, os valores de quem chama — o mesmo módulo, sem a arena', () => {
+        const none = particleAttributes().look;
+        expect(none.source).toContain('fn particle_look_color(slot: u32, color: vec4f) -> vec4f');
+        expect(none.source).not.toContain('particle_look[');
+        expect(none.requires ?? []).toHaveLength(0);
+        // Um layout sem nenhum dos três desenha como o sistema sem atributos.
+        expect(particleAttributes(['charge', 'temperature']).look).toBe(none);
+    });
+
+    it('o desenho (T035): os atributos que o layout tem são lidos da arena; os outros ficam com o valor de quem chama', () => {
+        const sized = particleAttributes(['size']).look;
+        expect(sized.source).toContain('let size = particle_look[slot].size;');
+        expect(sized.source).toContain('return select(radius, size, size > 0.0);');
+        expect(sized.source).toContain('return color;');
+        expect(sized.source).toContain('return 0.0;');
+        const all = particleAttributes(['color', 'size', 'rotation']).look;
+        expect(all.source).toContain('return particle_look[slot].color;');
+        expect(all.source).toContain('return particle_look[slot].rotation;');
+        expect(all).not.toBe(sized);
+        expect(particleAttributes(['color', 'size', 'rotation']).look).toBe(all);
+    });
 });

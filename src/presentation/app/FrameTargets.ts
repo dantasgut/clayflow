@@ -23,7 +23,20 @@ export interface FrameTargetsOptions {
      * as instâncias desenham — a mesma imagem, para conferir o descarte. Default ligado.
      */
     readonly culling?: boolean;
+    /**
+     * Quantas partículas de material transparente são ordenadas de trás para a frente por quadro (spec 047, T038), no
+     * máximo: os corpos entram na ordenação na ordem em que estão na cena enquanto cabem; os que passam são misturados
+     * pela média ponderada, que não depende de ordem. Default `PARTICLE_SORT_BUDGET`.
+     */
+    readonly particleSortBudget?: number;
 }
+
+/**
+ * O orçamento padrão da ordenação das partículas transparentes por quadro (spec 047, T038). Medido na T039 (o caso
+ * `ordenacao` do smoke `particleCost`, no M4): a ordenação custa ~0,8 ms fixos mais ~1,4 ns por partícula — 1 milhão
+ * em 2,2 ms (13 % do quadro de 60 Hz).
+ */
+export const PARTICLE_SORT_BUDGET = 1_048_576;
 
 /**
  * Dado dos `FrameTargets`, lido pelo desenho a cada quadro: o passe de profundidade e o descarte pela GPU (1 ligado, 0
@@ -32,6 +45,8 @@ export interface FrameTargetsOptions {
 export interface FrameTargetsData {
     depthPrepass: number;
     culling: number;
+    /** Partículas transparentes ordenadas por quadro, no máximo. */
+    particleSortBudget: number;
 }
 
 /** Formato da cor da cena (spec 011): ponto flutuante de 16 bits por canal — nada é cortado em [0, 1] antes da apresentação. */
@@ -75,6 +90,7 @@ export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
         this.data = {
             depthPrepass: options.depthPrepass === true ? 1 : 0,
             culling: options.culling === false ? 0 : 1,
+            particleSortBudget: options.particleSortBudget ?? PARTICLE_SORT_BUDGET,
         };
     }
 

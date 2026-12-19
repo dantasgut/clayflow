@@ -50,3 +50,45 @@ A compactação dos vivos lê a marca de cada slot da faixa — o trabalho que j
 (0,188 ms) — e ainda soma e escreve a lista; depois o passo roda sobre as vivas (com 50 %, 0,747 − 0,188 = 0,56 ms). Com
 50 % de ocupação ela custaria ao menos 0,19 + 0,56 = 0,75 ms, sem ganhar do disparo inteiro: o critério não é atendido e
 o disparo fica sobre a faixa.
+
+## T039 — a ordenação das partículas transparentes e a mistura ponderada (2026-12-17)
+
+A ordenação de trás para a frente (as chaves pela distância à câmera e o `RadixSort` da lista já recortada, seis
+passadas de 24 bits, num passe de compute só) num sistema de material transparente cheio (caso `ordenacao` do
+`particleCost`):
+
+| Partículas | Chaves e ordenação | Fração do quadro de 60 Hz | O estágio inteiro |
+| ---------- | ------------------ | ------------------------- | ----------------- |
+| 100 000    | 0,957 ms           | 5,74 %                    | 2,147 ms          |
+| 1 000 000  | 2,220 ms           | 13,32 %                   | 5,895 ms          |
+
+A reta pelos dois pontos: 0,82 ms fixos (as passadas, mesmo com pouca coisa) mais 1,40 ns por partícula. Com cada
+despacho no seu passe, os 100 mil custavam 1,19 ms; num passe só, 0,96 ms.
+
+A mistura ponderada independente de ordem contra a ordenada, na mesma cena e câmera (caso `ponderada` do
+`particleEffects`: dois cartões de opacidade 0,5 sobrepostos, a 0,4 m um do outro e a 3 m da câmera): a cor da
+sobreposição difere 4,9 % (5,2 % com 4 amostras por pixel) — a ponderada dá a mesma cor de frente e de trás, a ordenada
+deixa o da frente dominar. O limiar publicado no smoke é 10 %.
+
+Decisão pelo critério da tarefa: a diferença fica dentro do limiar, então a ponderada serve de caminho acima do
+orçamento; e o orçamento padrão (`PARTICLE_SORT_BUDGET`) é 1 048 576 partículas, cuja ordenação cabe no quadro (13 %).
+
+## T046 — 1 milhão de partículas de efeito com colisão e desenho (2026-12-18, SC-003)
+
+O caso `milhao` do `particleCost` (a medida de tempo dos estágios mora nesse smoke): um sistema de 1 000 000 de
+partículas vivas (uma fonte em cone, a gravidade), com colisão contra um chão e desenho em sprites com o recorte pela
+GPU, num canvas de 64 × 64.
+
+| Estágio          | Tempo de GPU | Fração do quadro de 60 Hz |
+| ---------------- | ------------ | ------------------------- |
+| `ParticleFlow`   | 5,228 ms     | 31,37 %                   |
+| `EmitterFlow`    | 1,402 ms     | 8,41 %                    |
+| `PostFlow`       | 0,563 ms     | 3,38 %                    |
+| `CameraFlow`     | 0,058 ms     | 0,35 %                    |
+| `LightStateFlow` | 0,028 ms     | 0,17 %                    |
+| `ForwardFlow`    | 0,027 ms     | 0,16 %                    |
+| **Soma**         | **7,306 ms** | **43,84 %**               |
+
+O critério (a soma dos estágios dentro do quadro de 60 Hz na máquina de referência) é atendido. A colisão medida é
+contra um plano (dentro do `EmitterFlow`: 1,40 ms, contra 1,22 ms do mesmo passo sem colisão na T014); a cena com muitos
+sólidos custa mais e não foi medida aqui.

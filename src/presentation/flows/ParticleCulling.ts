@@ -11,11 +11,18 @@ import type { WorkContext, WorkPart } from '../../scene/flows/FlowWork';
 import type { EntityId } from '../../scene/world/EntityId';
 import { Compaction } from '../../elements/gpu/compute/Compaction';
 import { CountToArgs } from '../../elements/gpu/compute/CountToArgs';
+import { RadixSort } from '../../elements/gpu/compute/RadixSort';
 import { wordBuffer } from '../../elements/gpu/compute/schemas';
 import { particlePoolResource } from '../../elements/material/renderResources';
 import { SET_COUNT_DRAW_OFFSET, SetCountSchema } from '../../scene/graph/SetCountSchema';
 import { HZB_HEIGHT, HZB_WIDTH, hzbLevels } from '../../elements/render/cullLayout';
-import { particleCull, particleCullResources } from './shaders';
+import type { WgslModule } from '../../scene/shaders/WgslModule';
+import {
+    particleCullOf,
+    particleCullResources,
+    particleDepthKeys,
+    particleSortResources,
+} from './shaders';
 
 /** Palavras do corpo (`pc_body`, ver `particle_cull.wgsl`). */
 const BODY_WORDS = 12;
@@ -25,6 +32,8 @@ const KEEP_ALL = 1;
 const HZB_VALID_BYTE = 9 * 4;
 /** Id da palavra 1 copiada para ela. */
 const ONE = 'particle_cull_one';
+/** Bits das chaves da ordenação de trás para a frente (`particle_depth_keys.wgsl`): seis passadas, sem cópia de volta. */
+const SORT_BITS = 24;
 
 /** O que o corpo desenhado passa ao descarte a cada quadro. */
 export interface CullBodyInput {
@@ -45,6 +54,20 @@ export interface CullBodyInput {
     readonly lifeFirst: number;
     /** O descarte ligado (`FrameTargets.culling`). */
     readonly enabled: boolean;
+    /** O módulo do desenho do layout dos atributos do corpo (o raio de cada partícula; spec 047, T035). */
+    readonly look: WgslModule;
+    /** O tamanho do material para o recorte (`ParticleDraw.bounds`: o sprite, o cartão). */
+    readonly bounds: WgslModule;
+    /**
+     * A lista sai ordenada de trás para a frente (spec 047, T038: o material transparente): as chaves pela distância à
+     * câmera e a ordenação estável (`RadixSort`) da lista já recortada.
+     */
+    readonly sorted: boolean;
+    /**
+     * Vértices (ou índices, no desenho indexado de uma malha por partícula; spec 047, T040) de uma instância: a
+     * contagem dos argumentos do desenho indireto. 6 no quadrado do sprite e do cartão.
+     */
+    readonly perInstance: number;
 }
 
 /** O estado de um corpo: a capacidade da lista, a compactação ligada aos buffers dela e as palavras escritas. */
@@ -57,6 +80,12 @@ interface BodyState {
     wordsKey: string;
     /** O lugar da conversão da contagem em argumentos (de argumentos fixos: `CountToArgs.prepareFixed`). */
     argsPlace: number | undefined;
+    /** A lista é ordenada de trás para a frente: as chaves, o kernel delas e a ordenação. */
+    sorted: boolean;
+    sort: RadixSort | undefined;
+    keysKernel: string | undefined;
+    /** O buffer das chaves a que a ordenação e o kernel estão ligados. */
+    keys: StorageBufferSpec | undefined;
 }
 
 /**
@@ -90,6 +119,7 @@ export class ParticleCulling implements WorkPart {
                 wordBuffer(`${p}:counter`, 16),
                 wordBuffer(`${p}:args`, SetCountSchema.stride, 'indirect'),
             );
+            if (s.sorted) out.push(wordBuffer(`${p}:keys`, s.capacity * 4));
         }
         return out;
     }
@@ -106,6 +136,7 @@ export class ParticleCulling implements WorkPart {
         for (const [entity, s] of this.states) {
             if (keep.has(entity)) continue;
             s.compaction?.destroy();
+            this.releaseSort(s);
             this.states.delete(entity);
             reshaped = true;
         }
@@ -120,14 +151,28 @@ export class ParticleCulling implements WorkPart {
                     boundKey: '',
                     wordsKey: '',
                     argsPlace: undefined,
+                    sorted: b.sorted,
+                    sort: undefined,
+                    keysKernel: undefined,
+                    keys: undefined,
                 };
                 this.states.set(b.entity, s);
             }
-            if (need > s.capacity) {
+            // A ordenação entrou ou saiu (outro material): os buffers do corpo são outros.
+            const resort = s.sorted !== b.sorted;
+            s.sorted = b.sorted;
+            if (need > s.capacity || resort) {
                 let n = Math.max(64, s.capacity);
                 while (n < need) n *= 2;
                 s.compaction?.destroy();
                 s.compaction = undefined;
+                this.releaseSort(s);
+                if (s.sorted)
+                    s.sort = new RadixSort(this.ctx, {
+                        discriminator: `particle_cull:${b.entity}:${this.serial}:sort`,
+                        capacity: n,
+                        withValues: true,
+                    });
                 s.capacity = n;
                 s.serial = this.serial++;
                 s.boundKey = '';
@@ -151,11 +196,13 @@ export class ParticleCulling implements WorkPart {
             const list = this.buffer(`${p}:list`);
             const counter = this.buffer(`${p}:counter`);
             const args = this.buffer(`${p}:args`);
+            const keys = s.sorted ? this.buffer(`${p}:keys`) : undefined;
             if (
                 body === undefined
                 || list === undefined
                 || counter === undefined
                 || args?.subkind !== 'indirect'
+                || (s.sorted && (keys === undefined || !this.sortAllocated(s)))
             ) {
                 unsettled = true;
                 continue;
@@ -180,15 +227,25 @@ export class ParticleCulling implements WorkPart {
                 this.ctx.resources.writeNow(this.ctx.work, `${p}:body`, data);
                 s.wordsKey = wordsKey;
             }
-            const boundKey = [b.pool, b.life, body, list, counter]
+            const boundKey = [
+                b.pool,
+                b.life,
+                body,
+                list,
+                counter,
+                b.look,
+                b.bounds,
+                ...(keys === undefined ? [] : [keys]),
+            ]
                 .map((o) => this.idOf(o))
+                .concat(b.perInstance)
                 .join(':');
             if (boundKey === s.boundKey && s.compaction !== undefined) continue;
             s.compaction?.destroy();
             const R = particleCullResources;
             s.compaction = new Compaction(this.ctx, {
                 discriminator: `${p}:${this.serial++}`,
-                predicate: particleCull,
+                predicate: particleCullOf(b.look, b.bounds),
                 capacity: s.capacity,
                 stable: true,
                 inputCapacity: s.capacity,
@@ -204,9 +261,27 @@ export class ParticleCulling implements WorkPart {
                 counts: args,
                 index: 0,
                 workgroupSize: WORKGROUP_SIZE.value,
-                perElement: 6,
+                perElement: b.perInstance,
                 instanced: true,
             });
+            if (s.sort !== undefined && keys !== undefined) {
+                s.keys = keys as StorageBufferSpec;
+                s.sort.prepare(s.keys, list as StorageBufferSpec, 1);
+                if (s.keysKernel !== undefined) this.ctx.work.pipelines.release(s.keysKernel);
+                const S = particleSortResources;
+                s.keysKernel = this.ctx.work.pipelines.kernel({
+                    discriminator: `${p}:depth_keys`,
+                    shader: particleDepthKeys,
+                    entryPoint: 'particle_depth_keys_main',
+                    bindings: new Map<BindingKey, BindingSource>([
+                        [particlePoolResource, b.pool],
+                        [R.body, body as BindingSource],
+                        [S.list, list as BindingSource],
+                        [S.count, counter as BindingSource],
+                        [S.keys, keys as BindingSource],
+                    ]),
+                });
+            }
             s.boundKey = boundKey;
             unsettled = true;
         }
@@ -251,14 +326,41 @@ export class ParticleCulling implements WorkPart {
         // no fluxo de comandos; senão 0 (só o tronco).
         if (hzb) frame.copy(one, body, 4, 0, HZB_VALID_BYTE);
         else frame.clear(body, HZB_VALID_BYTE, 4);
+        const n = Math.min(count, s.capacity);
         s.compaction!.record(frame, {
-            count: Math.min(count, s.capacity),
+            count: n,
             out: list as StorageBufferSpec,
             counter: counter as StorageBufferSpec,
         });
         // O contador da compactação (aceitos) é a contagem do registro `SetCount`; os argumentos saem dela na GPU.
         frame.copy(counter, args, 4);
         this.toArgs.recordFixed(frame, s.argsPlace);
+        if (s.sorted) {
+            // De trás para a frente (spec 047, T038): as chaves de cada entrada da lista e a ordenação estável dela.
+            const keys = s.keys;
+            const kernel = s.keysKernel;
+            if (
+                keys === undefined
+                || s.sort?.ready !== true
+                || kernel === undefined
+                || this.ctx.work.pipelines.compute(kernel) === undefined
+            )
+                return undefined;
+            if (n === 0) return args;
+            // Num passe só (as chaves e as seis passadas da ordenação): cada fronteira de passe custa, e são dezenas.
+            const sort = s.sort;
+            frame.compute('ParticleCulling.sort', (pass) => {
+                this.ctx.work.pipelines.use(pass.bind, kernel);
+                pass.dispatch.invocations(n, WORKGROUP_SIZE.value);
+                sort.record(frame, {
+                    keys,
+                    values: list as StorageBufferSpec,
+                    count: n,
+                    bits: SORT_BITS,
+                    pass,
+                });
+            });
+        }
         return args;
     }
 
@@ -267,9 +369,26 @@ export class ParticleCulling implements WorkPart {
 
     /** Solta as compactações e a conversão (no descarte do Flow). */
     destroy(): void {
-        for (const s of this.states.values()) s.compaction?.destroy();
+        for (const s of this.states.values()) {
+            s.compaction?.destroy();
+            this.releaseSort(s);
+        }
         this.states.clear();
         this.toArgs.destroy();
+    }
+
+    /** Solta a ordenação e o kernel das chaves do corpo. */
+    private releaseSort(s: BodyState): void {
+        s.sort?.destroy();
+        s.sort = undefined;
+        if (s.keysKernel !== undefined) this.ctx.work.pipelines.release(s.keysKernel);
+        s.keysKernel = undefined;
+        s.keys = undefined;
+    }
+
+    /** Os temporários da ordenação do corpo já foram alocados pela C2 (ela os aloca depois do pedido). */
+    private sortAllocated(s: BodyState): boolean {
+        return s.sort?.allocated === true;
     }
 
     private prefix(entity: EntityId, s: BodyState): string {

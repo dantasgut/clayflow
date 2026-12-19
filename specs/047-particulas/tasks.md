@@ -197,39 +197,89 @@ luz e a sombra da cena.
 
 **Independent Test**: o smoke `particleEffects` (parte 2); 1 milhão de partículas no orçamento do quadro (SC-003).
 
-- [ ] T035 [US2] Cor, tamanho e rotação por partícula lidos dos atributos em `src/presentation/flows/ParticleFlow.ts`,
+- [x] T035 [US2] Cor, tamanho e rotação por partícula lidos dos atributos em `src/presentation/flows/ParticleFlow.ts`,
       `src/elements/gpu/wgsl/particle_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` (o raio do recorte
       pelo tamanho); `src/presentation/flows/ParticleCulling.ts` e `renderSchemas.ts` ajustados
-- [ ] T036 [US2] As partículas do emissor passam a ser desenhadas pelo `ParticleFlow` (recorte por partícula, desenho
+      Feito: conferido na GPU em 2026-12-17 (`particleEffects` e `particles` passam); a rotação é lida pelo cartão
+      (T037: o caso `cartao`, o cartão girado de 90°)
+- [x] T036 [US2] As partículas do emissor passam a ser desenhadas pelo `ParticleFlow` (recorte por partícula, desenho
       indireto), não mais como nuvem de pontos inteira no `src/presentation/flows/ForwardFlow.ts`
-- [ ] T037 [P] [US2] O material de cartão voltado à câmera, com textura ou grafo de material:
+      Feito: já valia desde a fase A (T006: o emissor cria o `ParticleSystem` dele na mesma entidade, e o sistema é um
+      corpo de partículas do `ParticleFlow`); conferido no código (nenhum desenho do emissor no `ForwardFlow`) e
+      travado por teste de unidade em `ParticleFlow.test.ts`
+- [x] T037 [P] [US2] O material de cartão voltado à câmera, com textura ou grafo de material:
       `src/elements/material/ParticleBillboardMaterial.ts`, `ParticleBillboardMaterialSchema.ts`,
       `src/elements/gpu/wgsl/particle_billboard.wgsl`; registro em `src/elements/material/shaders.ts` e `index.ts`
-- [ ] T038 [US2] A transparência: `src/elements/material/ParticleTransparentMaterial.ts`; mistura de trás para a frente
+      Feito: o material diz ao `ParticleFlow` como o corpo é desenhado (`Material.particleDraw`: o shader, o pool e o
+      tamanho para o recorte), e o estágio deixou de conhecer o tipo do material; a `MaterialFunction` da entidade entra
+      no cartão pelo adaptador do forward (a textura é o nó de imagem do grafo). Caso `cartao` do `particleEffects`:
+      deitado 83 × 42 px, girado 42 × 84 px, xadrez do grafo 42 × 42 px com as casas recortadas
+- [x] T038 [US2] A transparência: `src/elements/material/ParticleTransparentMaterial.ts`; mistura de trás para a frente
       com a lista já recortada ordenada por `src/elements/gpu/compute/RadixSort.ts`, com orçamento de partículas
       ordenadas por quadro; acima do orçamento, mistura ponderada independente de ordem
-- [ ] T039 [GPU] Medida (R7): a mistura ponderada contra a ordenada, na mesma cena e câmera do `particleEffects`.
+      Feito: o material transparente é o cartão misturado pela opacidade, depois dos opacos, sem profundidade nem
+      movimento; as chaves pela distância e a ordenação da lista recortada num passe de compute só; o orçamento em
+      `FrameTargets.particleSortBudget` (os corpos entram na ordem da cena enquanto cabem, pela capacidade); os que
+      passam vão a dois alvos do trabalho do estágio (acúmulo e transmitância, com as amostras da cena) e à
+      composição sobre a cor. Casos `transparencia` e `ponderada` do `particleEffects`
+- [x] T039 [GPU] Medida (R7): a mistura ponderada contra a ordenada, na mesma cena e câmera do `particleEffects`.
       Critério: a ponderada só serve de caminho acima do orçamento se a diferença de imagem ficar dentro do limiar
       publicado no smoke; senão o orçamento da ordenação sobe até caber no quadro e o excesso é avisado. Registrar o
       tempo da ordenação por 100 mil e por 1 milhão de partículas
-- [ ] T040 [P] [US2] A malha instanciada: `src/elements/material/ParticleMeshMaterial.ts`; a lista recortada do
+      Feito (`baseline.md`, T039): a diferença é 4,9 % (limiar 10 %): a ponderada fica como caminho acima do
+      orçamento; a ordenação custa 0,96 ms com 100 mil e 2,22 ms com 1 milhão (13 % do quadro), e o orçamento padrão
+      é 1 048 576
+- [x] T040 [P] [US2] A malha instanciada: `src/elements/material/ParticleMeshMaterial.ts`; a lista recortada do
       `ParticleFlow` como lista de instâncias do desenho por lotes (`src/presentation/flows/DrawCulling.ts`,
       `src/elements/render/Renderer.ts`)
-- [ ] T041 [US2] O rastro: `src/elements/material/ParticleTrailMaterial.ts`; o histórico de posições por partícula no
+      Feito, com um desvio do texto: a lista recortada é a lista de instâncias de um desenho indexado indireto gravado
+      pelo próprio `ParticleFlow` (os buffers de vértice e de índice da geometria do material, os índices dela por
+      instância nos argumentos que a GPU monta), e não pelo `DrawCulling` — levantado no código: a lista de instâncias
+      do desenho por lotes é de registros `Renderable` (uma entidade com geometria, material e transformação por
+      instância) e a contagem dela nunca vem de fora; o `Renderer.ts` só guarda os perfis de qualidade. O mecanismo é
+      o mesmo (desenho indireto sobre a lista montada na GPU), sem estrutura paralela. Caso `malhaInstanciada` do
+      `particleEffects`: o cubo de frente com 37 px (esperado 36,1), o girado de 45° com 45 px (esperado 43,7), a
+      face de frente para a luz mais clara. A ordem do quadro ganhou a dependência `SurfaceFlow → ParticleFlow` pelos
+      índices das geometrias (a referência `frame-graph-diagnosis.json` regravada: só essa linha)
+- [x] T041 [US2] O rastro: `src/elements/material/ParticleTrailMaterial.ts`; o histórico de posições por partícula no
       canal temporal (`src/scene/systems/TemporalChannel.ts`); a fita em `src/elements/gpu/wgsl/particle_trail.wgsl`,
       sem quebras na travessia de bloco e no nascimento
-- [ ] T042 [US2] Luz e sombra da cena nos quatro materiais novos: a presença nos mapas de sombra
+      Feito: o histórico é uma série de duas fatias no trabalho do `ParticleFlow` (`ParticleTrails`: por partícula o
+      bloco, o relógio e os pontos), a fatia de cada quadro sai da anterior num kernel — um ponto novo a cada
+      duração ÷ (pontos − 1) de tempo simulado, os pontos levados ao bloco novo na travessia, tudo na posição de agora
+      no nascimento e quando a fatia anterior não vale; cada fatia tem o seu par de pipelines do desenho. Caso `rastro`
+      do `particleEffects`, na origem e atravessando a fronteira de bloco a 10⁷ m, com a partícula que morre e
+      renasce no mesmo slot: a cabeça a 1 px, a fita com 50 px (esperado 51,5), 10 px na cabeça e 2 na ponta
+- [x] T042 [US2] Luz e sombra da cena nos quatro materiais novos: a presença nos mapas de sombra
       (`src/presentation/flows/ShadowFlow.ts`) e na estrutura de raios (`src/elements/raytrace/RaySceneFlow.ts`)
-- [ ] T043 [P] Testes de unidade: `src/presentation/flows/__tests__/ParticleFlow.test.ts` e `bindingCounts.test.ts`
+      Feito: os quatro são iluminados pelo ponto de cena `scene_lighting` nos shaders deles; nas páginas de sombra e
+      na estrutura de raios cada partícula entra como uma esfera dada pelo material (`Material.particleOccluder`: o
+      sprite, a esfera de mesma área do cartão, a que envolve a malha, a cabeça do rastro; o transparente fica fora,
+      e ele e o rastro não projetam por padrão) — os dois estágios deixaram de conhecer o `PointSpriteMaterial` para
+      os corpos. Limite registrado: a sombra é a da esfera, não a do recorte do cartão nem a da malha, e usa o raio
+      do material (não o atributo `size` de cada partícula), como já era no sprite. Defeito antigo corrigido no
+      caminho: a lista de pares (sprite, página) da sombra era dimensionada pela média por ponto, e dois sistemas de
+      uma partícula grande cada deixavam o segundo sem sombra (piso de 4096 entradas). Conferido na GPU pelo caso
+      `sombra` (sombras); nos raios, o caminho é o mesmo das esferas do sprite (o `rayScene` passa sem mudança) e não
+      há caso novo de imagem
+- [x] T043 [P] Testes de unidade: `src/presentation/flows/__tests__/ParticleFlow.test.ts` e `bindingCounts.test.ts`
       ajustados; os esquemas dos quatro materiais em `src/elements/material/__tests__/`
-- [ ] T044 [US2] Os casos da parte 2 no `src/__smokes__/particleEffects.ts`: cor e tamanho pela idade, cartão,
+      Feito: seis casos novos no `ParticleFlow.test.ts` (cartão, transparente, ponderada, malha, rastro) e os
+      materiais em `ParticleBillboardMaterial.test.ts` e `particleMaterials.test.ts`; o `bindingCounts.test.ts` passa
+      sem ajuste (nenhum estágio padrão ganhou ligação)
+- [x] T044 [US2] Os casos da parte 2 no `src/__smokes__/particleEffects.ts`: cor e tamanho pela idade, cartão,
       transparência vista de dois ângulos opostos, malha instanciada, rastro com a partícula em movimento, sombra das
       partículas no chão
-- [ ] T045 [GPU] [US2] Rodar `particleEffects` (parte 2) e `particles`
-- [ ] T046 [GPU] [US2] Medida (SC-003): o caso `milhao` do `particleEffects` — 1 milhão de partículas de efeito com
+      Feito: os casos `idade`, `cartao`, `transparencia`, `ponderada`, `malhaInstanciada`, `rastro` e `sombra`
+- [x] T045 [GPU] [US2] Rodar `particleEffects` (parte 2) e `particles`
+      Feito em 2026-12-18: `particleEffects` (22,8 s) e `particles` (6,3 s) passam; também `rayScene` e `pointCloud`
+- [x] T046 [GPU] [US2] Medida (SC-003): o caso `milhao` do `particleEffects` — 1 milhão de partículas de efeito com
       colisão e desenho. Critério: a soma dos estágios dentro do quadro de 60 Hz na máquina de referência, cada
       estágio publicado como fração do quadro em `baseline.md` — **depende da fase C da 046**
-- [ ] T047 Ponto de controle da fase C em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito (a 046 está integrada): o caso `milhao` ficou no `particleCost`, onde mora a medida de tempo por estágio —
+      a soma é 7,31 ms (43,8 % do quadro): `ParticleFlow` 5,23 ms, `EmitterFlow` 1,40 ms (`baseline.md`, T046). A
+      colisão medida é contra um plano
+- [x] T047 Ponto de controle da fase C em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 

@@ -154,6 +154,8 @@ interface ClusterPlan {
 const SPRITE_ENTRY_WORDS = 5;
 const SPRITE_ENTRIES_PER_POINT = 8;
 const SPRITE_LIST_MAX = 1 << 19;
+/** O piso da lista de pares (sprite, página): o que poucos sprites grandes ocupam (vários níveis e páginas cada). */
+const SPRITE_LIST_MIN = 4096;
 
 /**
  * Uma fonte de sprites que projetam: os pontos (o buffer, o primeiro registro, quantos, o passo e a posição em
@@ -491,7 +493,8 @@ function slotsOf(world: World, work: ShadowWork): ShadowSlots {
         atlas: slot.channel(LightViewAtlas.schema, 'atlas'),
         rects: slot.channel(ShadowWork.schema, RECTS, { optional: true }),
         clusterBoxes: slot.channel(ShadowWork.schema, CLUSTER_BOXES, { optional: true }),
-        sprites: slot.entities({ all: [ParticleBody, PointSpriteMaterial] }),
+        // Os corpos de partículas com material (os que têm a esfera de sombra: `Material.particleOccluder`).
+        sprites: slot.entities({ all: [ParticleBody, Material] }),
     };
 }
 
@@ -678,6 +681,8 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
      * a mantém marcada até ficar.
      */
     private sceneDirty = true;
+    /** Os pools dos materiais com esfera de sombra vistos nos corpos (um material deles enviado muda o raio). */
+    private readonly occluderPools = new Set<string>();
     /** Os parâmetros esperam escrita: a cena refeita, o recomeço atendido ou a continuidade das séries mudada. */
     private paramsDirty = true;
     /** As vistas vivas com o referencial alocado e os slots delas (da última vez que a cena foi refeita). */
@@ -771,6 +776,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 if (
                     e.schema.name === ShadowMap.schema.name
                     || e.schema.name === PointSpriteMaterial.schema.name
+                    || this.occluderPools.has(e.schema.name)
                 )
                     this.sceneDirty = true;
             }),
@@ -779,7 +785,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 if (
                     r instanceof LightViewAtlas
                     || r instanceof Geometry
-                    || r instanceof PointSpriteMaterial
+                    || (r instanceof Material && r.particleOccluder !== undefined)
                     || r instanceof ParticleBody
                 )
                     this.sceneDirty = true;
@@ -1171,7 +1177,12 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             clusters,
             {
                 sprites: sprites.length,
-                spriteList: Math.min(SPRITE_LIST_MAX, points * SPRITE_ENTRIES_PER_POINT),
+                // Com piso: poucos sprites grandes ocupam, cada um, várias páginas em vários níveis — pela média por
+                // ponto a lista de dois sistemas de uma partícula enchia com o primeiro e o segundo ficava sem sombra.
+                spriteList: Math.min(
+                    SPRITE_LIST_MAX,
+                    Math.max(SPRITE_LIST_MIN, points * SPRITE_ENTRIES_PER_POINT),
+                ),
             },
             { pagesPerLevel, atlasPages, views: views.viewSpan },
         );
@@ -1801,8 +1812,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
 
     /**
      * As fontes de sprites que projetam: cada instância de um grupo de vértices como sprites (a matriz de mundo dela; a
-     * geometria escrita pela GPU se move sozinha) e cada corpo de partículas com `PointSpriteMaterial` que projeta (o
-     * trecho do corpo no pool; sempre em movimento). O raio é o do material.
+     * geometria escrita pela GPU se move sozinha) e cada corpo de partículas cujo material projeta e tem a esfera de
+     * sombra (`Material.particleOccluder`: o sprite, o cartão, a malha por partícula; o trecho do corpo no pool, sempre
+     * em movimento). O raio é o da esfera do material.
      */
     private collectSprites(ctx: Ctx): SpriteSource[] {
         const out: SpriteSource[] = [];
@@ -1838,7 +1850,12 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         for (const entry of s.sprites.entries) {
             // O corpo com geometria (a superfície de um corpo mole) é desenhado como malha.
             if (entry.resources.some((r) => r instanceof Geometry)) continue;
-            const material = entry.get(PointSpriteMaterial);
+            // A esfera de cada partícula pelo material (o sprite, o cartão, a malha, a cabeça do rastro; spec 047, T042).
+            const material = entry.get(Material);
+            const occluder = material.particleOccluder;
+            if (occluder === undefined) continue;
+            const pooled = material.getDescriptors()[0]?.schema?.name;
+            if (pooled !== undefined) this.occluderPools.add(pooled);
             if (!material.castsShadow) continue;
             const body = entry.get(ParticleBody);
             const poolKey = this.resources.poolKeyForResource(body);
@@ -1853,7 +1870,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 posOffsetWords: schema.offsetOf('pos') / 4,
                 instance: NONE.value,
                 dynamic: true,
-                radius: material.data.radius,
+                radius: occluder.radius,
             });
         }
         return out;
