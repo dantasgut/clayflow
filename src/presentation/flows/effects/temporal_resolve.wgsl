@@ -11,7 +11,8 @@
 // histórico tem. Parado, a luz direta que chega ao ponto (o alvo da luz da cena: a radiância sobre a refletância, sem a
 // textura) comparada à do quadro anterior separa a mudança de iluminação — a sombra ou a luz que passa sobre a superfície
 // parada — do detalhe menor que o pixel: o histórico é reiluminado pela razão da luz total e tratado como em movimento
-// (no fundo, cuja luz é a radiância dele, só reiluminado).
+// (no fundo, cuja luz é a radiância dele, só reiluminado). Onde a luz direta é suave em volta do pixel, a acumulada segue
+// a do centro dele quadro a quadro (a luz que muda devagar não fica para trás).
 // A máscara reativa (`taa_reactive`, no modo temporal) marca onde o que o pixel mostra mudou sem que o vetor de movimento
 // o leve até lá: acima de ¾ (o conteúdo visto pelo vidro, cuja imagem a lente desloca e inverte; o fundo que o disco do
 // sol acabou de deixar, spec 041) o histórico recomeça; entre ¼ e ¾ (o disco do sol de agora) ele é tratado como em movimento — recortado pela caixa da
@@ -39,6 +40,16 @@ const TAA_MIN_ALPHA_MOVING: f32 = 0.25;
  */
 const TAA_MIN_ALPHA_LIT: f32 = 0.125;
 const TAA_GAMMA_LIT: f32 = 1.5;
+/**
+ * Onde só a luz mudou e o conteúdo é suave (o desvio-padrão do brilho na vizinhança 3 × 3 abaixo de
+ * `TAA_LIT_CONTRAST_LOW` do brilho médio; inteiro até `TAA_LIT_CONTRAST_HIGH`, as facetas com faíscas): não há detalhe
+ * menor que o pixel a integrar, e o quadro novo entra com este peso — a penumbra que anda vista pelo vidro ficava ~2
+ * quadros atrás com o peso das faíscas. Medido no `lights-turning-glass` (2026-12-19): o quadrante da sombra que sai,
+ * de 4,1–5,3 % para 2,5–2,6 % contra a cena parada; com 0,25 no lugar de 0,5, 3,5 %; com a faixa em 0,25–0,75, 3,3 %.
+ */
+const TAA_MIN_ALPHA_LIT_SMOOTH: f32 = 0.5;
+const TAA_LIT_CONTRAST_LOW: f32 = 0.5;
+const TAA_LIT_CONTRAST_HIGH: f32 = 1.0;
 /** Largura da caixa da variância (desvios-padrão) com o ponto em movimento na tela. */
 const TAA_GAMMA_MOVING: f32 = 1.0;
 /**
@@ -63,6 +74,27 @@ const TAA_LIGHT_CHANGE: f32 = 0.1;
  * reiluminado continuamente até a borda da faixa.
  */
 const TAA_LIGHT_TOLERANCE: f32 = 0.02;
+/**
+ * A luz direta é suave em volta do pixel quando a média de cada par de vizinhos opostos difere da do centro em menos
+ * que `TAA_LIGHT_BEND_LOW` dela (nada a partir de `TAA_LIGHT_BEND_HIGH`): um gradiente, sem borda de sombra nem detalhe
+ * menor que o pixel (e a rampa não é íngreme, `TAA_LIGHT_SLOPE_LOW`). Ali a luz direta acumulada segue a do centro do pixel — a da amostra levada de volta pelo
+ * gradiente —, e não só até a borda da faixa da vizinhança: sob uma luz pontual a faixa 3 × 3 já tem ±1–2 % só do
+ * gradiente, e com a folga a luz acumulada ficava até 4 % atrás da luz que muda devagar (o chão sob a lâmpada que gira
+ * 2,5–3 % mais claro que parado, `lights-turning-glass`; agora 0,1 %).
+ */
+const TAA_LIGHT_BEND_LOW: f32 = 0.005;
+const TAA_LIGHT_BEND_HIGH: f32 = 0.02;
+/**
+ * E a rampa da luz direta não é íngreme: a soma dos gradientes por pixel abaixo desta fração dela (nada a partir da
+ * segunda). O gradiente de uma luz pontual sobre o chão fica em 1–3 % por pixel; a penumbra de uma sombra, em 10–50 %.
+ */
+const TAA_LIGHT_SLOPE_LOW: f32 = 0.05;
+const TAA_LIGHT_SLOPE_HIGH: f32 = 0.1;
+/**
+ * Diferença mínima (fração) entre a luz direta acumulada e a do centro para segui-la: abaixo de alguns passos da
+ * precisão de 16 bits em que a luz acumulada é guardada, somar a diferença só acumularia o erro do arredondamento.
+ */
+const TAA_LIGHT_STEP: f32 = 1.0 / 512.0;
 /** Quadros máximos do histórico no modo de acumulação. */
 const TAA_MAX_FRAMES: f32 = 4096.0;
 
@@ -74,6 +106,15 @@ const TAA_MAX_FRAMES: f32 = 4096.0;
 fn taa_finite(c: vec3f) -> vec3f {
     let bits = bitcast<vec3u>(c) & vec3u(0x7FFFFFFFu);
     return select(c, vec3f(0.0), bits >= vec3u(0x7F800000u));
+}
+
+/**
+ * `v` arredondado para o valor de 16 bits mais próximo (10 bits de fração, na faixa normal do meio-float): a luz
+ * acumulada é guardada em 16 bits, e a conversão da GPU pode truncar — com a média de peso pequeno, o valor guardado
+ * descia um passo a cada quadro em que a amostra vinha abaixo dele e nunca subia.
+ */
+fn taa_half_nearest(v: vec2f) -> vec2f {
+    return bitcast<vec2f>((bitcast<vec2u>(max(v, vec2f(0.0))) + vec2u(0x1000u)) & vec2u(0xFFFFE000u));
 }
 
 /** Histórico em `uv` por Catmull–Rom com 5 leituras bilineares (Jimenez 2016). */
@@ -300,6 +341,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     var wsum = 0.0;
     var light_lo = light;
     var light_hi = light;
+    var direct_near: array<f32, 9>;
     // O movimento na tela, agora ou no quadro anterior (sem a marca reativa nem a mudança de luz).
     let travelling = max(moving, prev_moving);
     for (var dy = -1; dy <= 1; dy++) {
@@ -311,6 +353,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
             // outra, e a luz acumulada é a mistura das duas.
             light_lo = min(light_lo, lq);
             light_hi = max(light_hi, lq);
+            direct_near[(dy + 1) * 3 + dx + 1] = lq.r;
             // Só em movimento a reconstrução vale: parado, sem as leituras da profundidade.
             let c = ycocg(rgb);
             m1 += c;
@@ -348,7 +391,25 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let beyond = max(prev_light.r - light_hi.r, light_lo.r - prev_light.r) / max(max(light_hi.r, prev_light.r), 1e-4);
     let relit = select(0.0, smoothstep(TAA_LIGHT_CHANGE, 2.0 * TAA_LIGHT_CHANGE, beyond), frames > 0.0);
     let background = depth <= 0.0;
-    let kept = clamp(prev_light, light_lo * (1.0 - TAA_LIGHT_TOLERANCE), light_hi * (1.0 + TAA_LIGHT_TOLERANCE));
+    let kept_lo = light_lo * (1.0 - TAA_LIGHT_TOLERANCE);
+    let kept_hi = light_hi * (1.0 + TAA_LIGHT_TOLERANCE);
+    // A luz direta (sem o ruído da rebatida): onde ela é suave em volta, a acumulada segue a do centro do pixel; onde
+    // não é (a borda de uma sombra, um detalhe menor que o pixel), fica dentro da faixa da vizinhança, como antes. A
+    // total leva a mesma diferença da direta (a rebatida acumulada fica), dentro da faixa dela.
+    let bend = max(
+        max(abs(0.5 * (direct_near[3] + direct_near[5]) - light.r), abs(0.5 * (direct_near[1] + direct_near[7]) - light.r)),
+        max(abs(0.5 * (direct_near[0] + direct_near[8]) - light.r), abs(0.5 * (direct_near[2] + direct_near[6]) - light.r)),
+    );
+    let slope = 0.5 * vec2f(direct_near[5] - direct_near[3], direct_near[7] - direct_near[1]);
+    // Suave: sem curvatura e sem rampa íngreme (a penumbra de uma sombra, linear no meio dela, tem a estrutura do mapa
+    // de sombra abaixo do pixel — a do centro estimada pelo gradiente tremia ali, `shadowEdge` do `antialiasing`).
+    let steep = (abs(slope.x) + abs(slope.y)) / max(light.r, 1e-4);
+    let smooth_direct = select(0.0, (1.0 - smoothstep(TAA_LIGHT_BEND_LOW, TAA_LIGHT_BEND_HIGH, bend / max(light.r, 1e-4)))
+        * (1.0 - smoothstep(TAA_LIGHT_SLOPE_LOW, TAA_LIGHT_SLOPE_HIGH, steep)), light.r > 1e-4);
+    let centered = max(light.r + dot(slope, cam.jitter.zw), 0.0);
+    let follows = abs(centered - prev_light.r) > TAA_LIGHT_STEP * max(centered, prev_light.r);
+    let kept_direct = mix(clamp(prev_light.r, kept_lo.r, kept_hi.r), select(prev_light.r, centered, follows), smooth_direct);
+    let kept = vec2f(kept_direct, clamp(prev_light.g + (kept_direct - prev_light.r), kept_lo.g, kept_hi.g));
     // A luz acumulada depois da reiluminação (direta, total).
     let relight_to = select(mix(kept, light, relit), vec2f(kept.r), background);
     // A razão contínua só com luz acumulada mensurável (a de um ponto sem luz, ~0, não diz quanto a luz mudou: dividir pelo
@@ -374,11 +435,14 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let scale = max(abs(d) / extent, vec3f(1.0));
     let clipped = mix(relighted, ycocg_inverse(mean + d / max(scale.x, max(scale.y, scale.z))), stirred);
     // Média exponencial na radiância linear (sem peso por luminância: a média fica sem viés).
-    let alpha = max(1.0 / (frames + 1.0), select(mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred), TAA_MIN_ALPHA_LIT, lit_only));
+    // Onde só a luz mudou, o conteúdo suave segue depressa; o de muito contraste (as faíscas) guarda os ~8 quadros.
+    let contrast = sigma.x / max(mean.x, 1e-4);
+    let alpha_lit = mix(TAA_MIN_ALPHA_LIT_SMOOTH, TAA_MIN_ALPHA_LIT, smoothstep(TAA_LIT_CONTRAST_LOW, TAA_LIT_CONTRAST_HIGH, contrast));
+    let alpha = max(1.0 / (frames + 1.0), select(mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred), alpha_lit, lit_only));
     out.color = vec4f(taa_finite(select(reconstructed, mix(clipped, reconstructed, alpha), frames > 0.0)), 1.0);
     out.state.z = min(frames + 1.0, TAA_MAX_FRAMES);
     // A luz acumulada como a cor: reiluminada, ela é a de agora.
-    out.light = select(light, mix(relight_to, light, alpha), frames > 0.0);
+    out.light = taa_half_nearest(select(light, mix(relight_to, light, alpha), frames > 0.0));
     return out;
 }
 
