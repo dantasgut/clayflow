@@ -1,114 +1,35 @@
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
-import { FieldType } from '../../../scene/descriptors/FieldType';
-import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import type {
     AttributeLayout,
     AttributeSpec,
     AttributeType,
 } from '../../../scene/graph/AttributeLayout';
 import { SET_GROUP } from '../../../scene/graph/GraphFlow';
-import { defineSetNode, setPointInput, type SetNodeDefinition } from '../../../scene/graph/SetNode';
+import { defineSetNode, type SetNodeDefinition } from '../../../scene/graph/SetNode';
 import { bindPoints, type BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
+import { type WgslResource } from '../../../scene/shaders/WgslResource';
 import { Compaction } from '../../gpu/compute/Compaction';
 import { CountToArgs } from '../../gpu/compute/CountToArgs';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
 import { setCount } from '../../gpu/compute/shaders';
-import keepSource from '../../gpu/wgsl/nodes/set/set_instance_keep.wgsl?raw';
-import onPointsSource from '../../gpu/wgsl/nodes/set/set_instance_on_points.wgsl?raw';
-import { elementFieldTarget } from './attributes';
-import { attributeBuffer, attributesLoad, withAttributes } from './attributeShaders';
-import {
-    INSTANCES,
-    POINTS,
-    SetAcceptedParamsSchema,
-    SetInstanceSchema,
-    SetPointSchema,
-} from './schemas';
+import { attributeBuffer, withAttributes } from './attributeShaders';
+import { INSTANCES, POINTS, SetAcceptedParamsSchema, SetInstanceSchema } from './schemas';
 import { setAccepted, setCommon, setResources as R } from './shaders';
+import {
+    InstanceParamsSchema,
+    I,
+    PIECE,
+    ROTATION,
+    SCALE,
+    SELECTION,
+    keepPredicate,
+    onPoints,
+} from './ops/shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
 // As cópias de um grafo de geometria (spec 049, US3): uma cópia de uma peça em cada ponto, com a peça, a rotação e a
 // escala por regra. As cópias são um conjunto próprio (`INSTANCES`), com atributos por cópia.
-
-/** Parâmetros de `set.instanceOnPoints`: o registro de contagem das cópias e se a cópia se alinha à normal. */
-export const InstanceParamsSchema = new StructSchema(
-    'InstanceParams',
-    { instances_slot: FieldType.u32, align: FieldType.u32 },
-    { addressSpace: 'uniform' },
-);
-
-const instanceParams = wgslResource({
-    name: 'instance_params',
-    binding: { uniform: true },
-    type: { schema: InstanceParamsSchema },
-    frequency: 'stage',
-    provider: 'private',
-});
-const instanceList = wgslResource({
-    name: 'instance_list',
-    binding: { storage: 'read' },
-    type: { wgsl: 'u32', array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
-const I = {
-    params: instanceParams,
-    list: instanceList,
-    instancesIn: R.instancesIn,
-    instancesOut: R.instancesOut,
-};
-
-const ARGS = 'position: vec3f, normal: vec3f, uv: vec2f, index: u32';
-
-/** Uma entrada de regra de `set.instanceOnPoints`: o ponto vinculável (pronto com o valor padrão) e o alvo do grafo. */
-function rule(name: string, returns: string, ready: string, what: string) {
-    const fn = `instance_${name}`;
-    const at: BindablePoint = Object.freeze({
-        name: fn,
-        ready: wgslModule({
-            name: `${fn}_ready`,
-            source: `// A regra pronta de \`${name}\` do nó \`set.instanceOnPoints\` (spec 049): ${what}.\nfn ${fn}(${ARGS}) -> ${returns} {\n    return ${ready};\n}`,
-        }),
-    });
-    const target = elementFieldTarget(
-        `set.instanceOnPoints.${name}`,
-        `${fn}_graph`,
-        `Instance${name[0]!.toUpperCase()}${name.slice(1)}Params`,
-        returns,
-    );
-    return { at, input: setPointInput(target, at, fn) };
-}
-
-const PIECE = rule('piece', 'f32', '0.0', 'a primeira peça');
-const ROTATION = rule('rotation', 'vec3f', 'vec3f(0.0)', 'sem giro');
-const SCALE = rule('scale', 'vec3f', 'vec3f(1.0)', 'o tamanho da peça');
-const SELECTION = rule('selection', 'f32', '1.0', 'todos os pontos (verdadeiro acima de 0,5)');
-
-const keepPredicate = wgslModule({
-    name: 'set_instance_keep',
-    source: keepSource,
-    requires: [R.pointsIn, attributesLoad.point.ready, SELECTION.at.ready],
-    structs: [SetPointSchema],
-});
-const onPoints = wgslModule({
-    name: 'set_instance_on_points',
-    source: onPointsSource,
-    requires: [
-        setCommon,
-        setCount,
-        I.params,
-        R.pointsIn,
-        I.list,
-        I.instancesOut,
-        attributesLoad.point.ready,
-        PIECE.at.ready,
-        ROTATION.at.ready,
-        SCALE.at.ready,
-    ],
-    structs: [InstanceParamsSchema, SetPointSchema, SetInstanceSchema],
-});
 
 /** Um atributo por ponto que as cópias levam com o mesmo nome, por cópia. */
 export interface CarriedAttribute {

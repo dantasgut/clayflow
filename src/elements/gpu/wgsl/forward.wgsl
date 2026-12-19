@@ -34,6 +34,9 @@ struct VsOut {
     @location(10) motion_current: vec4<f32>,
     // A posição no objeto (spec 011): a coordenada dos padrões maciços.
     @location(11) object_position: vec3<f32>,
+    // Os atributos por vértice da geometria de um grafo (spec 049): oito números interpolados.
+    @location(12) attributes0: vec4<f32>,
+    @location(13) attributes1: vec4<f32>,
 }
 
 @vertex
@@ -68,6 +71,11 @@ fn vs_main(
         out.curvature = d.curvature;
         let dir = mat3x3<f32>(w.world[0].xyz, w.world[1].xyz, w.world[2].xyz) * d.principal.xyz;
         out.principal = select(vec3<f32>(0.0), normalize(dir), d.principal.w > 0.0 && dot(dir, dir) > 0.0);
+    }
+    if (r.attributeSlot != NONE) {
+        let a = vertex_attributes[r.attributeSlot + vertex];
+        out.attributes0 = a.a;
+        out.attributes1 = a.b;
     }
     return out;
 }
@@ -173,6 +181,8 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
         dodv,
         in.world_position,
         WorldPoint(cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz + in.world_position),
+        in.attributes0,
+        in.attributes1,
     );
     // A água no ponto, a película e a dos poros (ponto de cena `scene_wetness`, spec 034; seca, nada muda).
     let c = closure_specular_aa(

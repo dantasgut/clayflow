@@ -1,102 +1,32 @@
 import type { ExtensionParamValue } from '../../../scene/contracts/ExtensionParams';
-import { FieldType } from '../../../scene/descriptors/FieldType';
-import { StructSchema } from '../../../scene/descriptors/StructSchema';
+import { type StructSchema } from '../../../scene/descriptors/StructSchema';
 import { defineSetNode, type SetNodeDefinition } from '../../../scene/graph/SetNode';
-import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
-import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
-import { setCount } from '../../gpu/compute/shaders';
-import boxSource from '../../gpu/wgsl/nodes/set/set_box.wgsl?raw';
-import cylinderSource from '../../gpu/wgsl/nodes/set/set_cylinder.wgsl?raw';
-import discSource from '../../gpu/wgsl/nodes/set/set_disc.wgsl?raw';
-import sphereSource from '../../gpu/wgsl/nodes/set/set_sphere.wgsl?raw';
-import transformSource from '../../gpu/wgsl/nodes/set/set_transform.wgsl?raw';
-import { MESH, MeshTriangleSchema } from './schemas';
-import { setCommon, setResources as R } from './shaders';
+import { type WgslModule } from '../../../scene/shaders/WgslModule';
+import { type WgslResource } from '../../../scene/shaders/WgslResource';
+import { MESH } from './schemas';
+import { setResources as R } from './shaders';
+import {
+    BoxParamsSchema,
+    SphereParamsSchema,
+    CylinderParamsSchema,
+    DiscParamsSchema,
+    TransformParamsSchema,
+    boxParams,
+    sphereParams,
+    cylinderParams,
+    discParams,
+    transformParams,
+    setBox,
+    setSphere,
+    setCylinder,
+    setDisc,
+    setTransform,
+} from './ops/shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
 // As primitivas de malha além da grade e o nó de transformar (spec 049, US4): caixa, esfera, cilindro, cone e disco,
 // cada uma por fórmula (o índice dá o vértice e o triângulo), com normais e coordenadas de textura, e triângulos
 // anti-horários vistos de fora. Contagem da CPU (= capacidade).
-
-const uniform = { addressSpace: 'uniform' } as const;
-
-const params = (name: string, schema: StructSchema): WgslResource =>
-    wgslResource({
-        name,
-        binding: { uniform: true },
-        type: { schema },
-        frequency: 'stage',
-        provider: 'private',
-    });
-
-/** Parâmetros de `set.box`. */
-export const BoxParamsSchema = new StructSchema('BoxParams', { size: FieldType.vec4f }, uniform);
-/** Parâmetros de `set.sphere`. */
-export const SphereParamsSchema = new StructSchema(
-    'SphereParams',
-    { segments: FieldType.u32, rings: FieldType.u32, radius: FieldType.f32 },
-    uniform,
-);
-/** Parâmetros de `set.cylinder` e de `set.cone`. */
-export const CylinderParamsSchema = new StructSchema(
-    'CylinderParams',
-    {
-        segments: FieldType.u32,
-        caps: FieldType.u32,
-        radius_top: FieldType.f32,
-        radius_bottom: FieldType.f32,
-        height: FieldType.f32,
-    },
-    uniform,
-);
-/** Parâmetros de `set.disc`. */
-export const DiscParamsSchema = new StructSchema(
-    'DiscParams',
-    { segments: FieldType.u32, radius: FieldType.f32 },
-    uniform,
-);
-/** Parâmetros de `set.transform`. */
-export const TransformParamsSchema = new StructSchema(
-    'SetTransformParams',
-    {
-        translation: FieldType.vec4f,
-        rotation: FieldType.vec4f,
-        scale: FieldType.vec4f,
-        vertices_slot: FieldType.u32,
-    },
-    uniform,
-);
-
-const boxParams = params('box', BoxParamsSchema);
-const sphereParams = params('sphere', SphereParamsSchema);
-const cylinderParams = params('cylinder', CylinderParamsSchema);
-const discParams = params('disc', DiscParamsSchema);
-const transformParams = params('transform_params', TransformParamsSchema);
-
-const primitive = (
-    name: string,
-    source: string,
-    resource: WgslResource,
-    schema: StructSchema,
-): WgslModule =>
-    wgslModule({
-        name,
-        source,
-        requires: [setCommon, resource, R.verticesOut, R.trianglesOut],
-        structs: [schema, MeshVertexSchema, MeshTriangleSchema],
-    });
-
-const setBox = primitive('set_box', boxSource, boxParams, BoxParamsSchema);
-const setSphere = primitive('set_sphere', sphereSource, sphereParams, SphereParamsSchema);
-const setCylinder = primitive('set_cylinder', cylinderSource, cylinderParams, CylinderParamsSchema);
-const setDisc = primitive('set_disc', discSource, discParams, DiscParamsSchema);
-const setTransform = wgslModule({
-    name: 'set_transform',
-    source: transformSource,
-    requires: [setCommon, setCount, transformParams, R.verticesIn, R.verticesOut],
-    structs: [TransformParamsSchema, MeshVertexSchema],
-});
 
 type Values = Readonly<Record<string, ExtensionParamValue>>;
 const int = (v: ExtensionParamValue | undefined, fallback: number, min: number): number =>

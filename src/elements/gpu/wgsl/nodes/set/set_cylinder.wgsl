@@ -5,12 +5,10 @@
 // `caps`, as duas tampas: um centro e segments + 1 vértices na borda cada, normais ∓y, uv no disco unitário.
 // Uma invocação por vértice; as primeiras também escrevem os triângulos (dois por fatia da lateral, um por fatia de
 // cada tampa).
-// Requer: set_common, cylinder, mesh_vertices_out, mesh_triangles_out.
-
-const CYLINDER_PI: f32 = 3.14159265358979323846;
+// Requer: constants, set_common, cylinder, mesh_vertices_out, mesh_triangles_out.
 
 fn cylinder_rim(j: u32, radius: f32, y: f32) -> vec3f {
-    let phi = 2.0 * CYLINDER_PI * f32(j) / f32(cylinder.segments);
+    let phi = 2.0 * PI * f32(j) / f32(cylinder.segments);
     return vec3f(radius * cos(phi), y, radius * sin(phi));
 }
 
@@ -28,7 +26,7 @@ fn cylinder_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgro
         let ring = i / row;
         let radius = select(cylinder.radius_bottom, cylinder.radius_top, ring == 1u);
         let p = cylinder_rim(j, radius, (f32(ring) * 2.0 - 1.0) * half);
-        let phi = 2.0 * CYLINDER_PI * f32(j) / f32(s);
+        let phi = 2.0 * PI * f32(j) / f32(s);
         // A normal da lateral: perpendicular à geratriz (a diferença dos raios inclina-a para cima ou para baixo).
         let n = normalize(vec3f(
             cos(phi) * cylinder.height,
@@ -46,7 +44,7 @@ fn cylinder_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgro
         var uv = vec2f(0.5);
         if (local > 0u) {
             p = cylinder_rim(local - 1u, radius, y);
-            let phi = 2.0 * CYLINDER_PI * f32(local - 1u) / f32(s);
+            let phi = 2.0 * PI * f32(local - 1u) / f32(s);
             uv = vec2f(0.5) + 0.5 * vec2f(cos(phi), sin(phi));
         }
         mesh_vertices_out[i] = MeshVertex(p.x, p.y, p.z, 0.0, f32(top) * 2.0 - 1.0, 0.0, uv.x, uv.y);

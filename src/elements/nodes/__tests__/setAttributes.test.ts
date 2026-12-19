@@ -61,6 +61,7 @@ function context(
         values: () => ({}),
         target: () => undefined,
         targetSource: () => undefined,
+        targetPool: () => undefined,
     };
 }
 

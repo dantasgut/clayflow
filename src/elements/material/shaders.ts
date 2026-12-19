@@ -33,6 +33,7 @@ import {
     pointPreviousVerticesResource,
     standardMaterialsResource,
     surfaceDiffReadResource,
+    vertexAttributesReadResource,
     wireEdgesResource,
     wireframeMaterialsResource,
     wireVerticesResource,
@@ -80,6 +81,7 @@ import { Transform } from '../scene/Transform';
 import { RenderableSchema } from '../scene/Renderable';
 import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
+import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
 import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
@@ -147,6 +149,7 @@ export const forward = wgslModule({
         renderablesResource,
         drawVisibleResource,
         surfaceDiffReadResource,
+        vertexAttributesReadResource,
         standardMaterialsResource,
         forwardFrameResource,
         timeResource,
@@ -158,6 +161,7 @@ export const forward = wgslModule({
         StandardMaterialSchema,
         ForwardFrameParamsSchema,
         SurfaceDiffSchema,
+        VertexAttributesSchema,
     ],
 });
 

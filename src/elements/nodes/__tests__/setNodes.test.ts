@@ -92,6 +92,7 @@ function context(
             const buffer = sets.target?.[id];
             return buffer === undefined ? undefined : { kind: 'buffer' as const, buffer };
         },
+        targetPool: () => undefined,
     };
 }
 

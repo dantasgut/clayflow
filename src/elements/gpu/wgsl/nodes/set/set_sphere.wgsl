@@ -3,9 +3,7 @@
 // φ = 2π j / segments, com a normal radial e uv = (j / segments, r / rings); a costura repete a coluna (segments + 1
 // por anel). Cada célula vira os triângulos (a, b, c) e (b, d, c), anti-horários vistos de fora (degenerados nos polos).
 // Uma invocação por vértice; as segments × rings primeiras também escrevem os dois triângulos da célula.
-// Requer: set_common, sphere, mesh_vertices_out, mesh_triangles_out.
-
-const SPHERE_PI: f32 = 3.14159265358979323846;
+// Requer: constants, set_common, sphere, mesh_vertices_out, mesh_triangles_out.
 
 @compute @workgroup_size(SCAN_GROUP)
 fn sphere_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -16,8 +14,8 @@ fn sphere_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroup
     if (i < row * (rings + 1u)) {
         let su = f32(i % row) / f32(s);
         let sv = f32(i / row) / f32(rings);
-        let theta = sv * SPHERE_PI;
-        let phi = su * 2.0 * SPHERE_PI;
+        let theta = sv * PI;
+        let phi = su * 2.0 * PI;
         let n = vec3f(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi));
         let p = n * sphere.radius;
         mesh_vertices_out[i] = MeshVertex(p.x, p.y, p.z, n.x, n.y, n.z, su, sv);

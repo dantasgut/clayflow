@@ -57,6 +57,7 @@ export {
     deleteGeometry,
     meshToPoints,
     instanceOnPoints,
+    meshOutputWith,
     INSTANCES,
     SetInstanceSchema,
     type CarriedAttribute,

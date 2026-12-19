@@ -47,6 +47,8 @@ fn ray_hit_surface(hit: RayHit, time: f32, width: f32) -> RayHitSurface {
         vec3f(0.0),
         hit.position,
         WorldPoint(reference.block.xyz, reference.origin.xyz + hit.position),
+        vec4f(0.0),
+        vec4f(0.0),
     );
     // A esfera de uma partícula que emite luz: a radiância dela está na segunda palavra da esfera.
     var emission = vec3f(0.0);

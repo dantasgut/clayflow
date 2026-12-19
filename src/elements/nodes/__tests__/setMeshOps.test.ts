@@ -169,6 +169,7 @@ function context(h: ReturnType<typeof workHarness>, layout: AttributeLayout): Se
         values: () => ({}),
         target: () => undefined,
         targetSource: () => undefined,
+        targetPool: () => undefined,
     };
 }
 

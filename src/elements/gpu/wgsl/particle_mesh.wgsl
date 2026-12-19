@@ -119,6 +119,8 @@ fn fs_main(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         dodv,
         in.position,
         WorldPoint(camera.block.xyz, camera.origin.xyz + in.position),
+        vec4f(0.0),
+        vec4f(0.0),
     );
     let c = material_eval(sample, StandardMaterial(in.color, material.roughness, material.metallic, 0.0, 0.0),
         particle_draw.fnSlot);

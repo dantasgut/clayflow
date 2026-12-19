@@ -3,6 +3,8 @@ import type { AttributeDomain, AttributeType } from '../../scene/graph/Attribute
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
 import { instanceOnPoints } from './set/instances';
+import { meshOutputWith } from './set/output';
+import { attributeChannels } from '../geometry/AttributeChannels';
 import { deleteGeometry, meshToPoints } from './set/meshOps';
 import { condition } from './condition';
 import { field } from './field';
@@ -78,7 +80,13 @@ export {
  * Nós de malha com modo (spec 049): `deleteGeometry('point' | 'face')` apaga os elementos selecionados por uma regra;
  * `meshToPoints('vertices' | 'faces')` devolve a malha como nuvem de pontos.
  */
-export { deleteGeometry, meshToPoints, instanceOnPoints, type CarriedAttribute } from './set';
+export {
+    deleteGeometry,
+    meshToPoints,
+    instanceOnPoints,
+    meshOutputWith,
+    type CarriedAttribute,
+} from './set';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';
@@ -212,6 +220,16 @@ defaultNodeRegistry.family('set.instanceOnPoints.carry.', (rest) => {
         carry.push({ name: list[k]!, type: list[k + 1] as AttributeType });
     }
     return instanceOnPoints(carry);
+});
+defaultNodeRegistry.family('set.meshOutput.attributes.', (rest) => {
+    const list = rest.split('.');
+    if (list.length === 0 || list.length % 2 !== 0) return undefined;
+    const attributes: { name: string; type: AttributeType }[] = [];
+    for (let k = 0; k < list.length; k += 2) {
+        if (!ATTRIBUTE_TYPES.includes(list[k + 1]!)) return undefined;
+        attributes.push({ name: list[k]!, type: list[k + 1] as AttributeType });
+    }
+    return meshOutputWith(attributeChannels(attributes));
 });
 defaultNodeRegistry.family('set.convertDomain.', (rest) => {
     const p = parts(rest, 3);

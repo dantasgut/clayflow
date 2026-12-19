@@ -3,7 +3,7 @@
 export { grid, mesh, displace, recomputeNormals, type MeshSourceData } from './mesh';
 export { distributeOnMesh, distributeSpaced, realizeInstances, realizeTable } from './points';
 export { sequence, prefixSum, sort, compact, reduce } from './primitives';
-export { meshOutput, pointsOutput } from './output';
+export { meshOutput, meshOutputWith, pointsOutput } from './output';
 export { setPosition, setPointsPosition } from './position';
 export { box, sphere, cylinder, cone, disc, transform } from './primitives3d';
 export { joinGeometry, deleteGeometry, subdivide, meshToPoints } from './meshOps';

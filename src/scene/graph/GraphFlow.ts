@@ -18,6 +18,7 @@ import type { FlowTransitions } from '../flows/FlowTransitions';
 import {
     slot,
     type EntitiesSlot,
+    type PoolsSlot,
     type ResourceType,
     type SlotMap,
     type WorkSlot,
@@ -36,6 +37,11 @@ export interface GraphFlowOptions {
      */
     readonly target?: ResourceType;
     readonly owns?: readonly string[];
+    /**
+     * Os descritores do alvo que vivem em pool (spec 049: os atributos por vértice da `GraphGeometry`), pelo id, com a
+     * chave do pool: o nó de saída escreve neles a partir do primeiro slot da entidade (`targetPool`).
+     */
+    readonly pools?: Readonly<Record<string, string>>;
 }
 
 /** Slots do `GraphFlow`. */
@@ -44,6 +50,8 @@ export interface GraphFlowSlots extends SlotMap {
     readonly graphs: EntitiesSlot;
     /** O espaço de trabalho: conjuntos, registros de contagem e uniforms de cada grafo (spec 039). */
     readonly work: WorkSlot<GraphWork>;
+    /** Os pools dos descritores do alvo escritos pelo grafo (os que existirem). */
+    readonly pools: PoolsSlot;
 }
 
 /** Resource de trabalho do `GraphFlow` (spec 039). */
@@ -97,6 +105,9 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private readonly resources: ResourceDirectory;
     private readonly work: WorkContext;
     private readonly target: ResourceType | undefined;
+    private readonly targetPools: Readonly<Record<string, string>>;
+    /** Os pools dos descritores do alvo, como estão ligados agora (pela chave). */
+    private bound: BoundFlow<GraphFlowSlots>['slots']['pools'] | undefined;
     private readonly events: FlowContext['events'];
     private readonly running = new Map<EntityId, Running>();
 
@@ -106,6 +117,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         this.resources = ctx.resources;
         this.events = ctx.events;
         this.target = options.target;
+        this.targetPools = options.pools ?? {};
         const work = new GraphWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -116,12 +128,14 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     : {}),
             }),
             work: slot.work(() => work),
+            pools: slot.pools(Object.values(this.targetPools), { access: 'write' }),
         };
         this.transitions = {
             '*': {
                 slotsResolved: {
                     to: 'idle',
                     run: (_e, c) => {
+                        this.bound = c.bound.slots.pools;
                         this.track(
                             c.bound.slots.graphs.entries.map((e) => e.entityId),
                             [],
@@ -132,6 +146,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 entitiesChanged: {
                     to: 'idle',
                     run: (e, c) => {
+                        this.bound = c.bound.slots.pools;
                         if (e.type === 'entitiesChanged') this.track(e.added, e.removed, c);
                     },
                 },
@@ -176,7 +191,20 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 },
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                poolReallocated: 'ignore',
+                // Um pool do alvo apareceu, sumiu ou foi recriado (spec 049): os grafos que escrevem nele são refeitos
+                // com o buffer e o slot de agora.
+                slotChanged: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        this.rebindPools(c);
+                    },
+                },
+                poolReallocated: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        this.rebindPools(c);
+                    },
+                },
             },
         };
     }
@@ -238,6 +266,19 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     ? undefined
                     : entry.resources.find((r) => r instanceof this.target!);
             this.running.set(id, this.build(id, graph, target));
+        }
+    }
+
+    /** Refaz os grafos cujo alvo tem descritor em pool, com o pool como está ligado agora. */
+    private rebindPools(ctx: Ctx): void {
+        this.bound = ctx.bound.slots.pools;
+        const pooled = Object.keys(this.targetPools);
+        if (pooled.length === 0) return;
+        for (const [id, r] of this.running) {
+            const uses = r.target?.getDescriptors().some((d) => pooled.includes(d.id)) ?? false;
+            if (!uses) continue;
+            this.release(r);
+            this.running.set(id, this.build(id, r.graph, r.target));
         }
     }
 
@@ -387,6 +428,16 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 }
                 const b = this.resources.bufferOf(r.target, descId);
                 return b === undefined || b.subkind === 'staging' ? undefined : b;
+            },
+            targetPool: (descId) => {
+                const key = this.targetPools[descId];
+                if (key === undefined || r.target === undefined) return undefined;
+                if (!r.target.getDescriptors().some((d) => d.id === descId)) return undefined;
+                const pool = this.bound?.get(key);
+                const first = pool?.slotOf(r.entity);
+                return pool === undefined || first === undefined
+                    ? undefined
+                    : { buffer: pool.buffer, first };
             },
             targetSource: (descId) =>
                 r.target === undefined

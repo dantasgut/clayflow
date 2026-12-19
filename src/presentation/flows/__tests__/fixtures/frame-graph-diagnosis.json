@@ -392,6 +392,7 @@
     "FroxelFrameFlow → SkyAerialFlow: desc:Froxels.frameParams",
     "FroxelFrameFlow → SkyAerialFlow: desc:Froxels.media",
     "GasFlow → FroxelFrameFlow: desc:FogVolume.grid",
+    "GraphFlow → ForwardFlow: pool:VertexAttributes",
     "LCPFlow[LCPSchema] → BodySleepFlow: pool:LCPSchema",
     "LCPFlow[LCPSchema] → CollisionIndexFlow: desc:CollisionScene.index",
     "LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema",

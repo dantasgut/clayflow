@@ -129,6 +129,8 @@ fn card_shade(in: CardOut) -> vec4f {
         vec3f(0.0, -extent.y, 0.0),
         in.position,
         WorldPoint(camera.block.xyz, camera.origin.xyz + in.position),
+        vec4f(0.0),
+        vec4f(0.0),
     );
     let c = material_eval(sample, StandardMaterial(in.color, material.roughness, 0.0, 0.0, 0.0), particle_draw.fnSlot);
     if (c.opacity < material.cutoff) { discard; }

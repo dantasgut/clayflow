@@ -1,6 +1,8 @@
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import { Geometry, type GeometryData } from './Geometry';
+import type { AttributeChannels } from './AttributeChannels';
 import { SurfaceGeometry } from './SurfaceGeometry';
+import { VertexAttributesSchema } from './VertexAttributesSchema';
 
 /** Opções de `GraphGeometry`. */
 export interface GraphGeometryOptions {
@@ -10,6 +12,11 @@ export interface GraphGeometryOptions {
     readonly indexCapacity: number;
     /** Arestas de arame no máximo (0 = sem arame). Padrão 0. */
     readonly edgeCapacity?: number;
+    /**
+     * Os atributos por ponto que a malha leva até o material (spec 049): os canais de `attributeChannels(...)`, os
+     * mesmos dados à saída do grafo (`meshOutput(canais)`). Sem eles, a malha não tem atributos no desenho.
+     */
+    readonly attributes?: AttributeChannels;
 }
 
 /** Dado de uma `GraphGeometry`: as capacidades (os vértices e índices vivem só na GPU). */
@@ -26,13 +33,20 @@ export interface GraphGeometryData extends GeometryData {
  * tem o layout da malha adaptativa da `ParametricSurface` — byte 0: desenho indexado; byte 20: vértices do arame —, e
  * o forward e a sombra a desenham pelo mesmo caminho, sem estágio por origem. Sem `indirect-first-instance` o desenho é
  * direto pela capacidade: o grafo zera os índices além da contagem (triângulos degenerados).
+ *
+ * Com `attributes` (spec 049), cada vértice tem também oito números no pool `VertexAttributes`, que o desenho interpola
+ * e entrega ao material.
  */
 export class GraphGeometry extends Geometry<GraphGeometryData> {
     /** Layout de vértice do desenho (o de `SurfaceGeometry`). */
     static readonly vertexStruct = SurfaceGeometry.vertexStruct;
 
+    /** Os canais dos atributos por vértice que chegam ao material, ou `undefined`. Fixos da construção. */
+    readonly attributes: AttributeChannels | undefined;
+
     constructor(options: GraphGeometryOptions) {
         super();
+        this.attributes = options.attributes;
         const edgeCapacity = options.edgeCapacity ?? 0;
         for (const [name, v, min] of [
             ['vertexCapacity', options.vertexCapacity, 1],
@@ -85,6 +99,19 @@ export class GraphGeometry extends Geometry<GraphGeometryData> {
                 : []),
             // Registro 0: desenho indexado; registro 1 (byte 20): arame (6 vértices por aresta).
             { id: 'indirect', role: 'indirect', count: 2, upload: 'never' },
+            // Os atributos por vértice (pool `VertexAttributes`): um registro por vértice, escrito só pelo grafo.
+            ...(this.attributes !== undefined
+                ? [
+                      {
+                          id: 'attributes',
+                          role: 'storage-rw' as const,
+                          schema: VertexAttributesSchema,
+                          storage: 'pool' as const,
+                          upload: 'never' as const,
+                          count: d.vertexCapacity,
+                      },
+                  ]
+                : []),
         ];
     }
 

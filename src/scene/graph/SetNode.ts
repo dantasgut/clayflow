@@ -134,6 +134,14 @@ export interface SetNodeContext {
      * (os vértices escritos pela GPU giram quando o grafo anuncia a gravação). Sem série, o buffer.
      */
     targetSource(descId: string): ResolvedSource | undefined;
+    /**
+     * O descritor `descId` do alvo que vive num pool (spec 049: os atributos por vértice da `GraphGeometry`): o buffer
+     * do pool e o primeiro slot da entidade nele. `undefined` se o alvo não tem o descritor ou o pool ainda não existe
+     * (o grafo é refeito quando ele aparece ou é recriado).
+     */
+    targetPool(
+        descId: string,
+    ): { readonly buffer: StorageBufferSpec; readonly first: number } | undefined;
 }
 
 /** Instância de um nó de conjunto num grafo: grava os passes; reage a valores novos. */

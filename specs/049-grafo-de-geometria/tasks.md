@@ -64,10 +64,22 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 ## Fase D — Os atributos até o material (US1)
 
-- [ ] T028 [US1] O descritor `attributes` na `src/elements/geometry/GraphGeometry.ts` e o mapeamento dos atributos pedidos nos canais, pelo compilador
-- [ ] T029 [US1] A variante "com atributos" no `src/presentation/flows/ForwardFlow.ts` (o segundo buffer de vértice e os dois interpoladores) e o nó `input.attribute` no contexto do fragmento
-- [ ] T030 [US1] Caso `atributo` completo (o material pinta pelo atributo, SC-009) em `src/__smokes__/geometryGraph.ts`
-- [ ] T031 Ponto de controle da fase D
+- [x] T028 [US1] O descritor `attributes` na `src/elements/geometry/GraphGeometry.ts` e o mapeamento dos atributos pedidos nos canais, pelo compilador
+- [x] T029 [US1] A variante "com atributos" no `src/presentation/flows/ForwardFlow.ts` (o segundo buffer de vértice e os dois interpoladores) e o nó `input.attribute` no contexto do fragmento
+- [x] T030 [US1] Caso `atributo` completo (o material pinta pelo atributo, SC-009) em `src/__smokes__/geometryGraph.ts`
+- [x] T031 Ponto de controle da fase D
+
+Como ficou (2026-12-19), onde difere do texto das tarefas:
+
+- T028/T029: em vez de um segundo buffer de vértice e de uma variante de pipeline, os atributos por vértice ficam num
+  pool (`VertexAttributes`, oito números por vértice) que o shader de vértice lê pelo índice do vértice — o caminho que a
+  geometria diferencial das superfícies já usa (`Renderable.attributeSlot`, como `diffSlot`). Nenhum pipeline novo.
+- Os canais são declarados uma vez (`attributeChannels([...])`) e dados à geometria (`GraphGeometry({ attributes })`), à
+  saída do grafo (`meshOutputWith(canais)`) e ao material (`canais.input(nome)`, um nó de entrada da amostra de
+  superfície).
+- T030: o caso do material é o `material` do smoke (o `atributo` segue conferindo os buffers).
+- Limite: nos acertos dos raios (reflexo, luz indireta, refração) os atributos valem zero, como já acontece com o relevo
+  e a geometria diferencial.
 
 ## Fase E — As cópias (US3)
 

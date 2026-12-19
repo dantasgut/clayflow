@@ -2,9 +2,7 @@
 // centro e segments + 1 vértices na borda (a costura repete o primeiro), normal +y, uv no disco unitário. Cada fatia é
 // o triângulo (centro, borda j + 1, borda j), anti-horário visto de +y.
 // Uma invocação por vértice; as `segments` primeiras também escrevem o triângulo da fatia.
-// Requer: set_common, disc, mesh_vertices_out, mesh_triangles_out.
-
-const DISC_PI: f32 = 3.14159265358979323846;
+// Requer: constants, set_common, disc, mesh_vertices_out, mesh_triangles_out.
 
 @compute @workgroup_size(SCAN_GROUP)
 fn disc_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -14,7 +12,7 @@ fn disc_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups)
         var p = vec3f(0.0);
         var uv = vec2f(0.5);
         if (i > 0u) {
-            let phi = 2.0 * DISC_PI * f32(i - 1u) / f32(s);
+            let phi = 2.0 * PI * f32(i - 1u) / f32(s);
             p = vec3f(disc.radius * cos(phi), 0.0, disc.radius * sin(phi));
             uv = vec2f(0.5) + 0.5 * vec2f(cos(phi), sin(phi));
         }

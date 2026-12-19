@@ -1,128 +1,62 @@
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
-import { FieldType } from '../../../scene/descriptors/FieldType';
-import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { SET_GROUP } from '../../../scene/graph/GraphFlow';
 import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import { defineSetNode, setPointInput, type SetNodeDefinition } from '../../../scene/graph/SetNode';
-import type { BindablePoint } from '../../../scene/shaders/bindPoints';
-import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
-import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
+import { type WgslModule } from '../../../scene/shaders/WgslModule';
+import { type WgslResource } from '../../../scene/shaders/WgslResource';
 import { Compaction } from '../../gpu/compute/Compaction';
 import { CountToArgs } from '../../gpu/compute/CountToArgs';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
-import { setCount } from '../../gpu/compute/shaders';
-import deleteFacesSource from '../../gpu/wgsl/nodes/set/set_delete_faces.wgsl?raw';
-import deleteKeepFaceSource from '../../gpu/wgsl/nodes/set/set_delete_keep_face.wgsl?raw';
-import deleteKeepPointSource from '../../gpu/wgsl/nodes/set/set_delete_keep_point.wgsl?raw';
-import deleteKeepRemappedSource from '../../gpu/wgsl/nodes/set/set_delete_keep_remapped.wgsl?raw';
-import deleteTrianglesSource from '../../gpu/wgsl/nodes/set/set_delete_triangles.wgsl?raw';
-import deleteVerticesSource from '../../gpu/wgsl/nodes/set/set_delete_vertices.wgsl?raw';
-import joinSource from '../../gpu/wgsl/nodes/set/set_join.wgsl?raw';
-import joinCountSource from '../../gpu/wgsl/nodes/set/set_join_count.wgsl?raw';
-import meshFacesToPointsSource from '../../gpu/wgsl/nodes/set/set_mesh_faces_to_points.wgsl?raw';
-import meshToPointsSource from '../../gpu/wgsl/nodes/set/set_mesh_to_points.wgsl?raw';
-import subdivideSource from '../../gpu/wgsl/nodes/set/set_subdivide.wgsl?raw';
-import subdivideCountSource from '../../gpu/wgsl/nodes/set/set_subdivide_count.wgsl?raw';
-import subdivideEdgeSource from '../../gpu/wgsl/nodes/set/set_subdivide_edge.wgsl?raw';
-import subdivideEdgesSource from '../../gpu/wgsl/nodes/set/set_subdivide_edges.wgsl?raw';
-import subdivideKeepSource from '../../gpu/wgsl/nodes/set/set_subdivide_keep.wgsl?raw';
-import { elementFieldTarget } from './attributes';
-import { attributesLoad, withAttributes } from './attributeShaders';
+import { withAttributes } from './attributeShaders';
 import { fusedKernel } from './mesh';
-import { OriginTransfer, originWrite, SetOriginSchema } from './originTransfer';
+import { OriginTransfer } from './originTransfer';
+import { MESH, POINTS, SetAcceptedParamsSchema } from './schemas';
+import { setAccepted, setResources as R } from './shaders';
 import {
-    MESH,
-    MeshTriangleSchema,
-    POINTS,
-    SetAcceptedParamsSchema,
-    SetPointSchema,
-} from './schemas';
-import { setAccepted, setCommon, setResources as R } from './shaders';
+    JoinParamsSchema,
+    joinParams,
+    verticesInB,
+    trianglesInB,
+    setJoinCount,
+    setJoin,
+    DeleteParamsSchema,
+    deleteParams,
+    deleteKept,
+    deleteRemap,
+    deleteSelection,
+    deleteSelectionTarget,
+    deleteKeepPoint,
+    deleteKeepFace,
+    deleteKeepRemapped,
+    setDeleteVertices,
+    setDeleteTriangles,
+    setDeleteFaces,
+    SubdivideParamsSchema,
+    subdivideParams,
+    subdivideTable,
+    subdivideOwner,
+    subdivideOwnerRead,
+    subdivideList,
+    subdivideEdgeVertex,
+    subdivideRecords,
+    setSubdivideEdges,
+    subdivideKeep,
+    setSubdivideCount,
+    setSubdivide,
+    MeshToPointsParamsSchema,
+    meshToPointsParams,
+    setMeshToPoints,
+    setMeshFacesToPoints,
+} from './ops/shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
 // As operações de malha que mudam a quantidade de elementos (spec 049, US4): juntar, apagar por seleção, subdividir e
 // converter em pontos. Cada uma escreve o mapa de origem dos elementos novos, e os atributos da geometria seguem por
 // ele (`OriginTransfer`). Todas estáveis: a mesma ordem de elementos a cada execução.
 
-const uniform = { addressSpace: 'uniform' } as const;
-
-const params = (name: string, schema: StructSchema): WgslResource =>
-    wgslResource({
-        name,
-        binding: { uniform: true },
-        type: { schema },
-        frequency: 'stage',
-        provider: 'private',
-    });
-
-const words = (name: string, access: 'read' | 'read_write', wgsl = 'u32'): WgslResource =>
-    wgslResource({
-        name,
-        binding: { storage: access },
-        type: { wgsl, array: true },
-        frequency: 'stage',
-        provider: 'private',
-    });
-
 type Bindings = (readonly [WgslResource, BindingSource])[];
 
 // ── Juntar ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Parâmetros de `set.joinGeometry`: os registros de contagem das duas entradas e da saída. */
-export const JoinParamsSchema = new StructSchema(
-    'JoinParams',
-    {
-        a_vertices_slot: FieldType.u32,
-        a_triangles_slot: FieldType.u32,
-        b_vertices_slot: FieldType.u32,
-        b_triangles_slot: FieldType.u32,
-        vertices_slot: FieldType.u32,
-        triangles_slot: FieldType.u32,
-    },
-    uniform,
-);
-
-const joinParams = params('join', JoinParamsSchema);
-const verticesInB = wgslResource({
-    name: 'mesh_vertices_in_b',
-    binding: { storage: 'read' },
-    type: { schema: MeshVertexSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
-const trianglesInB = wgslResource({
-    name: 'mesh_triangles_in_b',
-    binding: { storage: 'read' },
-    type: { schema: MeshTriangleSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
-
-const setJoinCount = wgslModule({
-    name: 'set_join_count',
-    source: joinCountSource,
-    requires: [joinParams, R.countsWrite],
-    structs: [JoinParamsSchema, SetCountSchema],
-});
-const setJoin = wgslModule({
-    name: 'set_join',
-    source: joinSource,
-    requires: [
-        setCommon,
-        setCount,
-        joinParams,
-        R.verticesIn,
-        R.trianglesIn,
-        verticesInB,
-        trianglesInB,
-        R.verticesOut,
-        R.trianglesOut,
-        originWrite.point.ready,
-        originWrite.face.ready,
-    ],
-    structs: [JoinParamsSchema, MeshVertexSchema, MeshTriangleSchema, SetOriginSchema],
-});
 
 /**
  * `set.joinGeometry`: a malha `a` seguida da malha `b` numa só — os vértices e os triângulos de `a`, depois os de `b`
@@ -202,95 +136,6 @@ export const joinGeometry = defineSetNode({
 });
 
 // ── Apagar por seleção ──────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Parâmetros de `set.deleteGeometry`: os registros de contagem da saída. */
-export const DeleteParamsSchema = new StructSchema(
-    'DeleteParams',
-    { vertices_slot: FieldType.u32, triangles_slot: FieldType.u32 },
-    uniform,
-);
-
-const deleteParams = params('delete_params', DeleteParamsSchema);
-const deleteKept = words('delete_kept', 'read');
-const deleteRemap = words('delete_remap', 'read_write');
-
-/** A entrada `selection` de `set.deleteGeometry`: pronta, todos os elementos selecionados. */
-export const deleteSelection: BindablePoint = Object.freeze({
-    name: 'delete_selection',
-    ready: wgslModule({
-        name: 'delete_selection_ready',
-        source: '// A regra pronta de `selection` do nó `set.deleteGeometry` (spec 049): todos selecionados.\nfn delete_selection(position: vec3f, normal: vec3f, uv: vec2f, index: u32) -> f32 {\n    return 1.0;\n}',
-    }),
-});
-const deleteSelectionTarget = elementFieldTarget(
-    'set.deleteGeometry.selection',
-    'delete_selection_graph',
-    'DeleteSelectionParams',
-    'f32',
-);
-
-const deleteKeepPoint = wgslModule({
-    name: 'set_delete_keep_point',
-    source: deleteKeepPointSource,
-    requires: [R.verticesIn, attributesLoad.point.ready, deleteSelection.ready],
-    structs: [MeshVertexSchema],
-});
-const deleteKeepFace = wgslModule({
-    name: 'set_delete_keep_face',
-    source: deleteKeepFaceSource,
-    requires: [R.verticesIn, R.trianglesIn, attributesLoad.face.ready, deleteSelection.ready],
-    structs: [MeshVertexSchema, MeshTriangleSchema],
-});
-const deleteKeepRemapped = wgslModule({
-    name: 'set_delete_keep_remapped',
-    source: deleteKeepRemappedSource,
-    requires: [R.trianglesIn, deleteRemap],
-    structs: [MeshTriangleSchema],
-});
-const setDeleteVertices = wgslModule({
-    name: 'set_delete_vertices',
-    source: deleteVerticesSource,
-    requires: [
-        setCommon,
-        setCount,
-        deleteParams,
-        R.verticesIn,
-        R.verticesOut,
-        deleteKept,
-        deleteRemap,
-        originWrite.point.ready,
-    ],
-    structs: [DeleteParamsSchema, MeshVertexSchema, SetOriginSchema],
-});
-const setDeleteTriangles = wgslModule({
-    name: 'set_delete_triangles',
-    source: deleteTrianglesSource,
-    requires: [
-        setCommon,
-        setCount,
-        deleteParams,
-        R.trianglesIn,
-        R.trianglesOut,
-        deleteKept,
-        deleteRemap,
-        originWrite.face.ready,
-    ],
-    structs: [DeleteParamsSchema, MeshTriangleSchema, SetOriginSchema],
-});
-const setDeleteFaces = wgslModule({
-    name: 'set_delete_faces',
-    source: deleteFacesSource,
-    requires: [
-        setCommon,
-        setCount,
-        deleteParams,
-        R.trianglesIn,
-        R.trianglesOut,
-        deleteKept,
-        originWrite.face.ready,
-    ],
-    structs: [DeleteParamsSchema, MeshTriangleSchema, SetOriginSchema],
-});
 
 const deleters = new Map<string, SetNodeDefinition>();
 
@@ -489,76 +334,6 @@ export function deleteGeometry(domain: 'point' | 'face' = 'point'): SetNodeDefin
 
 // ── Subdividir ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Parâmetros de `set.subdivide`: os registros de contagem e a máscara da tabela das arestas (tamanho − 1). */
-export const SubdivideParamsSchema = new StructSchema(
-    'SubdivideParams',
-    {
-        vertices_in_slot: FieldType.u32,
-        triangles_in_slot: FieldType.u32,
-        vertices_slot: FieldType.u32,
-        triangles_slot: FieldType.u32,
-        table_mask: FieldType.u32,
-    },
-    uniform,
-);
-
-const subdivideParams = params('subdivide', SubdivideParamsSchema);
-const subdivideTable = words('subdivide_table', 'read_write', 'atomic<u32>');
-const subdivideOwner = words('subdivide_owner', 'read_write');
-const subdivideOwnerRead = words('subdivide_owner', 'read');
-const subdivideList = words('subdivide_list', 'read');
-const subdivideEdgeVertex = words('subdivide_edge_vertex', 'read_write');
-const subdivideRecords = wgslResource({
-    name: 'subdivide_records',
-    binding: { storage: 'read_write' },
-    type: { schema: SetCountSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
-
-const subdivideEdge = wgslModule({
-    name: 'set_subdivide_edge',
-    source: subdivideEdgeSource,
-    requires: [R.trianglesIn],
-    structs: [MeshTriangleSchema],
-});
-const setSubdivideEdges = wgslModule({
-    name: 'set_subdivide_edges',
-    source: subdivideEdgesSource,
-    requires: [setCommon, setCount, subdivideParams, subdivideEdge, subdivideTable, subdivideOwner],
-    structs: [SubdivideParamsSchema],
-});
-const subdivideKeep = wgslModule({
-    name: 'set_subdivide_keep',
-    source: subdivideKeepSource,
-    requires: [subdivideOwnerRead],
-});
-const setSubdivideCount = wgslModule({
-    name: 'set_subdivide_count',
-    source: subdivideCountSource,
-    requires: [subdivideParams, R.countsWrite, subdivideRecords, R.accepted],
-    structs: [SubdivideParamsSchema, SetCountSchema, AtomicAllocCounterSchema],
-});
-const setSubdivide = wgslModule({
-    name: 'set_subdivide',
-    source: subdivideSource,
-    requires: [
-        setCommon,
-        setCount,
-        subdivideParams,
-        subdivideEdge,
-        R.verticesIn,
-        R.verticesOut,
-        R.trianglesOut,
-        subdivideList,
-        subdivideOwnerRead,
-        subdivideEdgeVertex,
-        originWrite.point.ready,
-        originWrite.face.ready,
-    ],
-    structs: [SubdivideParamsSchema, MeshVertexSchema, MeshTriangleSchema, SetOriginSchema],
-});
-
 /** O tamanho da tabela das arestas: a potência de dois a partir do dobro das arestas (3 por triângulo). */
 export function subdivideTableSize(triangles: number): number {
     let size = 16;
@@ -691,41 +466,6 @@ export const subdivide = defineSetNode({
 });
 
 // ── Malha em pontos ─────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Parâmetros de `set.meshToPoints`: o registro de contagem dos elementos (vértices ou triângulos). */
-export const MeshToPointsParamsSchema = new StructSchema(
-    'MeshToPointsParams',
-    { elements_slot: FieldType.u32 },
-    uniform,
-);
-
-const meshToPointsParams = params('mesh_to_points', MeshToPointsParamsSchema);
-const setMeshToPoints = wgslModule({
-    name: 'set_mesh_to_points',
-    source: meshToPointsSource,
-    requires: [setCommon, setCount, meshToPointsParams, R.verticesIn, R.pointsOut],
-    structs: [MeshToPointsParamsSchema, MeshVertexSchema, SetPointSchema],
-});
-const setMeshFacesToPoints = wgslModule({
-    name: 'set_mesh_faces_to_points',
-    source: meshFacesToPointsSource,
-    requires: [
-        setCommon,
-        setCount,
-        meshToPointsParams,
-        R.verticesIn,
-        R.trianglesIn,
-        R.pointsOut,
-        originWrite.point.ready,
-    ],
-    structs: [
-        MeshToPointsParamsSchema,
-        MeshVertexSchema,
-        MeshTriangleSchema,
-        SetPointSchema,
-        SetOriginSchema,
-    ],
-});
 
 const converters = new Map<string, SetNodeDefinition>();
 

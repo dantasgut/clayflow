@@ -117,3 +117,35 @@ ponto dentro do triângulo, não num elemento; pede os atributos interpolados) �
 - Memória presa 1,7 GB antes e depois de cada rodada.
 
 **Próximo**: fase D — os atributos da geometria até o material.
+
+## 2026-12-19 — Fase D concluída; cópias no grafo; serialização e sub-grafos
+
+**Feito**
+
+- Fase D — os atributos até o material: o pool `VertexAttributes` (oito números por vértice), o campo `attributeSlot`
+  do registro de desenho, a leitura pelo índice do vértice no shader do forward e os dois campos novos da amostra de
+  superfície (`attributes0`, `attributes1`); `attributeChannels`, `GraphGeometry({ attributes })`,
+  `meshOutputWith(canais)` e `canais.input(nome)`. O `GraphFlow` passou a conhecer os descritores do alvo que vivem em
+  pool (`pools`, `targetPool`) e refaz o grafo quando o pool aparece ou é recriado.
+- Fase E, a parte do grafo: o conjunto de cópias (`INSTANCES`, `SetInstance`) e `instanceOnPoints(levar)` — a peça, a
+  rotação (Euler, alinhada à normal), a escala e a seleção por regra; atributos por ponto levados como atributos por
+  cópia; `storeAttribute(..., 'instance', 'instances')`.
+- Fase H, em parte: os nós criados por função voltam pelo nome na serialização (famílias no `NodeRegistry`); os
+  sub-grafos de conjunto funcionam com atributos, regras e operações, sem mudança de código.
+- Os recursos e módulos WGSL dos nós novos ficam em `nodes/set/ops/shaders.ts` (a regra do repositório: só arquivos de
+  módulo importam WGSL); π vem do módulo de constantes.
+
+**Conferido**
+
+- 3 124 testes de unidade (a bateria inteira) passam; tipos, lint e ciclos limpos. O diagnóstico da ordem do quadro
+  ganhou a dependência `GraphFlow → ForwardFlow` pelo pool dos atributos (regravado).
+- Smoke `geometryGraph`: `material` — a imagem do material que lê dois atributos confere com a do material que faz a
+  mesma conta sem atributos a 0,152 % do fundo de escala (limite da SC-009: 1 %), nenhum pixel acima de 8 em 255;
+  `copias` — 24 cópias de 36 pontos, erro 1,4·10⁻⁷, peça e origem exatas, atributo levado exato.
+- Smoke `nodeGraphs` parte (a) (o desenho comum, com geometria diferencial): 0 de diferença por canal contra o material
+  escrito à mão; tempo de GPU por quadro igual (0,530 e 0,536 ms).
+- Memória presa 1,7 GB antes e depois de cada rodada.
+
+**Limite registrado**: nos acertos dos raios os atributos valem zero.
+
+**Próximo**: o resto da fase E — o alvo das cópias e o desenho delas (sombra, raios, atributos por cópia no material).

@@ -3,6 +3,7 @@ import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
 import { Material } from '../material/Material';
 import { MaterialFunction } from '../extension/MaterialFunction';
+import { GraphGeometry } from '../geometry/GraphGeometry';
 import { ParametricSurface } from '../geometry/ParametricSurface';
 import { Transform } from './Transform';
 
@@ -21,6 +22,11 @@ export const RenderableSchema = new StructSchema('Renderable', {
      * `diffSlot + i`); `RECORD_NONE` sem ela.
      */
     diffSlot: FieldType.u32,
+    /**
+     * Primeiro slot dos atributos por vértice da geometria de um grafo (pool `VertexAttributes`, spec 049; o vértice i
+     * lê `attributeSlot + i`); `RECORD_NONE` sem eles.
+     */
+    attributeSlot: FieldType.u32,
 });
 
 /**
@@ -44,5 +50,6 @@ export const renderableRecord: EntityRecordDeclaration = {
         materialSlot: [Material, 'material'],
         fnSlot: [MaterialFunction, 'params', { optional: true }],
         diffSlot: [ParametricSurface, 'diff', { optional: true }],
+        attributeSlot: [GraphGeometry, 'attributes', { optional: true }],
     },
 };

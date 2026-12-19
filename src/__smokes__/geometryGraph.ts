@@ -14,10 +14,13 @@
 //     iguais bit a bit em duas execuções.
 //   - copias: uma cópia em cada ponto selecionado, com a peça, a rotação (alinhada à normal) e a escala por regra e
 //     um atributo levado do ponto, contra a referência da CPU.
+//   - material: o material emite a cor lida de dois atributos guardados pelo grafo (um número e uma cor), levados
+//     pela saída até o desenho; a imagem confere com a de um material que faz a mesma conta sem atributos (SC-009).
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
 // Resultado: `GEOMETRYGRAPH SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
+    attributeChannels,
     attributeInput,
     Camera,
     convertDomain,
@@ -30,6 +33,8 @@ import {
     GraphGeometry,
     graphArgument,
     instanceOnPoints,
+    MaterialFunction,
+    meshOutputWith,
     meshToPoints,
     NodeGraph,
     nodes,
@@ -40,7 +45,7 @@ import {
 } from 'clayflow/web';
 import * as reference from '../elements/nodes/reference/set';
 import type { ReferenceMesh } from '../elements/nodes/reference/set';
-import { readBuffer, settle } from './support/extensionScenes';
+import { capture, readBuffer, settle } from './support/extensionScenes';
 
 function log(msg: string): void {
     console.log(`[geometryGraph] ${msg}`);
@@ -1017,6 +1022,146 @@ async function caseInstances(): Promise<void> {
     run.dispose();
 }
 
+async function caseMaterial(): Promise<void> {
+    log('caso material');
+    // Uma grade plana de 9 × 9 vista de cima. O grafo guarda por ponto a cor (u, v, 0,25) e o nível u; a saída os leva
+    // nos canais do desenho e o material emite a cor lida do atributo. A referência é a mesma grade com um material que
+    // faz a mesma conta direto da coordenada de textura (sem atributos): as duas imagens têm de conferir (SC-009).
+    const N = 9;
+    const channels = attributeChannels([
+        { name: 'level', type: 'f32' },
+        { name: 'tint', type: 'color' },
+    ]);
+    const shot = async (withAttributes: boolean): Promise<ImageData> => {
+        const app = await createApp();
+        const quarter = { quarter: nodes.math.value.with({ value: 0.25 }) };
+        const graph = new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+                ...(withAttributes
+                    ? {
+                          uv: graphArgument('uv'),
+                          st: nodes.math.split2,
+                          ...quarter,
+                          rgb: nodes.math.combine3,
+                          tint: storeAttribute('tint', 'color'),
+                          luv: graphArgument('uv'),
+                          lst: nodes.math.split2,
+                          level: storeAttribute('level', 'f32'),
+                          out: meshOutputWith(channels),
+                      }
+                    : { out: nodes.set.meshOutput }),
+            },
+            links: withAttributes
+                ? [
+                      ['g.mesh', 'tint.mesh'],
+                      ['uv.value', 'st.v'],
+                      ['st.x', 'rgb.x'],
+                      ['st.y', 'rgb.y'],
+                      ['quarter.value', 'rgb.z'],
+                      ['rgb.value', 'tint.value'],
+                      ['tint.mesh', 'level.mesh'],
+                      ['luv.value', 'lst.v'],
+                      ['lst.x', 'level.value'],
+                      ['level.mesh', 'out.mesh'],
+                  ]
+                : [['g.mesh', 'out.mesh']],
+        });
+        // O material: emite (nível, verde da cor, azul da cor) — o vermelho vem do atributo de número, o resto do de
+        // cor; na referência, os mesmos três números da coordenada de textura.
+        const look = new NodeGraph({
+            nodes: withAttributes
+                ? {
+                      level: channels.input('level'),
+                      tint: channels.input('tint'),
+                      parts: nodes.math.split3,
+                      rgb: nodes.math.combine3,
+                      out: nodes.output.surfaceParams,
+                  }
+                : {
+                      s: nodes.input.surfaceSample(),
+                      st: nodes.math.split2,
+                      ...quarter,
+                      rgb: nodes.math.combine3,
+                      out: nodes.output.surfaceParams,
+                  },
+            links: withAttributes
+                ? [
+                      ['tint.tint', 'parts.v'],
+                      ['level.level', 'rgb.x'],
+                      ['parts.y', 'rgb.y'],
+                      ['parts.z', 'rgb.z'],
+                      ['rgb.value', 'out.emissive'],
+                  ]
+                : [
+                      ['s.uv', 'st.v'],
+                      ['st.x', 'rgb.x'],
+                      ['st.y', 'rgb.y'],
+                      ['quarter.value', 'rgb.z'],
+                      ['rgb.value', 'out.emissive'],
+                  ],
+            output: 'out.value',
+        });
+        app.world.insert(
+            new SetGraph({ graph })
+                .add(
+                    new GraphGeometry({
+                        vertexCapacity: N * N,
+                        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
+                        ...(withAttributes ? { attributes: channels } : {}),
+                    }),
+                )
+                .add(new StandardMaterial({ albedo: [0, 0, 0, 1], roughness: 1 }))
+                .add(new MaterialFunction({ graph: look }))
+                .add(new Transform()),
+        );
+        await settle(app, 600);
+        // Quadros bastantes para a imagem assentar (a acumulação temporal), iguais nas duas cenas.
+        for (let k = 0; k < 30; k++) app.step(1 / 60);
+        const image = capture(app.canvas);
+        app.dispose();
+        return image;
+    };
+    const got = await shot(true);
+    const want = await shot(false);
+    const { width, height } = got;
+    let sum = 0;
+    let worst = 0;
+    let far = 0;
+    let lit = 0;
+    for (let k = 0; k < width * height * 4; k += 4) {
+        let most = 0;
+        for (let c = 0; c < 3; c++) {
+            const d = Math.abs(got.data[k + c]! - want.data[k + c]!);
+            sum += d;
+            most = Math.max(most, d);
+        }
+        worst = Math.max(worst, most);
+        if (most > 8) far++;
+        if (want.data[k]! + want.data[k + 1]! + want.data[k + 2]! > 24) lit++;
+    }
+    // A cor muda ao longo da grade (o atributo varia de vértice a vértice): o verde de dois pontos da malha difere.
+    const green = (fx: number): number =>
+        got.data[(Math.floor(0.5 * height) * width + Math.floor(fx * width)) * 4 + 1]!;
+    const sweep = Math.abs(green(0.7) - green(0.3));
+    const mean = sum / (width * height * 3) / 255;
+    const farShare = far / (width * height);
+    log(
+        `  material: diferença média ${(mean * 100).toFixed(3)} % do fundo de escala (maior ${worst} de 255; ${(farShare * 100).toFixed(2)} % dos pixels acima de 8); ${lit} pixels acesos de ${width * height}; o verde muda ${sweep} entre dois pontos da malha`,
+    );
+    check(lit > (width * height) / 8, `material: a malha aparece na imagem (${lit} pixels acesos)`);
+    check(sweep > 30, `material: a cor varia ao longo da malha (o verde muda ${sweep} de 255)`);
+    check(
+        mean <= 0.01,
+        `material: a imagem pelo atributo confere com a referência (${(mean * 100).toFixed(3)} % ≤ 1 %)`,
+    );
+    // Só a borda da malha (o serrilhado da silhueta) pode diferir mais.
+    check(
+        farShare <= 0.02,
+        `material: ${(farShare * 100).toFixed(2)} % dos pixels diferem mais que 8 de 255 (≤ 2 %)`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -1024,6 +1169,7 @@ const CASES: Record<string, () => Promise<void>> = {
     malha: caseMesh,
     pontos: casePoints,
     copias: caseInstances,
+    material: caseMaterial,
 };
 
 async function main(): Promise<void> {

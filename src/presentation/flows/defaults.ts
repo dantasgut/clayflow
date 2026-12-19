@@ -50,6 +50,7 @@ import { VolumeFieldFlow } from '../../elements/physics/forcefields/VolumeFieldF
 import { DiffuseFlow } from '../../elements/particles/DiffuseFlow';
 import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
 import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
+import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { GraphFlow } from '../../scene/graph/GraphFlow';
 import { RaySceneFlow } from '../../elements/raytrace/RaySceneFlow';
 import { FluidField } from '../../elements/fields/FluidField';
@@ -558,7 +559,8 @@ function createPresentationDefaults(flows: FlowRegistry): {
         (ctx) =>
             new GraphFlow(ctx, {
                 target: GraphGeometry,
-                owns: ['vertices', 'indices', 'wireEdges', 'indirect'],
+                owns: ['vertices', 'indices', 'wireEdges', 'indirect', 'attributes'],
+                pools: { attributes: VertexAttributesSchema.name },
             }),
         { type: 'setGraph', phase: 'transform' },
     );
