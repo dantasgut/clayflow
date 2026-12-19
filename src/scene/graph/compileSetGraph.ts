@@ -218,7 +218,11 @@ export function compileSetGraph(
             }
         }
         // O atributo lido — pelo nó ou por uma regra ligada a ele — tem de ter sido guardado antes, num fio que chega ao nó.
-        for (const read of [...def.attributes.reads, ...fusedReads]) {
+        const reads: { domain: AttributeDomain; name: string; type?: string }[] = [
+            ...def.attributes.reads,
+            ...fusedReads,
+        ];
+        for (const read of reads) {
             if (!arriving.has(`${read.domain}.${read.name}`))
                 throw new NodeGraphError(
                     'unconnected-input',
@@ -226,7 +230,7 @@ export function compileSetGraph(
                     [id, read.name],
                 );
             const known = attributes.get(read.name, read.domain)!;
-            if ('type' in read && read.type !== known.type)
+            if (read.type !== undefined && read.type !== known.type)
                 throw new NodeGraphError(
                     'type-mismatch',
                     `SetGraph: '${id}' (${def.name}) lê o atributo '${read.name}' (${read.domain}) como ${read.type}, e ele é guardado como ${known.type}`,

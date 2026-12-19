@@ -26,11 +26,15 @@ export const SetPointSchema = new StructSchema('SetPoint', {
 /** Elemento de um conjunto u32 (4 B — o layout de `array<u32>` das primitivas). */
 export const SetU32Schema = new StructSchema('SetU32', { value: FieldType.u32 });
 
-/** Porta de malha: vértices `MeshVertex` e triângulos `MeshTriangle`. */
-export const MESH = setType('mesh', { vertices: MeshVertexSchema, triangles: MeshTriangleSchema });
+/** Porta de malha: vértices `MeshVertex` e triângulos `MeshTriangle`; atributos por ponto (vértice) e por face. */
+export const MESH = setType(
+    'mesh',
+    { vertices: MeshVertexSchema, triangles: MeshTriangleSchema },
+    { point: 'vertices', face: 'triangles' },
+);
 
-/** Porta de pontos: `SetPoint` (posição e normal). */
-export const POINTS = setType('points', { points: SetPointSchema });
+/** Porta de pontos: `SetPoint` (posição e normal); atributos por ponto. */
+export const POINTS = setType('points', { points: SetPointSchema }, { point: 'points' });
 
 /** Porta de conjunto u32 (entrada e saída das primitivas: soma de prefixos, ordenação, compactação, redução). */
 export const U32S = setType('u32s', { values: SetU32Schema });
