@@ -40,6 +40,15 @@ export {
 } from './pairs/Thermostat';
 export { COULOMB, pairStableStep } from './pairs/pairTable';
 export { PairParticleSchema } from './pairs/schemas';
+export { Bond, type BondData, type BondValues } from './pairs/Bond';
+export { Angle, type AngleData, type AngleValues } from './pairs/Angle';
+export { Torsion, type TorsionData, type TorsionValues } from './pairs/Torsion';
+export {
+    ElectricLongRange,
+    type ElectricLongRangeData,
+    type ElectricLongRangeValues,
+} from './pairs/ElectricLongRange';
+export type { PairAngles, PairBonds, PairTorsions, PerLink } from './pairs/PairBody';
 export { GasVolume, type GasVolumeData, type GasVolumeOptions } from './gas/GasVolume';
 export { GasFlow, type GasSlots } from './gas/GasFlow';
 export { GasVolumeSchema } from './gas/schemas';

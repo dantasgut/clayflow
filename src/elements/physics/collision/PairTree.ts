@@ -149,6 +149,11 @@ export class PairTree implements WorkPart {
         ]);
     }
 
+    /** Os pais dos nós (a subida de quem junta outro dado por nó: os momentos das partículas, spec 047). */
+    get parents(): StorageBufferSpec {
+        return this.buffer('parents');
+    }
+
     /** O offset dinâmico dos parâmetros, para o programa das caixas. */
     get draw(): number[] {
         return this.offset;

@@ -30,6 +30,8 @@ export interface PairDomainOptions {
      * enquanto nenhuma partícula andar mais que meia folga no quadro (medido: `PairFlow`). Padrão: 0,3 × o maior corte.
      */
     readonly skin?: number;
+    /** As iterações das ligações rígidas por passo (de 1 a 32; spec 047, T090). Padrão 8. */
+    readonly rigidIterations?: number;
 }
 
 /** Dado de um `PairDomain`. */
@@ -41,6 +43,7 @@ export interface PairDomainData {
     stepsPerFrame: number;
     /** A folga pedida; negativa: a fração padrão do maior corte. */
     skin: number;
+    rigidIterations: number;
 }
 
 /**
@@ -75,6 +78,9 @@ export class PairDomain extends Entity<PairDomainData> implements Resource {
         const skin = options.skin ?? -1;
         if (options.skin !== undefined && !(Number.isFinite(skin) && skin > 0))
             throw new RangeError(`PairDomain: skin ${skin} deve ser > 0.`);
+        const iterations = options.rigidIterations ?? 8;
+        if (!Number.isInteger(iterations) || iterations < 1 || iterations > 32)
+            throw new RangeError(`PairDomain: rigidIterations ${iterations} em [1, 32].`);
         const center = options.center ?? [0, 0, 0];
         const periodic = options.periodic ?? false;
         this.data = {
@@ -85,7 +91,16 @@ export class PairDomain extends Entity<PairDomainData> implements Resource {
             timeStep: options.timeStep,
             stepsPerFrame: steps,
             skin,
+            rigidIterations: iterations,
         };
+    }
+
+    /** O passo estável das ligações dos corpos do domínio (`Infinity` sem ligação que vibra; spec 047, T082). */
+    bondStableStep = Infinity;
+
+    /** Um corpo do domínio avisa o passo estável das ligações dele (na criação). */
+    limitStep(step: number): void {
+        this.bondStableStep = Math.min(this.bondStableStep, step);
     }
 
     /** O índice de uma espécie no domínio. @throws RangeError se ela não é do domínio. */

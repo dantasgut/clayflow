@@ -266,3 +266,56 @@ Desvios e limites:
 - A temperatura cinética com o termostato fica um pouco abaixo da alvo (até 1,4 % medido): é o erro conhecido do passo
   do esquema na medida cinética, mais o ruído de 30 amostras.
 - O custo do passo por quadro não foi medido em fração do quadro; só o tempo total do caso.
+
+## 2026-12-18 — Fase H: ligações, exclusões e longo alcance
+
+Feito (T088–T099):
+
+- **Ligações de distância, ângulo e torção como força**: as de dentro de um corpo em `PairBody({ bonds, angles,
+torsions })`, e as avulsas entre corpos (`Bond`, `Angle`, `Torsion`), em pools por tipo. Cada tipo roda por ligação e
+  soma a força em cada partícula; a ligação com partícula morta não age.
+- **Exclusões**: as partículas a até n ligações (`exclusionReach`, padrão 2) não interagem pelo par; a lista de cada
+  partícula sai das ligações do corpo na criação.
+- **Ligações rígidas** (`bonds.rigid`): a distância mantida como restrição dentro do passo dos pares, uma cor depois
+  da outra, com a coloração das restrições que os corpos moles já usam.
+- **Força elétrica de longo alcance** (`ElectricLongRange`): todas as cargas interagem sem corte, somadas pela árvore
+  de volumes que a colisão já usa, construída sobre as partículas; cada nó vale pela carga, pelo dipolo e pelo
+  quadrupolo do grupo. No domínio periódico entram as imagens vizinhas e o termo do dipolo da caixa.
+- O passo estável passa a contar as ligações.
+
+Medidas (o smoke `molecules`, 145 s, oito casos):
+
+- **Água** (216 moléculas SPC/Fw, 298 K, 5 ps): ligação O–H 1,0312 Å, ângulo H–O–H 107,72°, dipolo 2,393 D — os
+  publicados do modelo (Wu, Tepper e Voth 2006) são 1,031 Å, 107,69° e 2,39 D; a molécula em repouso tem 113,24° e
+  2,19 D. Temperatura 296,6 K.
+- **Cadeia** de mil unidades: a energia das ligações, das exclusões e dos pares a 0,0002 % da conta de 64 bits; em 10
+  mil passos sem termostato a energia desvia 0,06 % da cinética e a ligação média fica em 0,9994.
+- **Ligações rígidas** (512 moléculas de dois átomos, 5 mil passos): o comprimento sai no máximo 1,3·10⁻⁶; a energia
+  desvia 0,26 % da cinética.
+- **Soma por árvore**: 0,73 % de erro na força no ângulo padrão (cargas soltas); 2,9 % na água periódica com abertura
+  0,3. A tabela completa está em `baseline.md` (T095).
+
+Defeitos achados no caminho:
+
+- A soma pelas imagens vizinhas dependia do dipolo total da caixa, que salta quando uma partícula dá a volta: erro de
+  9 % a 10 % e a água a 430 K em vez de 298 K. Corrigido com o termo do dipolo.
+- O orçamento de nós da árvore era um só para as 27 imagens e estourava no caso periódico. Passou a ser por imagem.
+- A ligação rígida pela conta do XPBD (na direção nova da ligação) faz trabalho e a energia deriva. Trocada pela do
+  SHAKE e do RATTLE (a direção do começo do passo).
+
+Desvios e limites:
+
+- T090: as ligações rígidas não passam pelo `XPBDFlow` — ele só age no pool dos corpos moles. Ficam no passo dos pares,
+  com a coloração e o molde por cor dele. Só as ligações de dentro de um corpo podem ser rígidas, e todas as do corpo
+  juntas; a avulsa (`Bond`) é sempre força.
+- T090: a coloração é a `ConstraintColoring` (a que o XPBD usa de fato), não o `GraphColorer`.
+- Só as ligações de dentro de um corpo derivam exclusões; as avulsas não.
+- No máximo 32 exclusões por partícula e 16 cores de ligações rígidas por corpo.
+- Com ligações rígidas, coordenadas grandes perdem energia: o arredondamento da posição em float32 dividido pelo passo
+  vira ruído de velocidade. Numa cadeia de 400 unidades de comprimento a energia derivou 11 % a 20 % em 5 mil passos;
+  numa caixa de 13 unidades, 0,26 %.
+- A soma por árvore erra mais com moléculas neutras: a água precisa de abertura 0,3 (o padrão é 0,5).
+- O caso periódico soma só as imagens vizinhas (piso de 1 % de erro contra Ewald). A soma em malha (Ewald) fica para
+  quando o motor tiver a transformada de Fourier na GPU (com a água 029), como a T094 prevê.
+- O termo do dipolo só entra com os três eixos periódicos; com um ou dois, a soma pelas imagens fica sem ele.
+- O custo da soma por árvore foi medido em nós visitados por partícula, não em tempo por passe.
