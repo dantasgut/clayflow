@@ -19,15 +19,20 @@ de registrar; smokes só em casos pequenos, um por vez, com a memória conferida
 
 ## Fase B — Atributos e campos (US1, US2)
 
-- [ ] T008 [US2] Em `src/scene/graph/SetNode.ts`: a entrada de campo tipada (`setFieldInput(tipo, domínio)`) generalizando `setPointInput`, com o contexto do elemento (posição, normal, uv, índice)
-- [ ] T009 [US2] Em `src/scene/graph/compileSetGraph.ts`: fundir o grafo de ponto de um campo com a ligação do buffer de atributos do domínio
-- [ ] T010 [US1] O nó de ponto `input.attribute` em `src/elements/nodes/input/index.ts`, resolvido pelo compilador no registro do domínio
-- [ ] T011 [US1] Os buffers de atributos por domínio nas portas `MESH` e `POINTS` em `src/elements/nodes/set/schemas.ts` e a alocação em `src/scene/graph/GraphFlow.ts`
+- [x] T008 [US2] Em `src/scene/graph/SetNode.ts`: a entrada de campo tipada (`setFieldInput(tipo, domínio)`) generalizando `setPointInput`, com o contexto do elemento (posição, normal, uv, índice)
+      Feito: `elementFieldTarget` (posição, normal, uv, índice → tipo) sobre a entrada de ponto que existe; as regras de vetor e de seleção no `set.setPosition`. O verdadeiro ou falso vale 1,0 ou 0,0 nas regras, como nos nós de condição
+- [x] T009 [US2] Em `src/scene/graph/compileSetGraph.ts`: fundir o grafo de ponto de um campo com a ligação do buffer de atributos do domínio
+      Feito de outro jeito: o atributo é uma variável (`var<private>`) que o programa do nó carrega do registro do domínio antes de avaliar a regra; o compilador sabe o que a regra lê pelas marcas dos nós de leitura
+- [x] T010 [US1] O nó de ponto `input.attribute` em `src/elements/nodes/input/index.ts`, resolvido pelo compilador no registro do domínio
+- [x] T011 [US1] Os buffers de atributos por domínio nas portas `MESH` e `POINTS` em `src/elements/nodes/set/schemas.ts` e a alocação em `src/scene/graph/GraphFlow.ts`
 - [ ] T012 [US1] Os nós `set.storeAttribute` e `set.convertDomain` em `src/elements/nodes/set/attributes.ts`, com os kernels em `src/elements/gpu/wgsl/nodes/set/`
+      Parcial: `storeAttribute` feito (por ponto e por face na malha, por ponto na nuvem); falta `set.convertDomain`
 - [ ] T013 [US2] A seleção: a entrada `selection` e o seu uso em `set.displace` (`src/elements/nodes/set/mesh.ts`)
+      Parcial: a seleção está no `set.setPosition`; falta no `set.displace`
 - [ ] T014 [P] [US1] A referência na CPU dos nós de atributo em `src/elements/nodes/reference/` e os testes em `src/elements/nodes/__tests__/setAttributes.test.ts`
-- [ ] T015 [US2] O nó `set.setPosition` (posição ou deslocamento por regra de vetor, com seleção) em `src/elements/nodes/set/mesh.ts`
-- [ ] T016 [US1] [US2] Casos `atributo` (sem o material ainda: lido por outro nó) e `campo` em `src/__smokes__/geometryGraph.ts`
+- [x] T015 [US2] O nó `set.setPosition` (posição ou deslocamento por regra de vetor, com seleção) em `src/elements/nodes/set/mesh.ts`
+- [x] T016 [US1] [US2] Casos `atributo` (sem o material ainda: lido por outro nó) e `campo` em `src/__smokes__/geometryGraph.ts`
+      Feito: `atributo` (4·10⁻⁸ por ponto, 7·10⁻⁸ por face) e `campo` (9·10⁻⁸; os não selecionados intactos)
 - [ ] T017 Ponto de controle da fase B
 
 ## Fase C — O mapa de origem, as primitivas e as operações (US4)

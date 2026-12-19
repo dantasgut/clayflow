@@ -263,9 +263,10 @@ export function compileSetGraph(
             const from = def.through[port];
             for (const [set, schema] of Object.entries(type.sets)) {
                 const local = `${port}.${set}`;
-                if (from !== undefined) {
-                    // A própria geometria da entrada: os mesmos conjuntos, sem buffer novo.
-                    const same = inputs.get(`${from}.${set}`)!;
+                const shared = from !== undefined ? `${from}.${set}` : def.shares[local];
+                if (shared !== undefined) {
+                    // A própria geometria da entrada (ou um conjunto dela): o mesmo conjunto, sem buffer novo.
+                    const same = inputs.get(shared)!;
                     outputs.set(local, same);
                     produced.set(`${id}.${local}`, same);
                     continue;
@@ -305,6 +306,7 @@ export function compileSetGraph(
                 const rule = def.counts[`${port}.${elements}`];
                 const source =
                     def.through[port]
+                    ?? def.shares[`${port}.${elements}`]?.split('.')[0]
                     ?? (typeof rule === 'object' ? rule.same.split('.')[0] : undefined);
                 const arrives =
                     source === undefined ? undefined : attributeInputs.get(`${source}.${domain}`);

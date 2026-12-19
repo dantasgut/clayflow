@@ -176,6 +176,11 @@ export interface SetNodeDefinitionOptions {
      * conjuntos da saída são os da entrada, sem cópia nem buffer novo — o nó que só guarda um atributo, ou só lê.
      */
     readonly through?: Readonly<Record<string, string>>;
+    /**
+     * Conjuntos de saída que são o próprio conjunto de uma entrada (`'saída.conjunto' → 'entrada.conjunto'`, do mesmo
+     * schema; spec 049): o nó que muda as posições e mantém os triângulos não os copia.
+     */
+    readonly shares?: Readonly<Record<string, string>>;
     /** Os atributos que o nó guarda e lê na geometria que passa por ele (spec 049). */
     readonly attributes?: SetNodeAttributes;
     /** Cria a instância (kernels ligados aos conjuntos). */
@@ -206,6 +211,7 @@ export interface SetNodeDefinition {
     readonly counts: Readonly<Record<string, SetCountRule>>;
     readonly animated: boolean;
     readonly through: Readonly<Record<string, string>>;
+    readonly shares: Readonly<Record<string, string>>;
     readonly attributes: Required<SetNodeAttributes>;
     readonly create: (c: SetNodeContext) => SetNodeInstance;
     /** Uso do nó com valores próprios. */
@@ -272,6 +278,13 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
         if (attributes.remaps.includes(out))
             fail(`'${out}' passa adiante e tem mapa de origem ao mesmo tempo`);
     }
+    const shares = Object.freeze({ ...(options.shares ?? {}) });
+    for (const [out, from] of Object.entries(shares)) {
+        const schema = outSets.get(out);
+        if (schema === undefined) fail(`'${out}' é partilhado, mas não é conjunto de saída`);
+        if (inSets.get(from) !== schema)
+            fail(`'${out}' partilha '${from}', que não é conjunto de entrada do mesmo schema`);
+    }
     const definition: SetNodeDefinition = Object.freeze({
         level: 'set' as const,
         name: options.name,
@@ -282,6 +295,7 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
         counts,
         animated: options.animated === true,
         through,
+        shares,
         attributes,
         create: options.create,
         with(values: Readonly<Record<string, ExtensionParamValue>>): SetNodeUse {

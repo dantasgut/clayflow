@@ -98,9 +98,9 @@ describe('set.storeAttribute (spec 049, T012)', () => {
         const source = sourceOf(h.core, 'n:store_pipeline');
         // O registro gerado do layout, com os dois atributos por ponto.
         expect(source).toMatch(/struct PointAttributes_[0-9a-f]{8} \{[^}]*slope: f32[^}]*wet: u32/);
-        // As variáveis das regras, carregadas do elemento (o verdadeiro ou falso volta de `u32`).
+        // As variáveis das regras, carregadas do elemento (o verdadeiro ou falso volta de `u32` como 1,0 ou 0,0).
         expect(source).toContain('var<private> attr_point_slope: f32;');
-        expect(source).toContain('attr_point_wet = a.wet != 0u;');
+        expect(source).toContain('attr_point_wet = f32(a.wet != 0u);');
         // O contexto do vértice e o campo guardado; o resto do registro segue.
         expect(source).toContain('let position = vec3f(m.px, m.py, m.pz);');
         expect(source).toContain('var a = point_attributes_in[i];');
@@ -114,7 +114,7 @@ describe('set.storeAttribute (spec 049, T012)', () => {
         const h = workHarness();
         run(storeAttribute('wet', 'bool'), context(h, layout, {}));
         expect(sourceOf(h.core, 'n:store_pipeline')).toContain(
-            'a.wet = select(0u, 1u, store_attribute_value(position, normal, uv, i));',
+            'a.wet = select(0u, 1u, store_attribute_value(position, normal, uv, i) > 0.5);',
         );
     });
 
@@ -228,5 +228,44 @@ describe('atributos no grafo (spec 049, T010–T012)', () => {
             ],
         });
         expect(() => compileSetGraph(g, (id) => g.node(id).values)).toThrow(/'d'.*'slope'/);
+    });
+});
+
+describe('set.setPosition (spec 049, T013 e T015)', () => {
+    it('na malha: um despacho pelo registro dos vértices; prontos — a posição fica, sem deslocamento, todos selecionados', () => {
+        const h = workHarness();
+        expect(
+            run(nodes.set.setPosition, context(h, AttributeLayout.empty, { vertices: 2 })),
+        ).toEqual([['set.setPosition', [-1, setDispatchOffset(2)]]]);
+        const source = sourceOf(h.core, 'n:position_pipeline');
+        expect(source).toContain('if (set_position_selection(p, n, uv, i) > 0.5) {');
+        expect(source).toContain(
+            'q = set_position_position(p, n, uv, i) + set_position_offset(p, n, uv, i);',
+        );
+        expect(source).toMatch(/fn set_position_position\([^)]*\) -> vec3f \{\s*return position;/);
+        expect(source).toMatch(
+            /fn set_position_offset\([^)]*\) -> vec3f \{\s*return vec3f\(0\.0\);/,
+        );
+        expect(source).toMatch(/fn set_position_selection\([^)]*\) -> f32 \{\s*return 1\.0;/);
+        // Sem atributos por ponto no grafo: o carregador pronto, que não lê nada.
+        expect(source).toContain('fn set_load_point_attributes(i: u32) {}');
+    });
+
+    it('com atributos por ponto no grafo, o programa carrega os do vértice antes das regras', () => {
+        const h = workHarness();
+        run(nodes.set.setPosition, context(h, layout, { vertices: 2 }));
+        const source = sourceOf(h.core, 'n:position_pipeline');
+        expect(source).toContain('let a = point_attributes_in[i];');
+        expect(source).toContain('attr_point_slope = a.slope;');
+    });
+
+    it('os triângulos são os da entrada, sem cópia; na nuvem de pontos o mesmo nó sobre os pontos', () => {
+        expect(nodes.set.setPosition.shares).toEqual({ 'mesh.triangles': 'mesh.triangles' });
+        expect(nodes.set.setPointsPosition.shares).toEqual({});
+        const h = workHarness();
+        run(nodes.set.setPointsPosition, context(h, AttributeLayout.empty, { points: 6 }));
+        expect(sourceOf(h.core, 'n:position_pipeline')).toContain(
+            'set_points_out[i] = SetPoint(q.x, q.y, q.z, m.nx, m.ny, m.nz);',
+        );
     });
 });

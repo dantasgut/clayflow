@@ -21,7 +21,8 @@ export const VALUE_TYPE: Readonly<Record<AttributeType, string>> = Object.freeze
     vec3f: 'vec3f',
     color: 'vec3f',
     i32: 'i32',
-    bool: 'bool',
+    // Verdadeiro ou falso é 1,0 ou 0,0 nas regras, como nos nós de condição (`condition.compare`).
+    bool: 'f32',
 });
 
 /** O valor nulo de cada tipo (o da regra pronta, sem nada ligado). */
@@ -29,7 +30,6 @@ export const ZERO: Readonly<Record<string, string>> = Object.freeze({
     f32: '0.0',
     vec3f: 'vec3f(0.0)',
     i32: '0i',
-    bool: 'false',
 });
 
 /** O nome da variável em que o atributo `name` do domínio `domain` fica à mão das regras. */
@@ -85,11 +85,14 @@ export function attributeBuffer(
     return resource;
 }
 
-/** A conversão do campo guardado para o valor da regra, e de volta (o verdadeiro ou falso é guardado como `u32`). */
+/**
+ * A conversão do campo guardado para o valor da regra, e de volta: o verdadeiro ou falso é guardado como `u32` e vale
+ * 1,0 ou 0,0 na regra (verdadeiro acima de 0,5).
+ */
 const load = (a: AttributeSpec, field: string): string =>
-    a.type === 'bool' ? `${field} != 0u` : field;
+    a.type === 'bool' ? `f32(${field} != 0u)` : field;
 export const storeConversion = (type: AttributeType, value: string): string =>
-    type === 'bool' ? `select(0u, 1u, ${value})` : value;
+    type === 'bool' ? `select(0u, 1u, ${value} > 0.5)` : value;
 
 /** O ponto em que o programa de um nó carrega os atributos do elemento `i`; pronto: nada a carregar. */
 export const attributesLoad: Readonly<Record<AttributeDomain, BindablePoint>> = Object.freeze(

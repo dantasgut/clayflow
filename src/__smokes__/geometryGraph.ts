@@ -3,12 +3,15 @@
 //     cada vértice por esse atributo lido numa regra (`attributeInput`); os vértices do alvo, lidos de volta só para a
 //     medida, conferem com a conta feita na CPU (≤ 1e-5). Um segundo atributo, por face (a altura do centro), é
 //     guardado e lido de volta do buffer do grafo.
+//   - campo: `set.setPosition` com o deslocamento por uma regra de vetor e a seleção por outra (x > 0), numa grade de
+//     16 × 16: os selecionados conferem com a conta na CPU (≤ 1e-5) e os outros ficam exatamente onde estavam.
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
 // Resultado: `GEOMETRYGRAPH SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
     attributeInput,
     Camera,
+    compareOps,
     compileSetGraph,
     createScene,
     DirectionalLight,
@@ -176,8 +179,106 @@ async function caseAttribute(): Promise<void> {
     app.dispose();
 }
 
+/** A altura do caso `campo`, na CPU. */
+const wave = (x: number, z: number): number => Math.sin(3 * x) * Math.cos(2 * z);
+
+async function caseField(): Promise<void> {
+    log('caso campo');
+    const N = 16;
+    // A regra do deslocamento (vetor) e a da seleção, escritas com os nós de cálculo que o grafo de material já tem:
+    // sobe sin(3x)·cos(2z) só onde x > 0; o resto fica onde está.
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+            p: graphArgument('position'),
+            xyz: nodes.math.split3,
+            three: nodes.math.value.with({ value: 3 }),
+            two: nodes.math.value.with({ value: 2 }),
+            sx: nodes.math.mul,
+            sz: nodes.math.mul,
+            sin: nodes.math.sin,
+            cos: nodes.math.cos,
+            h: nodes.math.mul,
+            zero: nodes.math.value.with({ value: 0 }),
+            up: nodes.math.combine3,
+            sel: nodes.condition.compare.with({ op: compareOps.greater }),
+            move: nodes.set.setPosition,
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['p.value', 'xyz.v'],
+            ['xyz.x', 'sx.a'],
+            ['three.value', 'sx.b'],
+            ['xyz.z', 'sz.a'],
+            ['two.value', 'sz.b'],
+            ['sx.value', 'sin.x'],
+            ['sz.value', 'cos.x'],
+            ['sin.value', 'h.a'],
+            ['cos.value', 'h.b'],
+            ['zero.value', 'up.x'],
+            ['h.value', 'up.y'],
+            ['zero.value', 'up.z'],
+            ['up.value', 'move.offset'],
+            ['xyz.x', 'sel.a'],
+            ['sel.value', 'move.selection'],
+            ['g.mesh', 'move.mesh'],
+            ['move.mesh', 'out.mesh'],
+        ],
+    });
+    const app = await createApp();
+    const setGraph = new SetGraph({ graph });
+    const vertices = N * N;
+    const triangles = 2 * (N - 1) * (N - 1);
+    const geometry = new GraphGeometry({ vertexCapacity: vertices, indexCapacity: triangles * 3 });
+    app.world.insert(
+        setGraph
+            .add(geometry)
+            .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 300);
+    for (let k = 0; k < 4; k++) app.step(1 / 60);
+    const series = app.resources.channelOf(geometry, 'vertices');
+    const out = await readBuffer(
+        app,
+        series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!,
+        'geometry_graph_field',
+    );
+    let worst = 0;
+    let selected = 0;
+    let kept = 0;
+    for (let i = 0; i < vertices; i++) {
+        const [x, y, z] = [out[i * 8]!, out[i * 8 + 1]!, out[i * 8 + 2]!];
+        const on = x > 0;
+        if (on) selected++;
+        else if (y === 0) kept++;
+        worst = Math.max(worst, Math.abs(y - (on ? wave(x, z) : 0)));
+    }
+    log(
+        `  ${vertices} vértices: ${selected} selecionados (x > 0), ${kept} dos outros ${vertices - selected} intactos; maior erro = ${worst.toExponential(2)}`,
+    );
+    check(
+        selected > 0 && selected < vertices,
+        `a seleção separa os vértices (${selected} de ${vertices})`,
+    );
+    check(kept === vertices - selected, 'os não selecionados ficam exatamente onde estavam');
+    check(
+        worst <= 1e-5,
+        `a posição pela regra confere com a conta na CPU (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+    );
+    // Os triângulos da saída são os da grade (o mesmo conjunto, sem cópia): o índice do alvo confere.
+    const plan = compileSetGraph(graph, (n) => setGraph.valuesOf(n));
+    const node = (id: string) => plan.nodes.find((n) => n.id === id)!;
+    check(
+        node('move').outputs.get('mesh.triangles') === node('g').outputs.get('mesh.triangles'),
+        'os triângulos de quem só move pontos são os da entrada, sem cópia',
+    );
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
+    campo: caseField,
 };
 
 async function main(): Promise<void> {

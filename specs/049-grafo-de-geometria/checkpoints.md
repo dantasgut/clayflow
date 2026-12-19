@@ -27,3 +27,37 @@
 
 **Próximo**: fase B — a entrada de campo tipada com o contexto do elemento, os buffers de atributos nas portas, guardar
 e ler atributos, a seleção.
+
+## 2026-12-19 — Fase B (parcial): atributos e regras na GPU
+
+**Feito**
+
+- O compilador planeja um buffer de atributos por domínio em cada porta de geometria: próprio em quem cria a geometria,
+  em quem guarda naquele domínio e em quem muda a quantidade de elementos; o da entrada em quem só passa. O tipo da porta
+  diz qual conjunto é o de cada domínio (na malha, ponto → vértices e face → triângulos).
+- A geometria que só passa (`through`) e o conjunto partilhado (`shares`) não ganham buffer: quem guarda um atributo não
+  copia a malha, e quem só move pontos não copia os triângulos.
+- `storeAttribute(nome, tipo, domínio)` guarda o valor de uma regra, por ponto e por face na malha e por ponto na nuvem
+  de pontos. `attributeInput(nome, tipo, domínio)` é o nó de ponto que o lê numa regra.
+- `set.setPosition` (malha) e `set.setPointsPosition`: a posição e o deslocamento por regras de vetor, com seleção.
+- `set.displace` passou a carregar os atributos do vértice antes da regra da altura.
+
+**Como a regra lê um atributo** (diferente do plano): cada atributo é uma variável do programa; o programa do nó chama
+um carregador — gerado do layout do grafo — que copia o registro do elemento para as variáveis antes de avaliar a regra.
+Os programas dos nós que já existiam só ganharam essa chamada; o mesmo nó de leitura servirá ao material, com as
+variáveis carregadas dos interpoladores.
+
+**Decidido**
+
+- A seleção e o verdadeiro ou falso valem 1,0 ou 0,0 nas regras (verdadeiro acima de 0,5), como os nós de condição que
+  o grafo de material já tem; o atributo é guardado como inteiro.
+
+**Conferido**
+
+- 399 testes de `src/elements/nodes` e `src/scene/graph` passam (36 novos).
+- Smoke `geometryGraph`, na GPU: `atributo` (erro 4·10⁻⁸ por ponto e 7·10⁻⁸ por face) e `campo` (9·10⁻⁸; os 128 não
+  selecionados de 256 exatamente onde estavam). `nodeGraphs` parte b segue passando. Memória presa igual antes e depois
+  (1,7 GB).
+
+**Falta da fase B**: converter atributo entre domínios; a seleção no `set.displace`; a referência dos nós de atributo na
+CPU como módulo (hoje a conta está no smoke); a contagem de buffers por estágio no pior nó (M5).
