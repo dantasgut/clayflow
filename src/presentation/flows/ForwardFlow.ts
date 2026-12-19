@@ -112,8 +112,9 @@ import {
     forwardMaterialAdapter,
     materialPoint,
 } from '../../elements/material/point/shaders';
+import { SCENE_BACKGROUND_COLOR } from '../../elements/scene/points/lighting';
 
-const CLEAR_COLOR: readonly [number, number, number, number] = [0.05, 0.07, 0.12, 1.0];
+const CLEAR_COLOR: readonly [number, number, number, number] = [...SCENE_BACKGROUND_COLOR, 1.0];
 
 const VERTEX_LAYOUT = [
     {

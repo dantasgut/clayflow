@@ -147,6 +147,7 @@ export class PairBody extends ParticleBody<PairBodyData> {
         const pos = new Float32Array(4 * count);
         const vel = new Float32Array(4 * count);
         const aux = new Float32Array(4 * count);
+        const color = new Float32Array(4 * count);
         for (let i = 0; i < count; i++) {
             const species = (Array.isArray(list) ? list[i] : list) as Species;
             for (let k = 0; k < 3; k++) {
@@ -157,6 +158,7 @@ export class PairBody extends ParticleBody<PairBodyData> {
             vel[4 * i + 3] = species.mass;
             aux[4 * i] = options.temperatures?.[i] ?? 0;
             aux[4 * i + 2] = species.charge;
+            color.set([...species.color, 1], 4 * i);
         }
         // As ligações de dentro do corpo (T088): os índices locais, que a C2 troca pelos slots.
         const b = options.bonds;
@@ -221,7 +223,7 @@ export class PairBody extends ParticleBody<PairBodyData> {
             exclusions: others.length,
         };
         this.data = {
-            ...this.bodyData({ pos, vel, aux, excl_first: first, excl_count: counts }),
+            ...this.bodyData({ pos, vel, aux, color, excl_first: first, excl_count: counts }),
             ...this.energyRange(SOFT_ENERGY_ALGORITHM.PAIR),
             life: particleLifeData(count),
             bonds,
@@ -339,6 +341,11 @@ export class PairBody extends ParticleBody<PairBodyData> {
                   ]
                 : []),
         ];
+    }
+
+    /** A cor da espécie de cada partícula, no registro dela. */
+    override get colorField(): string | undefined {
+        return 'color';
     }
 
     /**

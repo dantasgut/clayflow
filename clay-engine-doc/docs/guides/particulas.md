@@ -195,6 +195,9 @@ Erros medidos (smoke `molecules`; o líquido de Lennard-Jones dos resultados de 
 
 Os 100 mil passos de mil partículas levam cerca de 80 s. Limite: 16 espécies por domínio.
 
+No desenho, cada partícula sai com a cor da espécie dela (`Species({ color: [r, g, b] })`, branco sem ela), que
+multiplica a do material do corpo. O raio é o do material, igual para todas.
+
 ## 8. Ligações, exclusões e ligações rígidas
 
 As ligações de dentro de um corpo vão nas opções dele; as partículas ligadas deixam de interagir pelo par (as

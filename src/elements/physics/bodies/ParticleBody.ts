@@ -130,6 +130,14 @@ export abstract class ParticleBody<
         return (flags & BODY_FLAG.fixed) !== 0;
     }
 
+    /**
+     * O campo do registro da partícula (`vec4f`) que leva a cor dela no desenho; `undefined` sem ele (o desenho usa a
+     * cor do material). Um campo `color` no registro não basta: em alguns solvers ele é dado da simulação.
+     */
+    get colorField(): string | undefined {
+        return undefined;
+    }
+
     /** A partícula guarda o registro do corpo (o schema tem `block: vec4i`)? */
     private get indexed(): boolean {
         return this.particleSchema.fields.get('block') === FieldType.vec4i;

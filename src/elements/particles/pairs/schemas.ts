@@ -6,7 +6,7 @@ import { sharedConstant } from '../../../scene/shaders/SharedConstant';
  * Uma partícula de um corpo de pares (spec 047, US5): `pos` = a posição no domínio e a espécie (w: o índice dela no
  * domínio); `vel` = a velocidade e a massa (w); `acc` = a aceleração do passo e a parte da partícula na energia
  * potencial dos pares (w: metade de cada par); `aux` = a temperatura (x), a taxa com que ela muda pelos pares (y) e a
- * carga (z); `excl_first` e `excl_count` = as exclusões dela (as partículas ligadas a ela, que não interagem com ela
+ * carga (z); `color` = a cor no desenho (a da espécie); `excl_first` e `excl_count` = as exclusões dela (as partículas ligadas a ela, que não interagem com ela
  * pelo par).
  */
 export const PairParticleSchema = new StructSchema('PairParticle', {
@@ -14,6 +14,8 @@ export const PairParticleSchema = new StructSchema('PairParticle', {
     vel: FieldType.vec4f,
     acc: FieldType.vec4f,
     aux: FieldType.vec4f,
+    /** A cor da partícula no desenho (a da espécie dela; multiplica a do material do corpo). */
+    color: FieldType.vec4f,
     /** As exclusões da partícula (spec 047, T091): a primeira no pool `PairExclusion` e quantas. */
     excl_first: FieldType.u32,
     excl_count: FieldType.u32,

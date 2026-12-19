@@ -975,9 +975,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     marks: sphereMarks(material),
                     look:
                         body instanceof ParticleSystem ? body.attributes.look : NO_ATTRIBUTES.look,
-                    colorOffsetVec4: body.particleSchema.fields.has('color')
-                        ? body.particleSchema.offsetOf('color') / 16
-                        : NONE.value,
+                    colorOffsetVec4:
+                        body.colorField === undefined
+                            ? NONE.value
+                            : body.particleSchema.offsetOf(body.colorField) / 16,
                     emission: sphereEmission(material),
                     tint: material.particleOccluder.color,
                     anchor: [...ParticlePhysics.of(this.world).anchor, 0],

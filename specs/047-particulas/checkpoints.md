@@ -432,3 +432,50 @@ As duas falhas novas da bateria, repetidas sozinhas com o aval do usuário:
   a uma razão na mesma rodada (a malha de 100 800 triângulos no máximo 3× a de 6 300; mede 1,3 a 2,0). C39 fechada.
 
 A 047 não tem tarefa aberta. Seguem abertas as faltas vistas nas cenas (a entrada anterior).
+
+## 2026-12-18 — As faltas vistas nas cenas: a cor por espécie
+
+Em `bugfix/047-faltas-das-cenas`. As moléculas saíam todas de uma cor: o desenho só usava a cor do registro da
+partícula de efeito. A espécie ganhou `color`; o registro da partícula dos pares leva a cor da espécie dela; e o corpo
+de partículas declara qual campo do registro é a cor de desenho (`ParticleBody.colorField`: a partícula de efeito e a
+de pares; o `color` do SPH é dado do solver e segue fora). O desenho e as esferas da estrutura de raios perguntam ao
+corpo — antes a estrutura de raios lia qualquer campo chamado `color`, inclusive o do SPH. O raio continua o do
+material. Smokes `molecules`, `particles`, `particleEffects` e `embers` passam; 3035 testes de unidade.
+
+### O fundo preto com névoa e sem céu
+
+Sem céu, o fundo era a cor da limpeza do quadro; com um volume de névoa na cena, o desenho passa a pintar o fundo
+(o céu atrás da névoa) e o céu sem contribuinte valia preto. O fundo sem céu passou a valer a cor da limpeza
+(`SCENE_BACKGROUND_COLOR`, uma constante só para os dois). Duas medidas de smoke contavam com o fundo preto e foram
+refeitas: o `volume` do `orbitals` desconta o fundo (o canto da imagem), e o `chama` do `smoke` mede a emissão contra
+a mesma região com a fumaça já fria (a fumaça fria espalha luz mais clara que o fundo azulado: descontar o fundo ao
+lado não bastava). Passam: `orbitals` `volume`, `smoke`, `particleVolume`, `readiness`, `farOrigin`, `deviceFloor` e
+`fog`. Cenas `fumaca` e `fogo` conferidas no app.
+
+### Os riscos escuros atrás de corpos em movimento: não reproduzidos
+
+Vistos em 3 capturas do app ao vivo (cena `juntas`), em duas rodadas. Depois disso, 30 capturas ao vivo seguidas, com e
+sem mudança no motor, saíram limpas; o gravador a 60 e a 120 quadros por segundo e um caso de smoke montado para isso
+também. Três hipóteses testadas e descartadas por medida (o fundo sem céu sem luz no alvo da luz; a razão da luz direta
+pela total no histórico da borda; os quadros sem passo de física). Nenhuma mudança ficou no motor: um conserto que não
+muda nenhuma medida não é conserto. Registrado como C40, com o que foi descartado e o caminho para pegar o defeito
+nascendo. O gravador do app ganhou `?hz=` (a duração do quadro gravado), que serviu para descartar os quadros sem
+passo.
+
+### As outras faltas das cenas: o que era defeito e o que não era
+
+- **As barras que "se desfazem em contas"** (cena `ruptura`): não é defeito. As barras rompem no topo pelo próprio peso,
+  caem inteiras e se estilhaçam no impacto com o chão: o material da cena rompe a 1,5 kPa, e a queda de 60 cm dá dezenas
+  de kPa.
+- **"Corpo mole atravessa corpo mole do mesmo solver"**: não reproduz. Na cena `mole-e-rigido`, um cubo solto sobre
+  outro (os dois do XPBD) pousa nele e rola para o lado. A afirmação veio de quem escreveu a cena e estava errada; o par
+  de cubos ficou na cena.
+- **O custo dos corpos moles**: medido ligando e desligando no gravador do app (o tempo por passe não é confiável nesta
+  máquina: um passe conta o fim do anterior, e separar um passe em três não mudou o quadro). O contato entre triângulos
+  de corpos moles (046, T075) custava 9 dos 24 ms do quadro nas cenas `mole-e-rigido` e `casca` (menos de 1 200
+  triângulos): 1 ms montar a grade, 2 ms o vértice contra triângulo e 6 ms o aresta contra aresta, que comparava cada
+  triângulo com todos os das 27 células em volta. O item da grade passou a levar o raio do triângulo, e o par com os
+  centros mais longe que os raios somados à espessura é descartado antes de ler as partículas (conservador: nenhum
+  ponto do triângulo passa do raio). O quadro caiu de 24 para 19 ms nas duas cenas; a física não mudou (`softSurface`,
+  `softEnergy`, `femElastic`, `bodyTypes`, `trajectories` e `mechanics` passam, com as trajetórias de referência).
+  Não medi de novo o cubo de elementos finitos de 3072 tetraedros nem a neve do MPM (as cenas não os têm).
