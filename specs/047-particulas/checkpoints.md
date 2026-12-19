@@ -432,3 +432,12 @@ As duas falhas novas da bateria, repetidas sozinhas com o aval do usuário:
   a uma razão na mesma rodada (a malha de 100 800 triângulos no máximo 3× a de 6 300; mede 1,3 a 2,0). C39 fechada.
 
 A 047 não tem tarefa aberta. Seguem abertas as faltas vistas nas cenas (a entrada anterior).
+
+## 2026-12-18 — As faltas vistas nas cenas: a cor por espécie
+
+Em `bugfix/047-faltas-das-cenas`. As moléculas saíam todas de uma cor: o desenho só usava a cor do registro da
+partícula de efeito. A espécie ganhou `color`; o registro da partícula dos pares leva a cor da espécie dela; e o corpo
+de partículas declara qual campo do registro é a cor de desenho (`ParticleBody.colorField`: a partícula de efeito e a
+de pares; o `color` do SPH é dado do solver e segue fora). O desenho e as esferas da estrutura de raios perguntam ao
+corpo — antes a estrutura de raios lia qualquer campo chamado `color`, inclusive o do SPH. O raio continua o do
+material. Smokes `molecules`, `particles`, `particleEffects` e `embers` passam; 3035 testes de unidade.

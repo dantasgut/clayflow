@@ -1003,10 +1003,12 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 blockOffsetVec4: schema.fields.has('block')
                     ? schema.offsetOf('block') / 16
                     : NONE.value,
-                // A cor do registro da partícula de efeito (a que a fonte deu); o `color` de outros schemas é campo do
-                // solver, não cor de desenho.
+                // A cor do registro da partícula, nos corpos que a declaram (`ParticleBody.colorField`: a da partícula de
+                // efeito, que a fonte deu, e a da espécie nos pares); o `color` de outros schemas é campo do solver.
                 colorOffsetVec4:
-                    schema === EffectParticleSchema ? schema.offsetOf('color') / 16 : NONE.value,
+                    drawn.body.colorField === undefined
+                        ? NONE.value
+                        : schema.offsetOf(drawn.body.colorField) / 16,
                 fnSlot:
                     fnParams === undefined
                         ? 0

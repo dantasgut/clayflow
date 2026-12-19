@@ -33,7 +33,14 @@ describe('pares: as interações e a tabela por par de espécies (spec 047, T076
     it('a espécie e o domínio conferem os valores; o índice da espécie é o lugar dela na lista', () => {
         expect(() => new Species({ mass: 0 })).toThrow(/mass/);
         expect(() => new Species({ mass: 1, radius: 0 })).toThrow(/radius/);
-        expect(new Species({ mass: 3 })).toMatchObject({ mass: 3, charge: 0, radius: 0.5 });
+        expect(new Species({ mass: 3 })).toMatchObject({
+            mass: 3,
+            charge: 0,
+            radius: 0.5,
+            color: [1, 1, 1],
+        });
+        expect(new Species({ mass: 1, color: [0.9, 0.2, 0.1] }).color).toEqual([0.9, 0.2, 0.1]);
+        expect(() => new Species({ mass: 1, color: [1, -1, 0] })).toThrow(/color/);
         const d = domain();
         expect(d.indexOf(ion)).toBe(1);
         expect(() => d.indexOf(new Species({ mass: 1 }))).toThrow(/domínio/);
@@ -221,7 +228,18 @@ describe('pares: as interações e a tabela por par de espécies (spec 047, T076
         // A temperatura pela cinética: 2·K / (3·N·k_B).
         expect(body.temperature(9, 1)).toBe(2);
         expect(body.temperature(4.5 * 1.380649e-23)).toBeCloseTo(1, 12);
-        const { pos, vel, aux } = body.data.body as Record<string, Float32Array>;
+        const { pos, vel, aux, color } = body.data.body as Record<string, Float32Array>;
+        // A cor da espécie de cada partícula no registro (branco sem ela): o desenho a multiplica pela do material.
+        expect([...color!]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+        const red = new Species({ mass: 1, color: [1, 0.25, 0] });
+        const tinted = new PairBody({
+            domain: new PairDomain({ species: [argon, red], size: [10, 10, 10], timeStep: 1 }),
+            species: [red, argon],
+            positions: [0, 0, 0, 1, 0, 0],
+        });
+        expect([...(tinted.data.body as Record<string, Float32Array>).color!]).toEqual([
+            1, 0.25, 0, 1, 1, 1, 1, 1,
+        ]);
         expect([...pos!]).toEqual([0, 0, 0, 0, 1, 2, 3, 1, -1, -2, -3, 2]);
         expect([...vel!]).toEqual([0, 0, 0, 1, 0.5, 0, 0, 4, 0, 0, 0, 2]);
         expect([...aux!]).toEqual([10, 0, 0, 0, 20, 0, 2, 0, 30, 0, -1, 0]);

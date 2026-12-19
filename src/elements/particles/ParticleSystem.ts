@@ -205,6 +205,11 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
         };
     }
 
+    /** A cor que a fonte deu a cada partícula de efeito, no registro dela. */
+    override get colorField(): string | undefined {
+        return this.particleSchema === EffectParticleSchema ? 'color' : undefined;
+    }
+
     /**
      * As partículas (zeradas; `block.w` aponta o anel), a vida (zerada: todas mortas) e o anel, no mesmo slot dos três
      * pools.
