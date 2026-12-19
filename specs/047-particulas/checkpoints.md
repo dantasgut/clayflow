@@ -451,3 +451,13 @@ refeitas: o `volume` do `orbitals` desconta o fundo (o canto da imagem), e o `ch
 a mesma região com a fumaça já fria (a fumaça fria espalha luz mais clara que o fundo azulado: descontar o fundo ao
 lado não bastava). Passam: `orbitals` `volume`, `smoke`, `particleVolume`, `readiness`, `farOrigin`, `deviceFloor` e
 `fog`. Cenas `fumaca` e `fogo` conferidas no app.
+
+### Os riscos escuros atrás de corpos em movimento: não reproduzidos
+
+Vistos em 3 capturas do app ao vivo (cena `juntas`), em duas rodadas. Depois disso, 30 capturas ao vivo seguidas, com e
+sem mudança no motor, saíram limpas; o gravador a 60 e a 120 quadros por segundo e um caso de smoke montado para isso
+também. Três hipóteses testadas e descartadas por medida (o fundo sem céu sem luz no alvo da luz; a razão da luz direta
+pela total no histórico da borda; os quadros sem passo de física). Nenhuma mudança ficou no motor: um conserto que não
+muda nenhuma medida não é conserto. Registrado como C40, com o que foi descartado e o caminho para pegar o defeito
+nascendo. O gravador do app ganhou `?hz=` (a duração do quadro gravado), que serviu para descartar os quadros sem
+passo.
