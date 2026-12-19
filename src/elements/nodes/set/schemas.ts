@@ -82,6 +82,13 @@ export const DistributeParamsSchema = new StructSchema(
     uniform,
 );
 
+/** Parâmetros da distância mínima de `set.distributeSpaced`: a distância, a semente e a capacidade de candidatos. */
+export const SpacedParamsSchema = new StructSchema(
+    'SpacedParams',
+    { distance: FieldType.f32, seed: FieldType.u32, capacity: FieldType.u32 },
+    uniform,
+);
+
 /** Parâmetros da contagem aceita por compactação (`set_accepted`): registro de saída e capacidade. */
 export const SetAcceptedParamsSchema = new StructSchema(
     'SetAcceptedParams',

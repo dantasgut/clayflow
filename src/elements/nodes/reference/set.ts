@@ -720,3 +720,56 @@ export function meshToPoints(
     });
     return { points, origins };
 }
+
+/**
+ * A distância mínima de `set.distributeSpaced`: dos pontos `positions` (três números cada; os aceitos pela densidade,
+ * em ordem, com o número do candidato de cada um em `candidates`), os índices dos que ficam. As mesmas rodadas da GPU:
+ * a prioridade é o hash (semente, candidato, 0x5bd1e995), com o desempate pelo índice; em cada rodada sai quem tem um
+ * vizinho a menos de `distance` que já ficou, e fica quem não tem vizinho por decidir com prioridade maior.
+ */
+export function spacePoints(
+    positions: ArrayLike<number>,
+    candidates: ArrayLike<number>,
+    distance: number,
+    seed: number,
+    rounds: number,
+): number[] {
+    const count = candidates.length;
+    const priority = Array.from({ length: count }, (_, i) =>
+        hash3(seed >>> 0, candidates[i]!, 0x5bd1e995),
+    );
+    const near: number[][] = Array.from({ length: count }, () => []);
+    for (let i = 0; i < count; i++)
+        for (let j = i + 1; j < count; j++) {
+            const d = Math.hypot(
+                positions[i * 3]! - positions[j * 3]!,
+                positions[i * 3 + 1]! - positions[j * 3 + 1]!,
+                positions[i * 3 + 2]! - positions[j * 3 + 2]!,
+            );
+            if (d < distance) {
+                near[i]!.push(j);
+                near[j]!.push(i);
+            }
+        }
+    let state = new Uint8Array(count);
+    for (let r = 0; r < rounds; r++) {
+        const next = new Uint8Array(count);
+        for (let i = 0; i < count; i++) {
+            if (state[i] !== 0) {
+                next[i] = state[i]!;
+                continue;
+            }
+            let waits = false;
+            let leaves = false;
+            for (const j of near[i]!) {
+                if (state[j] === 1) leaves = true;
+                const before =
+                    priority[j]! < priority[i]! || (priority[j] === priority[i] && j < i);
+                if (state[j] === 0 && before) waits = true;
+            }
+            next[i] = leaves ? 2 : waits ? 0 : 1;
+        }
+        state = next;
+    }
+    return Array.from({ length: count }, (_, i) => i).filter((i) => state[i] === 1);
+}

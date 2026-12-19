@@ -8,28 +8,16 @@ import { bindPoints, type BindablePoint } from '../../../scene/shaders/bindPoint
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import { setCount } from '../../gpu/compute/shaders';
+import { ORIGIN_DOMAINS as DOMAINS, originWrite, SetOriginSchema } from './origin';
 import { setCommon, setResources as R } from './shaders';
 import type { SetNodeKernels } from './SetNodeKernels';
+
+export { originWrite, SetOriginSchema };
 
 // O mapa de origem e o transporte dos atributos (spec 049, D3): o nó que muda a quantidade de elementos (juntar, apagar,
 // subdividir, converter em pontos, distribuir) escreve, para cada elemento novo, de onde ele veio — até três elementos
 // da entrada, com pesos —, e um programa gerado do layout do grafo leva todos os atributos do domínio pelo mapa. O nó
 // não conhece os atributos.
-
-/**
- * A origem de um elemento novo: os elementos `a`, `b` e `c` da entrada `source` (0 ou 1) com os pesos `wa`, `wb` e
- * `wc`. Os atributos de número, vetor e cor são a soma pesada; os inteiros e os de verdadeiro ou falso são os de `a`.
- */
-export const SetOriginSchema = new StructSchema('SetOrigin', {
-    a: FieldType.u32,
-    b: FieldType.u32,
-    c: FieldType.u32,
-    source: FieldType.u32,
-    wa: FieldType.f32,
-    wb: FieldType.f32,
-    wc: FieldType.f32,
-    pad: FieldType.f32,
-});
 
 /** Parâmetros do transporte: o registro de contagem dos elementos de saída. */
 export const TransferParamsSchema = new StructSchema(
@@ -37,8 +25,6 @@ export const TransferParamsSchema = new StructSchema(
     { elements_slot: FieldType.u32 },
     { addressSpace: 'uniform' },
 );
-
-const DOMAINS = ['point', 'face', 'instance'] as const;
 
 const originOut = Object.freeze(
     Object.fromEntries(
@@ -53,26 +39,6 @@ const originOut = Object.freeze(
             }),
         ]),
     ) as Record<AttributeDomain, WgslResource>,
-);
-
-/**
- * O ponto em que o programa de um nó escreve a origem do elemento `i` do domínio: `set_write_<domínio>_origin(i, o)`.
- * Pronto: nada a escrever (sem atributos no domínio).
- */
-export const originWrite: Readonly<Record<AttributeDomain, BindablePoint>> = Object.freeze(
-    Object.fromEntries(
-        DOMAINS.map((domain) => [
-            domain,
-            Object.freeze({
-                name: `set_write_${domain}_origin`,
-                ready: wgslModule({
-                    name: `set_write_${domain}_origin_ready`,
-                    source: `// Sem atributos por ${domain} no grafo: a origem não é guardada (spec 049).\nfn set_write_${domain}_origin(i: u32, o: SetOrigin) {}`,
-                    structs: [SetOriginSchema],
-                }),
-            }),
-        ]),
-    ) as Record<AttributeDomain, BindablePoint>,
 );
 
 const originWriter = Object.freeze(

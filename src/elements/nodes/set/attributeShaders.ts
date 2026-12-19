@@ -169,3 +169,81 @@ export function withAttributes(
         bindings: [[loader.resource, buffer.buffer]],
     };
 }
+
+/**
+ * O ponto em que o programa de um nó carrega os atributos por ponto interpolados num lugar da malha — os três vértices
+ * `corners` com os pesos `weights` (spec 049: a regra avaliada dentro de um triângulo). Pronto: nada a carregar.
+ */
+export const attributesMix: BindablePoint = Object.freeze({
+    name: 'set_mix_point_attributes',
+    ready: wgslModule({
+        name: 'set_mix_point_attributes_ready',
+        source: '// Sem atributos por ponto no grafo: nada a carregar (spec 049).\nfn set_mix_point_attributes(corners: vec3u, weights: vec3f) {}',
+    }),
+});
+
+const mixers = new Map<string, { module: WgslModule; resource: WgslResource }>();
+
+/**
+ * O módulo gerado que carrega os atributos por ponto interpolados nas variáveis das regras (os de número, vetor e cor
+ * pela soma pesada; os inteiros e os de verdadeiro ou falso, os do primeiro vértice — a mesma regra do transporte),
+ * com o recurso do buffer que ele lê; `undefined` sem atributos por ponto.
+ */
+export function attributesMixer(
+    layout: AttributeLayout,
+): { module: WgslModule; resource: WgslResource } | undefined {
+    const schema = layout.schema('point');
+    if (schema === undefined) return undefined;
+    let mixer = mixers.get(schema.name);
+    if (mixer === undefined) {
+        const resource = attributeBuffer(schema, 'point', 'in');
+        const list = layout.domain('point');
+        const source = [
+            '// Os atributos por ponto interpolados nos três vértices `corners`, nas variáveis que as regras leem (spec 049;',
+            '// gerado do layout).',
+            'fn set_mix_point_attributes(corners: vec3u, weights: vec3f) {',
+            `    let x = ${resource.name}[corners.x];`,
+            `    let y = ${resource.name}[corners.y];`,
+            `    let z = ${resource.name}[corners.z];`,
+            ...list.map((a) =>
+                a.type === 'i32' || a.type === 'bool'
+                    ? `    ${attributeVariableName('point', a.name)} = ${load(a, `x.${a.name}`)};`
+                    : `    ${attributeVariableName('point', a.name)} = x.${a.name} * weights.x + y.${a.name} * weights.y + z.${a.name} * weights.z;`,
+            ),
+            '}',
+        ].join('\n');
+        mixer = {
+            resource,
+            module: wgslModule({
+                name: `set_mix_point_attributes_${schema.name}`,
+                source,
+                requires: [
+                    resource,
+                    ...list.map((a) => attributeVariable('point', a.name, a.type)),
+                ],
+                structs: [schema],
+            }),
+        };
+        mixers.set(schema.name, mixer);
+    }
+    return mixer;
+}
+
+/**
+ * O programa `shader` de um nó com os atributos por ponto da malha na porta `port` interpolados à mão das regras: o
+ * programa chama `set_mix_point_attributes(vértices, pesos)` antes de avaliar a regra. Sem atributos por ponto, o
+ * programa como está.
+ */
+export function withMixedAttributes(
+    shader: WgslModule,
+    c: SetNodeContext,
+    port: string,
+): { shader: WgslModule; bindings: (readonly [WgslResource, BindingSource])[] } {
+    const mixer = attributesMixer(c.layout);
+    const buffer = c.attributes('input', port, 'point');
+    if (mixer === undefined || buffer === undefined) return { shader, bindings: [] };
+    return {
+        shader: bindPoints(shader, new Map([[attributesMix, mixer.module]])),
+        bindings: [[mixer.resource, buffer.buffer]],
+    };
+}

@@ -9,6 +9,9 @@
 //     referência da CPU (`nodes/reference/set.ts`): vértices ≤ 1e-5 e os mesmos triângulos.
 //   - malha: juntar, subdividir, apagar por ponto e por face e os pontos das faces, com atributos por ponto e por face
 //     levados pelo mapa de origem: contagens, vértices, triângulos e atributos contra a referência da CPU.
+//   - pontos: a distribuição sobre a malha com a densidade lendo um atributo interpolado (contra a referência) e a
+//     variante com distância mínima (subconjunto, nenhum par a menos da distância, ninguém tirado à toa), as duas
+//     iguais bit a bit em duas execuções.
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
 // Resultado: `GEOMETRYGRAPH SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -729,11 +732,175 @@ async function caseMesh(): Promise<void> {
     }
 }
 
+async function casePoints(): Promise<void> {
+    log('caso pontos');
+    const N = 9;
+    const PER_TRIANGLE = 4;
+    const SEED = 5;
+    const DISTANCE = 0.15;
+    // Uma grade com o atributo `h` = x por ponto; a densidade das duas distribuições é 1 onde `h` (interpolado no
+    // candidato) passa de zero, e 0 no resto: só a metade x > 0 recebe pontos.
+    const build = (): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+                p: graphArgument('position'),
+                xyz: nodes.math.split3,
+                h: storeAttribute('h', 'f32'),
+                rd: attributeInput('h', 'f32').with({}),
+                sel: nodes.condition.compare.with({ op: compareOps.greater }),
+                plain: nodes.set.distributeOnMesh.with({ per_triangle: PER_TRIANGLE, seed: SEED }),
+                spaced: nodes.set.distributeSpaced.with({
+                    per_triangle: PER_TRIANGLE,
+                    seed: SEED,
+                    distance: DISTANCE,
+                }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['g.mesh', 'h.mesh'],
+                ['p.value', 'xyz.v'],
+                ['xyz.x', 'h.value'],
+                ['rd.value', 'sel.a'],
+                ['h.mesh', 'plain.mesh'],
+                ['sel.value', 'plain.density'],
+                ['h.mesh', 'spaced.mesh'],
+                ['sel.value', 'spaced.density'],
+                ['h.mesh', 'out.mesh'],
+            ],
+        });
+    const triangles = 2 * (N - 1) * (N - 1);
+    const read = async (): Promise<{
+        plain: Float32Array;
+        spaced: Float32Array;
+        plainH: number[];
+        spacedH: number[];
+    }> => {
+        const run = await runGraph(build(), N * N, triangles);
+        const schema = run.plan.attributes.schema('point')!;
+        const stride = schema.stride / 4;
+        const offset = schema.offsetOf('h') / 4;
+        const points = async (node: string): Promise<[Float32Array, number[]]> => {
+            const count = await run.count(node, 'points.points');
+            const data = await run.floats(`${node}.points.points`);
+            const attributes = await run.floats(`${node}.points.@point`);
+            return [
+                data.slice(0, count * 6),
+                Array.from({ length: count }, (_, k) => attributes[k * stride + offset]!),
+            ];
+        };
+        const [plain, plainH] = await points('plain');
+        const [spaced, spacedH] = await points('spaced');
+        run.dispose();
+        return { plain, spaced, plainH, spacedH };
+    };
+    const first = await read();
+    const n = first.plain.length / 6;
+    const m = first.spaced.length / 6;
+
+    // (a) A distribuição simples: a mesma da referência da CPU, só onde x > 0, com o atributo interpolado.
+    const expected = reference.distributeOnMesh(
+        reference.grid(N, N, 2, 2),
+        (position) => (position[0] > 0 ? 1 : 0),
+        PER_TRIANGLE,
+        SEED,
+    );
+    const worst = worstOf(
+        first.plain,
+        expected.points,
+        Math.min(first.plain.length, expected.points.length),
+    );
+    let worstH = 0;
+    let outside = 0;
+    for (let k = 0; k < n; k++) {
+        worstH = Math.max(worstH, Math.abs(first.plainH[k]! - first.plain[k * 6]!));
+        if (first.plain[k * 6]! <= 0) outside++;
+    }
+    log(
+        `  distribuir: ${n} pontos de ${triangles * PER_TRIANGLE} candidatos (referência ${expected.points.length / 6}); maior erro ${worst.toExponential(2)}; atributo contra x ${worstH.toExponential(2)}; fora de x > 0: ${outside}`,
+    );
+    check(n === expected.points.length / 6, `distribuir: ${n} pontos, como a referência`);
+    check(worst <= 1e-5, `distribuir: os pontos conferem (erro ${worst.toExponential(2)} ≤ 1e-5)`);
+    check(
+        outside === 0,
+        'distribuir: a densidade leu o atributo interpolado (nenhum ponto fora de x > 0)',
+    );
+    check(
+        worstH <= 1e-5,
+        `distribuir: os pontos levam o atributo interpolado (erro ${worstH.toExponential(2)} ≤ 1e-5)`,
+    );
+
+    // (b) Com distância mínima: um subconjunto dos mesmos pontos, na mesma ordem; nenhum par a menos da distância; e
+    // quem saiu tem um vizinho que ficou a menos dela.
+    const apart = (a: Float32Array, i: number, b: Float32Array, j: number): number =>
+        Math.hypot(
+            a[i * 6]! - b[j * 6]!,
+            a[i * 6 + 1]! - b[j * 6 + 1]!,
+            a[i * 6 + 2]! - b[j * 6 + 2]!,
+        );
+    const keptIndex: number[] = [];
+    let cursor = 0;
+    for (let k = 0; k < m; k++) {
+        while (cursor < n && apart(first.plain, cursor, first.spaced, k) !== 0) cursor++;
+        if (cursor < n) keptIndex.push(cursor++);
+    }
+    check(
+        keptIndex.length === m,
+        `distância mínima: os ${m} pontos são dos ${n} da distribuição simples, na mesma ordem`,
+    );
+    let closest = Infinity;
+    for (let i = 0; i < m; i++)
+        for (let j = i + 1; j < m; j++)
+            closest = Math.min(closest, apart(first.spaced, i, first.spaced, j));
+    const kept = new Set(keptIndex);
+    let orphans = 0;
+    for (let i = 0; i < n; i++) {
+        if (kept.has(i)) continue;
+        let covered = false;
+        for (let j = 0; j < m && !covered; j++)
+            covered = apart(first.plain, i, first.spaced, j) < DISTANCE + 1e-6;
+        if (!covered) orphans++;
+    }
+    let worstSpacedH = 0;
+    for (let k = 0; k < m; k++)
+        worstSpacedH = Math.max(worstSpacedH, Math.abs(first.spacedH[k]! - first.spaced[k * 6]!));
+    log(
+        `  distância mínima ${DISTANCE}: ficam ${m} de ${n}; o par mais perto a ${closest.toFixed(4)}; ${orphans} tirados sem vizinho que ficou; atributo contra x ${worstSpacedH.toExponential(2)}`,
+    );
+    check(m > 0 && m < n, `distância mínima: tira pontos (${m} de ${n})`);
+    check(
+        closest >= DISTANCE - 1e-6,
+        `distância mínima: nenhum par a menos de ${DISTANCE} (o mais perto a ${closest.toFixed(4)})`,
+    );
+    check(
+        orphans === 0,
+        'distância mínima: todo ponto tirado tem um vizinho que ficou a menos da distância',
+    );
+    check(
+        worstSpacedH <= 1e-5,
+        `distância mínima: os pontos levam o atributo (erro ${worstSpacedH.toExponential(2)} ≤ 1e-5)`,
+    );
+
+    // (c) A mesma coisa a cada execução (SC-008): outro aplicativo, o mesmo grafo, os mesmos bytes.
+    const second = await read();
+    const same = (a: Float32Array, b: Float32Array): boolean =>
+        a.length === b.length && a.every((x, k) => Object.is(x, b[k]));
+    check(
+        same(first.plain, second.plain),
+        'distribuir: duas execuções dão os mesmos pontos, bit a bit',
+    );
+    check(
+        same(first.spaced, second.spaced),
+        'distância mínima: duas execuções dão os mesmos pontos, bit a bit',
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
     operacoes: caseOperations,
     malha: caseMesh,
+    pontos: casePoints,
 };
 
 async function main(): Promise<void> {

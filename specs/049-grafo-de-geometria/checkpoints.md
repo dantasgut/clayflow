@@ -81,3 +81,39 @@ variáveis carregadas dos interpoladores.
 ponto dentro do triângulo, não num elemento; pede os atributos interpolados) — entra com a distância mínima, na T024.
 
 **Próximo**: fase C — o mapa de origem e o transporte dos atributos; as primitivas e as operações de malha.
+
+## 2026-12-19 — Fase C concluída
+
+**Feito**
+
+- As primitivas por fórmula: caixa, esfera, cilindro (com ou sem tampas), cone e disco; e `set.transform` (escala,
+  rotação, translação; as normais pela inversa transposta; os triângulos sem cópia).
+- O mapa de origem e o transporte dos atributos: o nó que muda a quantidade de elementos escreve de onde veio cada
+  elemento novo (até três origens com pesos, de uma ou duas entradas), e um programa gerado do layout leva todos os
+  atributos do domínio. Números, vetores e cores pela soma pesada; inteiros e verdadeiro ou falso, os da primeira origem.
+- `set.joinGeometry` (duas malhas), `deleteGeometry('point' | 'face')` (compactação estável, índices refeitos),
+  `set.subdivide` (um nível; a aresta partilhada achada por tabela hash, com a dona escolhida por mínimo atômico — a
+  mesma ordem a cada execução) e `meshToPoints('vertices' | 'faces')`.
+- A distribuição de pontos: os pontos levam os atributos por ponto da malha, interpolados; a regra da densidade os lê
+  interpolados no candidato; e `set.distributeSpaced` mantém só os pontos a pelo menos `distance` uns dos outros, por
+  rodadas sobre a grade de células do motor (até 512 vizinhos examinados por célula; quem chega ao fim das rodadas sem
+  decisão sai).
+- No compilador: o buffer de atributos só passa adiante quando o conjunto é o do mesmo domínio (pontos tirados das faces
+  não herdam o buffer dos vértices); a contagem de um conjunto pode seguir a de um conjunto de outro registro.
+- A referência na CPU de tudo isso em `nodes/reference/set.ts`.
+
+**Conferido**
+
+- 434 testes de `src/elements/nodes` e `src/scene/graph`; tipos, lint e ciclos de importação limpos.
+- Smoke `geometryGraph`, na GPU, contra a referência:
+  - `operacoes`: as seis primitivas e a caixa transformada — erro máximo 2·10⁻⁶, os mesmos triângulos.
+  - `malha`: juntar (33 vértices, 20 triângulos), subdividir (79 e 80), apagar por ponto (15 e 16) e por face (16
+    triângulos), pontos das faces (16) — contagens, vértices e índices iguais; atributos por ponto e por face seguindo os
+    elementos com erro máximo 4·10⁻⁸.
+  - `pontos`: 256 pontos de 512 candidatos, como a referência, nenhum fora da região em que o atributo passa de zero;
+    com distância mínima 0,15 ficam 54, o par mais perto a 0,1523, nenhum ponto tirado sem vizinho que ficou; duas
+    execuções iguais bit a bit.
+- Smoke `nodeGraphs` parte (b) (o grafo antigo que usa a distribuição): segue igual, o mesmo hash nas duas execuções.
+- Memória presa 1,7 GB antes e depois de cada rodada.
+
+**Próximo**: fase D — os atributos da geometria até o material.

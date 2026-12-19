@@ -5,17 +5,20 @@ import { POINT_PARAMS } from '../../../scene/shaders/WgslPoint';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import type { PointTarget } from '../../../scene/graph/SetNode';
 import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
-import { attributesLoad } from './attributeShaders';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
-import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
+import { AtomicAllocCounterSchema, HashGridParamsSchema } from '../../gpu/compute/schemas';
 import {
     countToArgsResources,
     fixedPoint,
+    hashGridResources,
     setCount,
     setCountResources,
+    spatialHash,
 } from '../../gpu/compute/shaders';
 import { SCAN_GROUP } from '../../gpu/shaders/constants';
 import { noise, sampling } from '../../gpu/shaders/math';
+import { attributesLoad, attributesMix } from './attributeShaders';
+import { originWrite, SetOriginSchema } from './origin';
 import commonSource from '../../gpu/wgsl/nodes/set/set_common.wgsl?raw';
 import gridSource from '../../gpu/wgsl/nodes/set/set_grid.wgsl?raw';
 import displaceReadySource from '../../gpu/wgsl/nodes/set/set_displace_ready.wgsl?raw';
@@ -26,6 +29,9 @@ import distributeSampleSource from '../../gpu/wgsl/nodes/set/set_distribute_samp
 import distributeSource from '../../gpu/wgsl/nodes/set/set_distribute.wgsl?raw';
 import distributeCountSource from '../../gpu/wgsl/nodes/set/set_distribute_count.wgsl?raw';
 import distributePointsSource from '../../gpu/wgsl/nodes/set/set_distribute_points.wgsl?raw';
+import spacedSource from '../../gpu/wgsl/nodes/set/set_spaced.wgsl?raw';
+import spacedItemsSource from '../../gpu/wgsl/nodes/set/set_spaced_items.wgsl?raw';
+import spacedKeepSource from '../../gpu/wgsl/nodes/set/set_spaced_keep.wgsl?raw';
 import acceptedSource from '../../gpu/wgsl/nodes/set/set_accepted.wgsl?raw';
 import realizeCountSource from '../../gpu/wgsl/nodes/set/set_realize_count.wgsl?raw';
 import realizeSource from '../../gpu/wgsl/nodes/set/set_realize.wgsl?raw';
@@ -45,6 +51,7 @@ import {
     SequenceParamsSchema,
     SetAcceptedParamsSchema,
     SetPointSchema,
+    SpacedParamsSchema,
 } from './schemas';
 
 // Recursos e módulos dos nós de conjunto (spec 031, R10). Tudo privado da instância do nó e de frequência `stage`: os
@@ -237,7 +244,7 @@ export const setDistributeSample = wgslModule({
 export const setDistributePredicate = wgslModule({
     name: 'set_distribute',
     source: distributeSource,
-    requires: [setDistributeSample, distributeDensity.ready],
+    requires: [setDistributeSample, distributeDensity.ready, attributesMix.ready],
 });
 
 /** Candidatos de `set.distributeOnMesh` no registro próprio do nó. */
@@ -252,8 +259,73 @@ export const setDistributeCount = wgslModule({
 export const setDistributePoints = wgslModule({
     name: 'set_distribute_points',
     source: distributePointsSource,
-    requires: [setCommon, setCount, setDistributeSample, R.distributeList, R.pointsOut],
-    structs: [SetPointSchema],
+    requires: [
+        setCommon,
+        setCount,
+        setDistributeSample,
+        R.distributeList,
+        R.pointsOut,
+        originWrite.point.ready,
+    ],
+    structs: [SetPointSchema, SetOriginSchema],
+});
+
+/** Recursos da distância mínima de `set.distributeSpaced` (spec 049). */
+export const spacedResources = Object.freeze({
+    params: params('spaced', SpacedParamsSchema),
+    records: storage('spaced_records', 'read', { schema: SetCountSchema, array: true }),
+    list: storage('spaced_list', 'read', { wgsl: 'u32', array: true }),
+    itemsOut: storage('spaced_items_out', 'read_write', { wgsl: 'vec4f', array: true }),
+    items: storage('spaced_items', 'read', { wgsl: 'vec4f', array: true }),
+    cellStart: storage('spaced_cell_start', 'read', { wgsl: 'u32', array: true }),
+    cellCount: storage('spaced_cell_count', 'read', { wgsl: 'u32', array: true }),
+    cellItems: storage('spaced_cell_items', 'read', { wgsl: 'u32', array: true }),
+    stateIn: storage('spaced_state_in', 'read', { wgsl: 'u32', array: true }),
+    stateOut: storage('spaced_state_out', 'read_write', { wgsl: 'u32', array: true }),
+});
+
+/** Os lugares dos candidatos aceitos de `set.distributeSpaced` como itens da grade de células. */
+export const setSpacedItems = wgslModule({
+    name: 'set_spaced_items',
+    source: spacedItemsSource,
+    requires: [
+        setCommon,
+        setDistributeSample,
+        spacedResources.params,
+        spacedResources.records,
+        spacedResources.list,
+        spacedResources.itemsOut,
+    ],
+    structs: [SpacedParamsSchema, SetCountSchema],
+});
+
+/** Uma rodada da distância mínima de `set.distributeSpaced`. */
+export const setSpaced = wgslModule({
+    name: 'set_spaced',
+    source: spacedSource,
+    requires: [
+        setCommon,
+        noise,
+        spatialHash,
+        hashGridResources.grid,
+        spacedResources.params,
+        spacedResources.records,
+        spacedResources.list,
+        spacedResources.items,
+        spacedResources.cellStart,
+        spacedResources.cellCount,
+        spacedResources.cellItems,
+        spacedResources.stateIn,
+        spacedResources.stateOut,
+    ],
+    structs: [SpacedParamsSchema, SetCountSchema, HashGridParamsSchema],
+});
+
+/** Predicado da compactação final de `set.distributeSpaced` (os que ficam). */
+export const setSpacedKeep = wgslModule({
+    name: 'set_spaced_keep',
+    source: spacedKeepSource,
+    requires: [spacedResources.stateIn, spacedResources.list],
 });
 
 /** Total aceito de uma compactação → contagem do registro de saída. */

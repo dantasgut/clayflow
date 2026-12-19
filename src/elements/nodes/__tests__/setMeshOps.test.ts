@@ -18,13 +18,16 @@ import {
     grid,
     joinGeometry as referenceJoin,
     meshToPoints as referenceToPoints,
+    spacePoints,
     storeAttribute as referenceStore,
     subdivide as referenceSubdivide,
     transferAttribute,
     type ReferenceMesh,
 } from '../reference/set';
 import { storeAttribute } from '../set/attributes';
+import { attributesMixer } from '../set/attributeShaders';
 import { deleteGeometry, meshToPoints, subdivideTableSize } from '../set/meshOps';
+import { spacedValues } from '../set/points';
 import { transferKernel } from '../set/originTransfer';
 
 // As operações de malha que mudam a quantidade de elementos (spec 049, US4): a referência na CPU (o que cada uma tem
@@ -357,5 +360,96 @@ describe('o plano dos atributos nas operações de malha (spec 049, T018)', () =
         expect(
             byFace.nodes.find((n) => n.id === 'pts')!.attributeOutputs.get('points.point')!.key,
         ).toBe('pts.points.@point');
+    });
+});
+
+describe('distribuição de pontos com atributos e com distância mínima (spec 049, T024)', () => {
+    it('referência da distância mínima: ninguém fica a menos da distância, e quem saiu tem um vizinho que ficou', () => {
+        // 200 pontos num quadrado de lado 1, por um gerador fixo.
+        let seed = 12345;
+        const next = (): number => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed / 2 ** 32;
+        };
+        const positions = Float64Array.from({ length: 600 }, (_, k) => (k % 3 === 1 ? 0 : next()));
+        const ids = Array.from({ length: 200 }, (_, i) => i);
+        const distance = 0.1;
+        const kept = spacePoints(positions, ids, distance, 7, 16);
+        const apart = (i: number, j: number): number =>
+            Math.hypot(
+                positions[i * 3]! - positions[j * 3]!,
+                positions[i * 3 + 2]! - positions[j * 3 + 2]!,
+            );
+        for (const i of kept)
+            for (const j of kept) if (i < j) expect(apart(i, j)).toBeGreaterThanOrEqual(distance);
+        const set = new Set(kept);
+        for (let i = 0; i < 200; i++)
+            if (!set.has(i)) expect(kept.some((j) => apart(i, j) < distance)).toBe(true);
+        expect(kept.length).toBeGreaterThan(30);
+        expect(kept.length).toBeLessThan(200);
+        // Outra semente: outra escolha; a mesma semente: a mesma.
+        expect(spacePoints(positions, ids, distance, 7, 16)).toEqual(kept);
+        expect(spacePoints(positions, ids, distance, 8, 16)).not.toEqual(kept);
+        // Distância zero: todos ficam.
+        expect(spacePoints(positions, ids, 0, 7, 2)).toHaveLength(200);
+    });
+
+    it('as rodadas são pares e a distância não é negativa', () => {
+        expect(spacedValues({})).toEqual({ distance: 0.1, rounds: 16 });
+        expect(spacedValues({ distance: -1, rounds: 5 })).toEqual({ distance: 0, rounds: 6 });
+        expect(spacedValues({ rounds: 0 })).toEqual({ distance: 0.1, rounds: 2 });
+    });
+
+    it('o carregador interpolado soma os números com os pesos e leva os inteiros do primeiro vértice', () => {
+        const mixer = attributesMixer(layout)!;
+        expect(mixer.module.source).toContain(
+            'attr_point_slope = x.slope * weights.x + y.slope * weights.y + z.slope * weights.z;',
+        );
+        expect(mixer.module.source).toContain('attr_point_kind = x.kind;');
+        expect(attributesMixer(AttributeLayout.empty)).toBeUndefined();
+    });
+
+    it('distribuir: os pontos levam os atributos; a regra da densidade os lê interpolados', () => {
+        const h = workHarness();
+        const own = labels(nodes.set.distributeOnMesh, context(h, layout)).filter((l) =>
+            l.startsWith('set.distributeOnMesh'),
+        );
+        expect(own).toEqual([
+            'set.distributeOnMesh.candidates',
+            'set.distributeOnMesh.accepted',
+            'set.distributeOnMesh.points',
+            'set.distributeOnMesh.transfer.point',
+        ]);
+        expect(sourceOf(h.core, 'n:points_pipeline')).toContain(
+            'SetOrigin(s.corners.x, s.corners.y, s.corners.z, 0u, s.weights.x, s.weights.y, s.weights.z, 0.0)',
+        );
+    });
+
+    it('com distância mínima: os itens, a grade, as rodadas aos pares e a compactação dos que ficam', () => {
+        const h = workHarness();
+        const ctx = {
+            ...context(h, AttributeLayout.empty),
+            values: () => ({ rounds: 4, distance: 0.2 }),
+        };
+        const own = labels(nodes.set.distributeSpaced, ctx).filter((l) =>
+            l.startsWith('set.distributeSpaced'),
+        );
+        expect(own.filter((l) => l === 'set.distributeSpaced.round')).toHaveLength(4);
+        expect(
+            own.filter((l) => !l.includes('.grid.') && l !== 'set.distributeSpaced.round'),
+        ).toEqual([
+            'set.distributeSpaced.candidates',
+            'set.distributeSpaced.accepted',
+            'set.distributeSpaced.items',
+            'set.distributeSpaced.kept',
+            'set.distributeSpaced.points',
+        ]);
+        expect(own.some((l) => l.startsWith('set.distributeSpaced.grid.'))).toBe(true);
+        expect(Object.keys(nodes.set.distributeSpaced.params)).toEqual([
+            'per_triangle',
+            'seed',
+            'distance',
+            'rounds',
+        ]);
     });
 });

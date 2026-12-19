@@ -43,10 +43,24 @@ de registrar; smokes só em casos pequenos, um por vez, com a memória conferida
 - [x] T021 [US4] `set.deleteGeometry` (por seleção, compactação estável com remapeamento) em `src/elements/nodes/set/mesh.ts`
 - [x] T022 [US4] `set.subdivide` (ponto médio, arestas partilhadas por tabela hash) em `src/elements/nodes/set/mesh.ts`
 - [x] T023 [P] [US4] `set.transform` em `src/elements/nodes/set/mesh.ts`
-- [ ] T024 [P] [US4] `set.meshToPoints` e a distância mínima de `set.distributeOnMesh` em `src/elements/nodes/set/points.ts`
-- [ ] T025 [P] [US4] A referência na CPU e os testes de cada nó em `src/elements/nodes/__tests__/setMeshOps.test.ts`
-- [ ] T026 [US4] Caso `operacoes` em `src/__smokes__/geometryGraph.ts`
-- [ ] T027 Ponto de controle da fase C
+- [x] T024 [P] [US4] `set.meshToPoints` e a distância mínima de `set.distributeOnMesh` em `src/elements/nodes/set/points.ts`
+- [x] T025 [P] [US4] A referência na CPU e os testes de cada nó em `src/elements/nodes/__tests__/setMeshOps.test.ts`
+- [x] T026 [US4] Caso `operacoes` em `src/__smokes__/geometryGraph.ts`
+- [x] T027 Ponto de controle da fase C
+
+Como ficou (2026-12-19), onde difere do texto das tarefas:
+
+- T018: o registro `SetOrigin` e o ponto de escrita ficam em `src/elements/nodes/set/origin.ts`; o transporte, em
+  `originTransfer.ts` (`OriginTransfer`, um programa gerado do layout por domínio). Quem grava o transporte é o próprio
+  nó, depois dos programas dele; o compilador planeja os buffers de atributos da saída.
+- T020–T022 e a malha em pontos: em `src/elements/nodes/set/meshOps.ts` (não em `mesh.ts`). `deleteGeometry(domínio)` e
+  `meshToPoints(modo)` são funções (o modo muda os conjuntos partilhados); juntar recebe duas malhas (encadeia-se para
+  mais); subdividir faz um nível por nó.
+- T024: a distância mínima é um nó à parte, `set.distributeSpaced` (os mesmos candidatos do `set.distributeOnMesh`), em
+  cima da grade de células que o motor já tem (`SpatialHashGrid`). Os dois nós levam os atributos por ponto da malha
+  para os pontos e a regra de densidade os lê interpolados.
+- T026: os casos do smoke são três — `operacoes` (primitivas e transformar), `malha` (juntar, subdividir, apagar, pontos
+  das faces) e `pontos` (distribuição).
 
 ## Fase D — Os atributos até o material (US1)
 
