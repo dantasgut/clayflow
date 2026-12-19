@@ -56,3 +56,11 @@ export function sourceRebase(
 export function sourceBurstStep(at: number, stepDt: number): number {
     return Math.max(0, Math.ceil(at / stepDt - 1e-9) - 1);
 }
+
+/**
+ * O passo global em que a rajada nasce (C37): o dela, ou — se ele passou antes de a fonte rodar (o registro dela no pool
+ * e o programa de nascer compilado) — o primeiro passo em que a fonte roda (`firstRun`; `undefined`: ainda não rodou).
+ */
+export function sourceBurstRunStep(step: number, firstRun: number | undefined): number {
+    return firstRun === undefined ? step : Math.max(step, firstRun);
+}

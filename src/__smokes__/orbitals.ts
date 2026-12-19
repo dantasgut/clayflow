@@ -115,7 +115,7 @@ function sampler(
             rate: 0,
             // Uma vida longa: as partículas ficam.
             lifetime: 1e6,
-            burst: { count, at: 0.1 },
+            burst: { count, at: 0 },
             shape: new SphereEmitterShape(radius, [0, 0, 0], 0),
         }).add(new Transform()),
     );

@@ -51,7 +51,7 @@ import {
     emitResources as R,
     fluidTargetResources as F,
 } from './shaders';
-import { sourceBurstStep, sourceRebase, type SourceBase } from './sourceClock';
+import { sourceBurstRunStep, sourceBurstStep, sourceRebase, type SourceBase } from './sourceClock';
 
 const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
 
@@ -83,6 +83,8 @@ interface TapState {
     readonly id: EntityId;
     base: SourceBase | undefined;
     burst: { readonly count: number; readonly step: number } | undefined;
+    /** O primeiro passo global em que a fonte rodou (C37); `undefined`: ainda não rodou. */
+    firstRun: number | undefined;
     spawnBound: number;
     offsets: { readonly draw: readonly number[] }[];
 }
@@ -195,6 +197,8 @@ export class FluidSourceFlow extends Flow<FluidSourceSlots, 'idle'> implements S
                         if (e.type === 'pipelinesCompiled' && e.pipeline !== undefined) {
                             this.spawnPipelines.compiled(e.pipeline, c);
                             this.planDirty = true;
+                            // A fonte passa a rodar: a rajada cujo passo já passou nasce agora (C37).
+                            this.stepsDirty = true;
                         }
                     },
                 },
@@ -268,6 +272,7 @@ export class FluidSourceFlow extends Flow<FluidSourceSlots, 'idle'> implements S
                     id,
                     base: undefined,
                     burst: undefined,
+                    firstRun: undefined,
                     spawnBound: 0,
                     offsets: [],
                 });
@@ -354,10 +359,28 @@ export class FluidSourceFlow extends Flow<FluidSourceSlots, 'idle'> implements S
             const fn = functions.entry(st.id)?.get(EmitFunction);
             const record =
                 fn === undefined ? undefined : this.resources.poolSlotOf(fn.record.name, st.id);
+            const sourceSlot = this.resources.poolSlotOf(ParticleSourceRecordSchema.name, st.id);
+            // A fonte roda a partir deste passo: o registro dela no pool e os programas de nascer e de avançar prontos.
+            const spawn = this.spawnPipelines.active(st.id)?.id;
+            if (
+                st.firstRun === undefined
+                && sourceSlot !== undefined
+                && spawn !== undefined
+                && ctx.bound.pipelines.get(spawn)?.ready === true
+                && ctx.bound.pipelines.get(ADVANCE)?.ready === true
+            )
+                st.firstRun = clock.data.stepCount;
+            // A rajada no passo dela; se ele passou antes de a fonte rodar, no primeiro passo em que ela roda (C37).
             const burst =
                 d.burst === undefined
                     ? undefined
-                    : { count: d.burst.count, step: sourceBurstStep(d.burst.at, stepDt) };
+                    : {
+                          count: d.burst.count,
+                          step: sourceBurstRunStep(
+                              sourceBurstStep(d.burst.at, stepDt),
+                              st.firstRun,
+                          ),
+                      };
             const base = sourceRebase(
                 st.base,
                 clock.data.stepCount,
@@ -373,7 +396,6 @@ export class FluidSourceFlow extends Flow<FluidSourceSlots, 'idle'> implements S
                 base.whole === 0 && base.fraction === 0 && pending === 0
                     ? 0
                     : Math.min(capacity, base.whole + 1 + pending);
-            const sourceSlot = this.resources.poolSlotOf(ParticleSourceRecordSchema.name, st.id);
             if (sourceSlot === undefined) {
                 st.spawnBound = 0;
                 st.base = undefined;
