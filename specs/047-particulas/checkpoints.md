@@ -461,3 +461,21 @@ pela total no histórico da borda; os quadros sem passo de física). Nenhuma mud
 muda nenhuma medida não é conserto. Registrado como C40, com o que foi descartado e o caminho para pegar o defeito
 nascendo. O gravador do app ganhou `?hz=` (a duração do quadro gravado), que serviu para descartar os quadros sem
 passo.
+
+### As outras faltas das cenas: o que era defeito e o que não era
+
+- **As barras que "se desfazem em contas"** (cena `ruptura`): não é defeito. As barras rompem no topo pelo próprio peso,
+  caem inteiras e se estilhaçam no impacto com o chão: o material da cena rompe a 1,5 kPa, e a queda de 60 cm dá dezenas
+  de kPa.
+- **"Corpo mole atravessa corpo mole do mesmo solver"**: não reproduz. Na cena `mole-e-rigido`, um cubo solto sobre
+  outro (os dois do XPBD) pousa nele e rola para o lado. A afirmação veio de quem escreveu a cena e estava errada; o par
+  de cubos ficou na cena.
+- **O custo dos corpos moles**: medido ligando e desligando no gravador do app (o tempo por passe não é confiável nesta
+  máquina: um passe conta o fim do anterior, e separar um passe em três não mudou o quadro). O contato entre triângulos
+  de corpos moles (046, T075) custava 9 dos 24 ms do quadro nas cenas `mole-e-rigido` e `casca` (menos de 1 200
+  triângulos): 1 ms montar a grade, 2 ms o vértice contra triângulo e 6 ms o aresta contra aresta, que comparava cada
+  triângulo com todos os das 27 células em volta. O item da grade passou a levar o raio do triângulo, e o par com os
+  centros mais longe que os raios somados à espessura é descartado antes de ler as partículas (conservador: nenhum
+  ponto do triângulo passa do raio). O quadro caiu de 24 para 19 ms nas duas cenas; a física não mudou (`softSurface`,
+  `softEnergy`, `femElastic`, `bodyTypes`, `trajectories` e `mechanics` passam, com as trajetórias de referência).
+  Não medi de novo o cubo de elementos finitos de 3072 tetraedros nem a neve do MPM (as cenas não os têm).

@@ -57,7 +57,9 @@ fn soft_self_friction(rel: vec3f, normal: vec3f, depth: f32, mu: vec2f) -> vec3f
     return -tangential * min(mu.y * depth / lt, 1.0);
 }
 
-// Os centros dos triângulos para a grade (o vivo, pela partícula `a`).
+// Os centros dos triângulos para a grade (o vivo, pela partícula `a`), com o raio de cada um em `w` (a maior distância
+// do centro a um vértice): quem procura contato descarta, sem ler as partículas, o triângulo cujo centro está mais longe
+// que os raios somados à espessura — nenhum ponto dele chega lá.
 // A sobrerrelaxação da média das correções (Jacobi): com um nó em vários pares, a média sozinha converge devagar, e um
 // corpo pesado por cima afunda no de baixo (o cubo de 32 kg sobre o outro ficava 0,3 cm dentro dele); 1,5 mantém a
 // espessura (o mesmo fator usual da média de Jacobi nos solvers de posição).
@@ -72,8 +74,11 @@ fn soft_self_items_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
         soft_face_items[f] = vec4f(0.0, 0.0, 0.0, -1.0);
         return;
     }
-    let c = (particles[t.x].pred.xyz + particles[t.y].pred.xyz + particles[t.z].pred.xyz) / 3.0;
-    soft_face_items[f] = vec4f(c, 1.0);
+    let a = particles[t.x].pred.xyz;
+    let b = particles[t.y].pred.xyz;
+    let d = particles[t.z].pred.xyz;
+    let c = (a + b + d) / 3.0;
+    soft_face_items[f] = vec4f(c, sqrt(max(dot(a - c, a - c), max(dot(b - c, b - c), dot(d - c, d - c)))));
 }
 
 // Soma a correção `d` na partícula `i` (em ponto fixo) e conta o par — só quem recebe correção: a ponta de aresta com
@@ -110,6 +115,10 @@ fn soft_self_vertex_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
                     let f = soft_cell_items[start + k];
                     let item = soft_face_items[f];
                     if (item.w < 0.0 || any(sh_cell(item.xyz, soft_self.cell) != cell)) { continue; }
+                    // O triângulo inteiro fica a até o raio dele do centro: mais longe que isso e a espessura, sem contato.
+                    let away = p - item.xyz;
+                    let reach = item.w + thickness;
+                    if (dot(away, away) > reach * reach) { continue; }
                     let t = soft_self_face(f);
                     if (t.x == i || t.y == i || t.z == i) { continue; }
                     if (still && soft_self_still(t.x) && soft_self_still(t.y) && soft_self_still(t.z)) { continue; }
@@ -210,6 +219,11 @@ fn soft_self_edge_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
                     if (g <= f) { continue; }
                     let other = soft_face_items[g];
                     if (other.w < 0.0 || any(sh_cell(other.xyz, soft_self.cell) != cell)) { continue; }
+                    // As arestas de cada triângulo ficam a até o raio dele do centro: com os centros mais longe que os dois
+                    // raios e a espessura, nenhum par de arestas se toca.
+                    let away = other.xyz - item.xyz;
+                    let reach = item.w + other.w + thickness;
+                    if (dot(away, away) > reach * reach) { continue; }
                     let tg = soft_self_face(g);
                     if (still && soft_self_still(tg.x) && soft_self_still(tg.y) && soft_self_still(tg.z)) { continue; }
                     for (var ea = 0u; ea < 3u; ea++) {
