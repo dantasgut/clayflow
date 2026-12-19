@@ -4260,6 +4260,12 @@ async function caseFarOrigin(): Promise<void> {
 }
 
 const CASES: Record<string, () => Promise<void>> = {
+    // O custo em interior e o de dentro da nuvem primeiro (como o `timing` do `fog`), nessa ordem: o trabalho que os
+    // casos anteriores deixam na GPU entra na medida. No mesmo código (2026-12-18 e 19): o de interior dá 29 % do quadro
+    // com a página recém-aberta e 31,07 % (limite 31 %) depois de 34 casos; o de dentro da nuvem, 1,5–1,8 ms sozinho ou
+    // depois do de interior e 3,4–4,0 ms (limite 3) logo depois dos sete perfis do `timing`.
+    'interior-timing': caseInteriorTiming,
+    'inside-timing': caseInsideTiming,
     coverage: caseCoverage,
     'sun-transmittance': caseSunTransmittance,
     'coverage-map': caseCoverageMap,
@@ -4294,8 +4300,6 @@ const CASES: Record<string, () => Promise<void>> = {
     noon: caseNoon,
     'scatter-cache': caseScatterCache,
     timing: caseTiming,
-    'interior-timing': caseInteriorTiming,
-    'inside-timing': caseInsideTiming,
     'sky-timing': caseSkyTiming,
     'pressure-wind': casePressureWind,
     storm: caseStorm,

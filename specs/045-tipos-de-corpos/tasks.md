@@ -590,8 +590,9 @@ passam.
       `npm run check:dead`, `npx tsc --noEmit`, `npm run typecheck:bench`, `npm run test:coverage`,
       `npm run doc:coverage`, `npm run build:lib`
       Feito: `lint` (0 erros), `format:check`, `check:circular`, `check:dead` (sai com 0), `tsc --noEmit`, `test:coverage` (2867 testes), `doc:coverage` (0 erros), `build:lib`. O `typecheck:bench` acusa erros de smokes que a 045 não toca (`antialiasing`, `clouds`, `nodeGraphs`, `profilerAsync`, os `zz*` de rascunho) e não está no fluxo do servidor
-- [ ] T108 Ponto de controle da fase I em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio; pedido de
+- [x] T108 Ponto de controle da fase I em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio; pedido de
       integração no `develop` com a lista das tarefas abertas de cada spec incluída e `gh pr checks` conferido
+      Feito: o ponto de controle de 2026-12-14 ("Fase I: guias, inventário, bateria e portões"); o pedido #70 (com a seção "Tarefas abertas") integrado no `develop` em 2026-12-14 (87dae471), com as duas verificações do servidor passando. A caixa ficou sem marcar na época; conferida em 2026-12-19
 
 ---
 

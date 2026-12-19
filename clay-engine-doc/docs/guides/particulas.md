@@ -29,7 +29,8 @@ contados no registro do sistema (`replaced`, `unborn`).
 
 **A fonte** (`ParticleSource`) faz nascer num sistema: `rate` partículas por segundo, com `lifetime` segundos de vida,
 numa forma (`shape`) ou por uma função do autor (`EmitFunction`). Várias fontes podem apontar o mesmo sistema. Uma
-rajada (`burst: { count, at }`) faz nascer `count` partículas juntas no instante `at`.
+rajada (`burst: { count, at }`) faz nascer `count` partículas juntas no instante `at`; se ele passou antes de a
+fonte rodar (`at: 0`, ou a fonte criada depois), elas nascem no primeiro passo em que a fonte roda.
 
 **A vida** (`ParticleLife`) é um registro por partícula — idade, duração, semente e a marca de viva — no mesmo lugar
 dela, em todos os pools de partículas (efeito, fluidos, pares). A partícula morre por idade, por condição do autor, por
@@ -274,7 +275,7 @@ const orbital = new HydrogenOrbital({ n: 2, l: 1, m: 0, real: true });
 const system = new ParticleSystem({ capacity: 1_000_000, collision: false, sample: { stepSize: 0.5 * orbital.meanRadius } });
 world.insert(system.add(orbital).add(new PointSpriteMaterial()).add(new Transform()));
 world.insert(
-    new ParticleSource({ target: system, rate: 0, lifetime: 1e6, burst: { count: 1_000_000, at: 0.1 }, shape: new SphereEmitterShape(orbital.meanRadius, [0, 0, 0], 0) }).add(new Transform()),
+    new ParticleSource({ target: system, rate: 0, lifetime: 1e6, burst: { count: 1_000_000, at: 0 }, shape: new SphereEmitterShape(orbital.meanRadius, [0, 0, 0], 0) }).add(new Transform()),
 );
 world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
 ```

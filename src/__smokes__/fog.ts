@@ -18,7 +18,7 @@
 //   - noise: densidade por função de ruído — a névoa segue a densidade sem degraus nem blocos entre pixels vizinhos.
 //   - walk: a câmera andando pela névoa com o feixe — sem cintilação acima do limiar.
 //   - opaque: névoa densa num corredor — a transmitância cai suave com a distância, sem bandas.
-//   - timing: o custo dos froxels a 1280×720 (≤ 1,05 ms, A/B dos totais do quadro).
+//   - timing: o custo dos froxels a 1280×720 (≤ 4,2 % do quadro de medida da mesma rodada, A/B dos totais do quadro).
 // Para rodar: `npm run smoke -- fog [--query case=beer]`. Resultado: `FOG SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -840,7 +840,7 @@ async function timingApp(
  * relógio): (a) os froxels (os volumes e, com o `Sky` da janela, a atmosfera como meio deles, spec 041 R21) — na
  * mesma aplicação, o estágio despachado 41 vezes por quadro contra 21 (o `dispatch` envolvido só no teste), (T₄₁ − T₂₁)/20; (b) o que é por pixel (a leitura no desenho, a névoa na luz das superfícies e
  * dos raios) — com e sem névoa em 4K, onde ele domina, (T_com − T_sem − froxels)/9 para 1280×720. A mediana de três
- * rodadas de cada; a soma ≤ 1,05 ms.
+ * rodadas de cada; a soma ≤ 4,2 % do quadro de medida (o de 21 despachos) da mesma rodada.
  */
 async function timing(): Promise<void> {
     const t = await timingApp(1280, 720, true);
@@ -854,12 +854,15 @@ async function timing(): Promise<void> {
     // uma rodada lenta reprovava sozinha (0,99 contra 0,79 ms na mesma página).
     const middle = (v: readonly number[]): number => [...v].sort((a, b) => a - b)[v.length >> 1]!;
     const froxelCosts: number[] = [];
+    // O quadro de medida (o de 21 despachos) de cada rodada: o relógio da máquina nesta rodada.
+    const frames: number[] = [];
     for (let round = 0; round < 3; round++) {
         repeat = 21;
         const low = await t.perFrame(60);
         repeat = 41;
         const high = await t.perFrame(60);
         froxelCosts.push((high - low) / 20);
+        frames.push(low);
         log(
             `timing: froxels a 1280×720 — tempo por quadro com o estágio 21× ${low.toFixed(2)} ms, 41× ${high.toFixed(2)} ms → ${((high - low) / 20).toFixed(2)} ms por despacho`,
         );
@@ -886,13 +889,21 @@ async function timing(): Promise<void> {
     }
     const perPixel = middle(pixelCosts);
     const cost = froxels + perPixel;
+    const frame = middle(frames);
+    const ratio = cost / frame;
     log(
-        `timing: a névoa a 1280×720 custa ${cost.toFixed(2)} ms (froxels ${froxels.toFixed(2)} + por pixel ${perPixel.toFixed(2)})`,
+        `timing: a névoa a 1280×720 custa ${cost.toFixed(2)} ms (froxels ${froxels.toFixed(2)} + por pixel ${perPixel.toFixed(2)}): ${(ratio * 100).toFixed(2)} % do quadro de medida (${frame.toFixed(2)} ms)`,
     );
     check(froxels > 0, 'timing: o trabalho dos froxels aparece na medida');
-    // ≤ 1,05 ms (6 % do quadro a 60 Hz): a sombra virtual (spec 034, T060) acrescenta ~0,03 ms aos froxels — a tabela de
-    // páginas e o atlas de páginas no lugar do mapa de 1024² (antes, 0,97 ms).
-    check(cost <= 1.05, `timing: névoa ${cost.toFixed(2)} ms (≤ 1,05 ms)`);
+    // ≤ 4,2 % do quadro de medida (o de 21 despachos, na mesma rodada): os 1,05 ms de antes (6 % do quadro a 60 Hz; a
+    // sombra virtual da spec 034, T060, acrescentou ~0,03 ms aos froxels) nos 25,0 ms desse quadro com a máquina em
+    // regime. Em milissegundos o limite falhava logo depois de outro smoke pesado: a GPU fica ~1,6× mais lenta por igual
+    // (o quadro de medida a 39 ms e a névoa a 1,55–1,61 ms; sozinho, 25,05 e 0,97 — medido em 2026-12-19), e a razão é
+    // a mesma (3,9 % contra 3,9–4,1 %).
+    check(
+        ratio <= 0.042,
+        `timing: névoa ${(ratio * 100).toFixed(2)} % do quadro de medida (≤ 4,2 %; ${cost.toFixed(2)} de ${frame.toFixed(2)} ms)`,
+    );
 }
 
 type CaseFn = () => Promise<void>;

@@ -28,6 +28,8 @@
 //   - waterOrbit: a câmera gira a 30°/s em volta de um tanque de água parada (a física e as ondulações congeladas
 //     depois de assentar); os mesmos critérios da órbita (T031: o movimento da superfície da água), com o teto do erro
 //     médio por água medido no fechamento da T044a (turva 3,26 %, clara 4,40 %).
+//   - slowEdge: uma barra clara girando devagar (a ponta a 0,05 px por quadro) sobre o fundo sem céu, 900 quadros:
+//     nenhum pixel mais escuro que o fundo (C40: os riscos escuros atrás da borda que anda devagar).
 //   - shadowEdge: a sombra de uma placa girada 20° sobre o chão liso (mapa de 1024², luz a 50° da vertical), 960 × 540:
 //     nas quatro bordas (retas no chão), onde a imagem cruza o meio entre o iluminado e a sombra, o resíduo da reta
 //     ajustada (o degrau que a grade do mapa deixa, em pixels) e a cintilação da penumbra de um quadro ao seguinte
@@ -1485,6 +1487,91 @@ async function cloudsMotion(): Promise<void> {
     disposeCloudScene(s);
 }
 
+/** Radianos por quadro da barra do `slowEdge`: a ponta (a 1 m do eixo) anda 0,05 pixel por quadro. */
+const SLOW_EDGE_TURN = 4.7e-4;
+
+/**
+ * A borda que anda devagar sobre o fundo sem céu (C40): uma barra clara e iluminada gira em torno do meio dela, a ponta
+ * a 0,05 pixel por quadro (abaixo do que a resolução temporal conta como movimento), por 900 quadros. Nenhum pixel pode
+ * sair mais escuro que o fundo. Saíam 71, o pior preto (os riscos escuros atrás dos corpos na cena `juntas` do
+ * catálogo), por duas causas: os lóbulos negativos do filtro com que o histórico é relido numa posição fracionária, que
+ * se acumulavam quadro a quadro ao longo da borda; e, quando a borda deixava a vizinhança de um pixel de fundo, o
+ * histórico dele reiluminado pela razão entre a luz do fundo e a luz acumulada da barra, muito menor que 1.
+ */
+async function slowEdge(): Promise<void> {
+    const [width, height] = EDGE_SIZE;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        antialias: 'temporal',
+        canvasOptions: { capture: true },
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
+    const eye = [0, 0, 6] as const;
+    app.world.insert(
+        new clayflow.Camera({
+            fov: 0.8,
+            aspect: width / height,
+            aspectMode: 'fixed',
+            near: 0.05,
+            far: 50,
+        }).add(
+            new Transform({
+                position: [...eye, 1],
+                rotation: Transform.lookRotation([...eye], [0, 0, 0]),
+            }),
+        ),
+    );
+    app.world.insert(new clayflow.DirectionalLight({ direction: [0, 0, -1, 0], intensity: 3 }));
+    const bar = new Transform();
+    app.world.insert(
+        new BoxGeometry({ size: [2, 0.2, 0.02] })
+            .add(new StandardMaterial({ albedo: [0.9, 0.9, 0.9, 1], roughness: 0.9 }))
+            .add(bar),
+    );
+    await app.whenReady({ timeoutMs: 60_000 });
+    let darkest = 1;
+    let most = 0;
+    let at = 0;
+    for (let i = 0; i < 900; i++) {
+        const a = 0.3 + i * SLOW_EDGE_TURN;
+        bar.data.rotation = [0, 0, Math.sin(a / 2), Math.cos(a / 2)];
+        app.step(1 / 60);
+        if (i % 100 !== 99) {
+            if (i % 8 === 7) await new Promise((r) => setTimeout(r, 0));
+            continue;
+        }
+        const img = lum(await app.core.readCanvas());
+        // O fundo: o canto da imagem, longe da barra.
+        const background = img[8 * width + 8]!;
+        let count = 0;
+        for (let k = 0; k < img.length; k++) {
+            const ratio = img[k]! / background;
+            if (ratio < 0.8) count++;
+            darkest = Math.min(darkest, ratio);
+        }
+        if (count > most) {
+            most = count;
+            at = i;
+        }
+    }
+    app.dispose();
+    canvas.remove();
+    log(
+        `slowEdge: a barra girando a 0,05 px por quadro na ponta, 900 quadros — o pixel mais escuro a ${pct(darkest)} do fundo; no máximo ${most} pixels abaixo de 80 % do fundo (quadro ${at})`,
+    );
+    check(
+        most === 0,
+        `slowEdge: ${most} pixels mais escuros que o fundo no quadro ${at} (o mais escuro a ${pct(darkest)})`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     still,
     trail,
@@ -1495,6 +1582,7 @@ const CASES: Record<string, () => Promise<void>> = {
     pointTrail,
     waterOrbit,
     shadowEdge,
+    slowEdge,
     matrices,
     cost,
     presentCost,

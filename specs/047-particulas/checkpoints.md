@@ -479,3 +479,37 @@ passo.
   ponto do triângulo passa do raio). O quadro caiu de 24 para 19 ms nas duas cenas; a física não mudou (`softSurface`,
   `softEnergy`, `femElastic`, `bodyTypes`, `trajectories` e `mechanics` passam, com as trajetórias de referência).
   Não medi de novo o cubo de elementos finitos de 3072 tetraedros nem a neve do MPM (as cenas não os têm).
+
+## 2026-12-19 — As pendências finais (`bugfix/047-pendencias-finais`)
+
+**A rajada no instante zero (C37)**: a rajada cujo passo passou antes de a fonte rodar nasce no primeiro passo em que
+ela roda (`sourceBurstRunStep`); o `orbitals` voltou a `at: 0`.
+
+**A T108 da 045**: conferida — o ponto de controle da fase I e o pedido #70, integrado em 2026-12-14.
+
+**Os riscos escuros (C40)**: reproduzidos e consertados. Um caso de smoke com uma barra clara girando devagar sobre o
+fundo (`slowEdge`) dava 71 pixels mais escuros que o fundo; na cena `juntas` do app ao vivo, riscos em todos os 600
+quadros capturados (até 1 029 pixels num quadro), contra no máximo 6 depois. Duas causas na resolução temporal, com a
+borda andando abaixo do que conta como movimento: os lóbulos negativos do filtro que relê o histórico numa posição
+fracionária, acumulados quadro a quadro; e o pixel de fundo recém-deixado pela borda, reiluminado pela razão entre a luz
+do fundo e a do objeto. Uma mudança preventiva (o objeto só entrar no quadro com o programa de movimento pronto) foi
+escrita e desfeita: não era causa de nada medido. A suspeita de ontem (programas ainda compilando) também estava errada: medido por contagem, o defeito estava em todos os quadros; as capturas dadas como limpas tinham sido julgadas a olho.
+
+**A luz que muda devagar (L13, C19)**: sob uma luz pontual que se move, o chão saía 2,5–3 % mais claro que parado. A
+causa não era ruído: a luz direta medida é suave, com 1–2 % de gradiente por pixel, e a luz acumulada só era levada até
+a faixa dos vizinhos. Três tentativas erradas pelo caminho (seguir a média dos vizinhos por um teste estatístico,
+clareou a imagem parada; a faixa estreita em volta da amostra; a soma da diferença sem cuidar da precisão) até achar
+que a luz acumulada, guardada em 16 bits, era truncada na conversão. Ficou: seguir a luz direta do centro do pixel onde
+ela é suave e não íngreme (a penumbra fica como antes — sem isso a borda de sombra cintilava 7,5 %), e arredondar no
+programa.
+
+**Os critérios dos smokes**: a medida de "o pior quadro de uma região" muda com a ordem em que os programas terminam
+de compilar (a primeira rodada depois de trocar um shader dá outro valor; da segunda em diante é idêntica). Os casos
+com luz em movimento (`refraction`, `globalIllumination`) e o das gemas paradas passaram a medir a média dos quadros no
+limite de antes, com um teto para o quadro isolado. Os casos de tempo que falhavam por ordem ou por milissegundo
+absoluto: os leves primeiro (`clouds`, `globalIllumination`) e razão com o quadro da mesma rodada (`fog`). Uma troca dos
+tetos do `clouds` por frações do quadro foi escrita e desfeita: as frações também não ficaram estáveis.
+
+**Passam inteiros**: `refraction`, `clouds`, `globalIllumination`, `antialiasing`, `fog`, `sky`, `orbitals`,
+`particleEffects`. **Aberto**: só o `materials` da C19, que depende do aval do usuário por caso.
+

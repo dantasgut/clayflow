@@ -47,7 +47,7 @@ import {
     ParticleSourceRecordSchema,
 } from './EmitterSchemas';
 import { EventEmitterShape } from './shapes/EventEmitterShape';
-import { sourceBurstStep, sourceRebase, type SourceBase } from './sourceClock';
+import { sourceBurstRunStep, sourceBurstStep, sourceRebase, type SourceBase } from './sourceClock';
 import { ParticleEmitterShape } from './shapes/ParticleEmitterShape';
 import { FluidExitEmitterShape } from './shapes/FluidExitEmitterShape';
 import { MeshEmitterShape } from './shapes/MeshEmitterShape';
@@ -161,6 +161,8 @@ interface SourceState {
     subCount: number;
     /** A rajada escrita nos parâmetros (o passo global dela), para a base seguinte contá-la quando a passar. */
     burst: { readonly count: number; readonly step: number } | undefined;
+    /** O primeiro passo global em que a fonte rodou (C37); `undefined`: ainda não rodou. */
+    firstRun: number | undefined;
     /** Os deslocamentos da região de cada passo nos parâmetros das fontes (escritos com eles). */
     offsets: { readonly draw: readonly number[] }[];
     /** O que a fonte pedia quando os parâmetros foram escritos (o motor não avisa a mudança do dado dela). */
@@ -377,6 +379,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                             this.updatePipelines.compiled(e.pipeline, c);
                             this.walkPipelines.compiled(e.pipeline, c);
                             this.planDirty = true;
+                            // A fonte passa a rodar: a rajada cujo passo já passou nasce agora (C37).
+                            this.stepsDirty = true;
                         }
                     },
                 },
@@ -607,6 +611,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     sub: undefined,
                     subCount: 0,
                     burst: undefined,
+                    firstRun: undefined,
                     offsets: [],
                     seenRate: Number.NaN,
                     seenLifetime: Number.NaN,
@@ -1273,13 +1278,28 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             st.seenSeed = d.seed;
             st.seenShape = d.shape;
             st.seenBurst = d.burst;
-            // A rajada no passo da física em que o tempo simulado chega a `at` (o fim do passo).
+            const sourceSlot = this.resources.poolSlotOf(ParticleSourceRecordSchema.name, st.id);
+            // A fonte roda a partir deste passo: o registro dela no pool e os programas de nascer e de avançar prontos.
+            const spawn = this.spawnPipelines.active(st.id)?.id;
+            if (
+                st.firstRun === undefined
+                && sourceSlot !== undefined
+                && spawn !== undefined
+                && ctx.bound.pipelines.get(spawn)?.ready === true
+                && ctx.bound.pipelines.get(ADVANCE)?.ready === true
+            )
+                st.firstRun = clock.data.stepCount;
+            // A rajada no passo da física em que o tempo simulado chega a `at` (o fim do passo); se ele passou antes de
+            // a fonte rodar, no primeiro passo em que ela roda (C37).
             const burst =
                 d.burst === undefined
                     ? undefined
                     : {
                           count: d.burst.count,
-                          step: sourceBurstStep(d.burst.at, stepDt),
+                          step: sourceBurstRunStep(
+                              sourceBurstStep(d.burst.at, stepDt),
+                              st.firstRun,
+                          ),
                       };
             const base = sourceRebase(
                 st.base,
@@ -1313,7 +1333,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 if (event.event_ring === NONE.value) this.stepsDirty = true;
                 st.spawnBound = Math.min(capacity, d.shape.from.eventCapacity * d.shape.perEvent);
             }
-            const sourceSlot = this.resources.poolSlotOf(ParticleSourceRecordSchema.name, st.id);
             if (sourceSlot === undefined) {
                 // O registro da fonte ainda não está no pool: os parâmetros voltam a ser escritos no quadro seguinte.
                 st.spawnBound = 0;
