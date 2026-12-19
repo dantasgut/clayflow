@@ -16,6 +16,7 @@
 //     um atributo levado do ponto, contra a referência da CPU.
 //   - material: o material emite a cor lida de dois atributos guardados pelo grafo (um número e uma cor), levados
 //     pela saída até o desenho; a imagem confere com a de um material que faz a mesma conta sem atributos (SC-009).
+//   - capacidade: uma malha maior que o alvo declarado — a saída grava o que cabe e o motor avisa com os números.
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
 // Resultado: `GEOMETRYGRAPH SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -1162,6 +1163,59 @@ async function caseMaterial(): Promise<void> {
     );
 }
 
+async function caseCapacity(): Promise<void> {
+    log('caso capacidade');
+    // Uma grade de 8 × 8 (64 vértices, 98 triângulos) num alvo declarado para 40 vértices e 60 triângulos: a saída grava
+    // só o que cabe e o motor avisa o autor, com os números (FR-028). A mesma grade num alvo em que cabe não avisa.
+    const run = async (
+        vertexCapacity: number,
+        triangleCapacity: number,
+    ): Promise<{ key: string; capacity: number; requested: number }[][]> => {
+        const app = await createApp();
+        const events: { key: string; capacity: number; requested: number }[][] = [];
+        app.events.on('graphCapacityExceeded', (e) => events.push([...e.sets]));
+        app.world.insert(
+            new SetGraph({
+                graph: new NodeGraph({
+                    nodes: {
+                        g: nodes.set.grid.with({ resolution: [8, 8], size: [2, 2] }),
+                        out: nodes.set.meshOutput,
+                    },
+                    links: [['g.mesh', 'out.mesh']],
+                }),
+            })
+                .add(new GraphGeometry({ vertexCapacity, indexCapacity: triangleCapacity * 3 }))
+                .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
+                .add(new Transform()),
+        );
+        await settle(app, 300);
+        // A leitura das contagens chega alguns quadros depois da execução do grafo.
+        for (let k = 0; k < 12; k++) {
+            app.step(1 / 60);
+            await settle(app, 20);
+        }
+        app.dispose();
+        return events;
+    };
+    const over = await run(40, 60);
+    log(`  alvo pequeno: ${over.length} aviso(s): ${JSON.stringify(over[0] ?? [])}`);
+    check(over.length === 1, `capacidade: um aviso só para o alvo pequeno (${over.length})`);
+    const sets = over[0] ?? [];
+    const vertices = sets.find((x) => x.key === 'out.vertices');
+    const triangles = sets.find((x) => x.key === 'out.triangles');
+    check(
+        vertices?.capacity === 40 && vertices.requested === 64,
+        'capacidade: o aviso diz 64 vértices pedidos para 40 de capacidade',
+    );
+    check(
+        triangles?.capacity === 60 && triangles.requested === 98,
+        'capacidade: o aviso diz 98 triângulos pedidos para 60 de capacidade',
+    );
+    const fits = await run(64, 98);
+    log(`  alvo em que cabe: ${fits.length} aviso(s)`);
+    check(fits.length === 0, 'capacidade: nenhum aviso quando a malha cabe no alvo');
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -1170,6 +1224,7 @@ const CASES: Record<string, () => Promise<void>> = {
     pontos: casePoints,
     copias: caseInstances,
     material: caseMaterial,
+    capacidade: caseCapacity,
 };
 
 async function main(): Promise<void> {

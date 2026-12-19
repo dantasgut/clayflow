@@ -100,7 +100,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [ ] T043 [US5] A `GraphGeometry` nos raios (o que faltar de M1) em `src/elements/raytrace/RaySceneFlow.ts`
 - [ ] T044 [US5] A `GraphGeometry` como colisor de malha, refeito quando o grafo anuncia a gravação, em `src/elements/physics/`
 - [ ] T045 [US5] As consultas espaciais contra a malha de grafo
-- [ ] T046 [US5] A capacidade excedida: o registro da contagem pedida, lido com atraso, e o aviso ao autor
+- [x] T046 [US5] A capacidade excedida: o registro da contagem pedida, lido com atraso, e o aviso ao autor
 - [ ] T047 [US5] A compilação em segundo plano na edição da estrutura, com o resultado anterior valendo
 - [ ] T048 [US5] Casos `parado`, `edicao`, `colisao`, `espelho` e `milhao` (SC-002, SC-004 a SC-007) em `src/__smokes__/geometryGraph.ts`
 - [ ] T049 Ponto de controle da fase F

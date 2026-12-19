@@ -82,7 +82,17 @@ interface Running {
     stale: boolean;
     /** Gravado neste quadro (fica limpo quando o quadro é enviado). */
     recorded: boolean;
+    /** A leitura das contagens (capacidade excedida) está pedida ou em espera. */
+    checking: boolean;
+    /** O último excesso avisado (`chave:pedido;…`): o mesmo excesso não avisa de novo. */
+    warned: string;
 }
+
+/**
+ * Quadros entre as leituras das contagens de um grafo refeito a cada quadro (spec 049, FR-028): o aviso de capacidade
+ * excedida é diagnóstico, e a leitura de volta custa uma cópia pequena.
+ */
+export const GRAPH_CAPACITY_CHECK_FRAMES = 300;
 
 /**
  * Grafo de nós de conjunto compilado num Flow (spec 031, R10, FR-017–FR-020): para cada entidade com `SetGraph`, o
@@ -173,12 +183,37 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 },
                 frameRecorded: {
                     to: 'idle',
-                    run: () => {
+                    run: (_e, c) => {
                         for (const r of this.running.values()) {
                             if (!r.recorded) continue;
                             r.recorded = false;
                             r.stale = r.plan.animated;
+                            // As contagens decididas na GPU, lidas com atraso (spec 049, FR-028): passou da capacidade?
+                            const watched =
+                                r.plan.sets.some((s) => s.count === 'gpu')
+                                || r.instances.some((i) => (i.limits?.().length ?? 0) > 0);
+                            if (r.checking || !watched) continue;
+                            r.checking = true;
+                            c.read(this.work.work, `${r.disc}:counts`, r.entity);
                         }
+                    },
+                },
+                readDelivered: {
+                    to: 'idle',
+                    run: (e, c) => {
+                        if (e.type !== 'readDelivered') return;
+                        const r = this.running.get(e.tag as EntityId);
+                        if (r === undefined || e.descId !== `${r.disc}:counts`) return;
+                        this.reportCapacity(r, e.record);
+                        // O grafo refeito a cada quadro confere de novo depois da espera; o parado, na próxima execução.
+                        if (r.plan.animated) c.timer(GRAPH_CAPACITY_CHECK_FRAMES);
+                        else r.checking = false;
+                    },
+                },
+                timerElapsed: {
+                    to: 'idle',
+                    run: () => {
+                        for (const r of this.running.values()) r.checking = false;
                     },
                 },
                 // Sem entidades o slot some (o Flow volta a esperar): libera tudo; `slotsResolved` refaz.
@@ -267,6 +302,45 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     : entry.resources.find((r) => r instanceof this.target!);
             this.running.set(id, this.build(id, graph, target));
         }
+    }
+
+    /** Avisa (uma vez por excesso) os conjuntos que pediram mais do que a capacidade, pelas contagens lidas. */
+    private reportCapacity(r: Running, record: Record<string, unknown> | undefined): void {
+        const dropped = record?.dropped as ArrayLike<number> | undefined;
+        const counts = record?.count as ArrayLike<number> | undefined;
+        if (dropped === undefined || counts === undefined) return;
+        const seen = new Set<number>();
+        const sets: { key: string; capacity: number; requested: number }[] = [];
+        for (const s of r.plan.sets) {
+            // Um registro por contagem: os conjuntos que partilham a contagem de outro não repetem o aviso.
+            if (s.count !== 'gpu' || seen.has(s.slot)) continue;
+            seen.add(s.slot);
+            const lost = Number(dropped[s.slot] ?? 0);
+            if (lost > 0)
+                sets.push({
+                    key: s.key,
+                    capacity: s.capacity,
+                    requested: Number(counts[s.slot] ?? 0) + lost,
+                });
+        }
+        // Os tetos dos nós (a saída no alvo): a contagem que chegou ao nó contra a capacidade que ele grava.
+        r.instances.forEach((instance, k) => {
+            for (const limit of instance.limits?.() ?? []) {
+                const requested =
+                    Number(counts[limit.slot] ?? 0) + Number(dropped[limit.slot] ?? 0);
+                if (requested > limit.capacity)
+                    sets.push({
+                        key: `${r.plan.nodes[k]!.id}.${limit.name}`,
+                        capacity: limit.capacity,
+                        requested,
+                    });
+            }
+        });
+        const signature = sets.map((s) => `${s.key}:${s.requested}`).join(';');
+        if (signature === r.warned) return;
+        r.warned = signature;
+        if (sets.length > 0)
+            this.events.emit('graphCapacityExceeded', { entityId: r.entity, sets });
     }
 
     /** Refaz os grafos cujo alvo tem descritor em pool, com o pool como está ligado agora. */
@@ -362,6 +436,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             instances: [],
             stale: true,
             recorded: false,
+            checking: false,
+            warned: '',
         };
         this.writeInputs(r);
         // Os nós que pediram o alvo sem a entidade o ter (N2): a saída não grava nada — avisa; quando o alvo entra

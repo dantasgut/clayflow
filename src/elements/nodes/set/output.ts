@@ -202,6 +202,14 @@ function defineMeshOutput(channels: AttributeChannels | undefined): SetNodeDefin
                 dispose: () => {
                     k.dispose();
                 },
+                // A malha que chega contra o que cabe no alvo (spec 049, FR-028): o que passa não é gravado.
+                limits: () =>
+                    ready
+                        ? [
+                              { name: 'vertices', slot: vin.slot, capacity: vertexCapacity },
+                              { name: 'triangles', slot: tin.slot, capacity: triangleCapacity },
+                          ]
+                        : [],
             };
         },
     });

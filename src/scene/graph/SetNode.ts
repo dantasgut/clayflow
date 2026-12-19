@@ -152,6 +152,16 @@ export interface SetNodeInstance {
     record(frame: Frame): void;
     /** Libera kernels e buffers próprios. */
     dispose(): void;
+    /**
+     * Os tetos que o nó impõe a conjuntos de entrada (spec 049, FR-028: a saída grava no alvo só até a capacidade
+     * dele): por conjunto, o registro de contagem, a capacidade e um nome. O `GraphFlow` avisa quando a contagem lida
+     * passa do teto.
+     */
+    limits?(): readonly {
+        readonly name: string;
+        readonly slot: number;
+        readonly capacity: number;
+    }[];
 }
 
 /** O que a regra de capacidade de um nó lê: valores dos parâmetros e capacidades das entradas. */

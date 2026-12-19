@@ -214,4 +214,40 @@ describe('GraphFlow (spec 031, T068)', () => {
         s.frame();
         for (const i of created) expect(i.dispose).toHaveBeenCalledTimes(1);
     });
+
+    it('capacidade excedida: avisa os conjuntos e os tetos dos nós que passaram, uma vez por excesso (spec 049, FR-028)', async () => {
+        const s = await scene(chain());
+        const events: {
+            entityId: number;
+            sets: readonly { key: string; capacity: number; requested: number }[];
+        }[] = [];
+        s.scene.events.on('graphCapacityExceeded', (e) => events.push(e as never));
+        s.frame();
+        const flow = s.flow as unknown as {
+            running: Map<number, { instances: { limits?: () => unknown }[] }>;
+            reportCapacity(r: unknown, record: Record<string, unknown> | undefined): void;
+        };
+        const r = flow.running.get(s.id)!;
+        // Sem leitura, ou sem excesso: nada.
+        flow.reportCapacity(r, undefined);
+        flow.reportCapacity(r, { count: [100, 40], dropped: [0, 0] });
+        expect(events).toEqual([]);
+        // O filtro (contagem da GPU, registro 1, capacidade 100) pediu 130.
+        flow.reportCapacity(r, { count: [100, 100], dropped: [0, 30] });
+        expect(events).toHaveLength(1);
+        expect(events[0]!.entityId).toBe(s.id);
+        expect(events[0]!.sets).toEqual([{ key: 'f.out.values', capacity: 100, requested: 130 }]);
+        // O mesmo excesso não avisa de novo; outro excesso, sim.
+        flow.reportCapacity(r, { count: [100, 100], dropped: [0, 30] });
+        expect(events).toHaveLength(1);
+        // O teto de um nó (a saída no alvo): o conjunto do registro 1 chega com 100, o nó só grava 64.
+        r.instances[3]!.limits = () => [{ name: 'vertices', slot: 1, capacity: 64 }];
+        flow.reportCapacity(r, { count: [100, 100], dropped: [0, 0] });
+        expect(events).toHaveLength(2);
+        expect(events[1]!.sets).toEqual([{ key: 'snk.vertices', capacity: 64, requested: 100 }]);
+        // Voltou a caber: o aviso seguinte de excesso sai de novo.
+        flow.reportCapacity(r, { count: [100, 60], dropped: [0, 0] });
+        flow.reportCapacity(r, { count: [100, 100], dropped: [0, 0] });
+        expect(events).toHaveLength(3);
+    });
 });

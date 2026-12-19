@@ -386,6 +386,21 @@ export interface EngineReadyPayload {
 }
 
 /**
+ * Payload do evento `graphCapacityExceeded` (spec 049, FR-028): os conjuntos do grafo da entidade que passaram da
+ * capacidade na última execução lida — o excesso foi descartado.
+ */
+export interface GraphCapacityExceededPayload {
+    /** A entidade com o grafo. */
+    readonly entityId: EntityId;
+    /** Por conjunto: a chave (`nó.porta.conjunto`), a capacidade e quantos elementos o grafo pediu. */
+    readonly sets: readonly {
+        readonly key: string;
+        readonly capacity: number;
+        readonly requested: number;
+    }[];
+}
+
+/**
  * Payload do evento `graphTargetMissing` (spec 031, N2): um nó de saída de um grafo de conjunto pediu o alvo da entidade
  * (a geometria que ele escreve) e a entidade não o tem — a saída não grava nada até o alvo entrar (`World.attach`).
  */
@@ -607,6 +622,11 @@ export interface EventMap {
     consumerMissing: ConsumerMissingPayload;
     /** O `GraphFlow` emite quando um nó de saída de um grafo de conjunto fica sem o alvo na entidade (spec 031, N2). */
     graphTargetMissing: GraphTargetMissingPayload;
+    /**
+     * O `GraphFlow` emite quando um conjunto de um grafo de geometria pediu mais elementos do que a capacidade dele
+     * (spec 049, FR-028): o excesso foi descartado na GPU. A contagem é lida com atraso, sem parar o quadro.
+     */
+    graphCapacityExceeded: GraphCapacityExceededPayload;
     /** A C2 emite uma vez por quadro medido, quando a leitura de tempo de GPU dele chega (spec 034). */
     gpuFrameTimed: GpuFrameTimedPayload;
     /** O `VirtualTextureFlow` pede à fonte de uma imagem virtual os texels de um retângulo (spec 034, T060c). */

@@ -103,6 +103,10 @@ export function countingCore(): {
             writes.set(d, (writes.get(d) ?? 0) + 1);
         }),
         destroy: vi.fn(),
+        /** Leitura de volta: zeros do tamanho do staging (o double não guarda o que a GPU escreveria). */
+        readback: vi.fn((spec: ResourceSpec) =>
+            Promise.resolve(new ArrayBuffer((spec as { byteSize?: number }).byteSize ?? 0)),
+        ),
         record: vi.fn((label: unknown, body?: unknown) => {
             const fn = typeof label === 'function' ? label : body;
             (fn as (f: Frame) => void)(frame);
