@@ -221,6 +221,7 @@ export function particleSpriteOf(look: WgslModule): WgslModule {
                 NONE.module,
                 materialPointTypes,
                 closure,
+                closureEval,
                 sceneLightingReady,
                 sceneFogReady,
                 camerasResource,

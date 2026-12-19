@@ -447,22 +447,16 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
         s.marks = s.bricks * 27;
         s.nodes = size[0]! * size[1]! * size[2]!;
         s.iterations = d.iterations;
+        // As duas fatias de cada canal trocam de lugar a cada quadro: a chave não depende da ordem delas (os programas
+        // são feitos para as duas ordens, e o passo escolhe pela fatia corrente).
+        const pair = (a: object, b: object): string =>
+            [this.idOf(a), this.idOf(b)].sort((x, y) => x - y).join('+');
         const boundKey = [
-            params,
-            t[0],
-            t[1],
-            q[0],
-            q[1],
-            deposits,
-            links,
-            work,
-            grid,
-            stats,
-            now,
-            all,
-        ]
-            .map((o) => this.idOf(o))
-            .join(':');
+            this.idOf(params),
+            pair(t[0], t[1]),
+            pair(q[0], q[1]),
+            ...[deposits, links, work, grid, stats, now, all].map((o) => this.idOf(o)),
+        ].join(':');
         if (boundKey === s.boundKey && s.kernels !== undefined) return true;
         this.release(s);
         const tableSlices = [t[0], t[1]] as const;

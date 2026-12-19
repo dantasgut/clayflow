@@ -15,8 +15,8 @@
 //   - corpo: a bacia como corpo rígido de malha (côncava; spec 046, T076) pousa no chão (de caixa, e noutro caso num
 //     plano) com o fundo a 0 ± 3 mm, uma esfera solta dentro dela pousa no fundo da cavidade (20 cm acima do fundo de
 //     fora, mais o raio, ± 3 mm) e um cubo de malha também (o corpo de malha contra outro).
-//   - grande (C15): a bacia com 6 300, 25 200 e 100 800 triângulos — a esfera pousa no fundo, e o campo da maior é
-//     construído em menos de meio quadro de 60 Hz de GPU.
+//   - grande (C15, C39): a bacia com 6 300, 25 200 e 100 800 triângulos — a esfera pousa no fundo, e o campo da maior
+//     (16× os triângulos) custa no máximo 3× o da menor, na mesma rodada (a conta antiga, por coluna, dava 5,7×).
 //   - quina: o lado da malha no contato — uma placa pousa nas pontas de quatro pirâmides (os cantos dela ficam fora
 //     delas) e uma viga atravessada sobre duas cristas (só a aresta de cima de cada uma a toca), as duas a 32 cm ± 3 mm.
 // Para rodar: `npm run smoke -- meshCollider`. Resultado: `MESHCOLLIDER SMOKE PASSED` ou `FAIL: …`.
@@ -372,7 +372,12 @@ function refined(triangles: readonly number[], n: number): Float32Array {
 }
 
 /** Tempo de GPU da construção do campo da malha de 100 mil triângulos, no máximo (ms): meio quadro de 60 Hz (medido 3,6; uma invocação por triângulo e por coluna, 16,0). */
-const LARGE_BUILD_LIMIT = 8.3;
+/**
+ * O teto do custo da malha de 100 800 triângulos contra a de 6 300, na mesma rodada (C39). Em milissegundos o mesmo
+ * código mediu 3,6 ms em 2026-12-15 e 10,5 ms em 2026-12-18 com a GPU livre; a razão ficou em 2,0 e 1,3. A conta
+ * anterior à C15 (uma invocação por triângulo e por coluna) dava 5,7.
+ */
+const LARGE_BUILD_RATIO = 3;
 
 /**
  * grande (C15): a bacia com cada triângulo dividido (28 n² triângulos: 6 300, 25 200 e 100 800), o campo de 64³ — o
@@ -380,6 +385,7 @@ const LARGE_BUILD_LIMIT = 8.3;
  * na bacia de 28 triângulos.
  */
 async function caseLarge(): Promise<void> {
+    let small = 0;
     for (const n of [15, 30, 60]) {
         const canvas = document.createElement('canvas');
         canvas.width = 64;
@@ -424,10 +430,11 @@ async function caseLarge(): Promise<void> {
             Math.abs(y - (TOP + 0.08)) < 0.01,
             `grande: com ${triangles.length / 9} triângulos, o centro a ${(y * 100).toFixed(2)} cm (28 ± 1)`,
         );
+        if (n === 15) small = build;
         if (n === 60)
             check(
-                build <= LARGE_BUILD_LIMIT,
-                `grande: a construção com ${triangles.length / 9} triângulos ${build.toFixed(2)} ms ≤ ${LARGE_BUILD_LIMIT} ms`,
+                build <= LARGE_BUILD_RATIO * small,
+                `grande: a construção com ${triangles.length / 9} triângulos ${build.toFixed(2)} ms ≤ ${LARGE_BUILD_RATIO} × ${small.toFixed(2)} ms (a de 6300)`,
             );
         app.dispose();
         canvas.remove();

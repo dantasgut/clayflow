@@ -101,5 +101,7 @@ fn fs_main(in: SpriteOut) -> @location(0) vec4f {
     let v = normalize(camera.position.xyz - p);
     let c = closure_from_params(SurfaceParams(in.color, 0.5, 0.0, in.emitted));
     let fog = scene_fog(p);
-    return vec4f(scene_lighting(c, p, n, v) * fog.transmittance + fog.scattered, in.color.a);
+    // A luz da cena na esfera mais a que a própria partícula emite (spec 047, T070).
+    let lit = scene_lighting(c, p, n, v) + closure_emitted(c, n, v);
+    return vec4f(lit * fog.transmittance + fog.scattered, in.color.a);
 }
