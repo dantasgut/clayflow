@@ -595,13 +595,18 @@ nível; as funções do hidrogênio prontas.
       atributo de cor; a opção `sample` do `ParticleSystem`
 - [x] T103 [US6] O campo mudando no tempo: a combinação de dois estados como `DensityFieldFunction`, com os
       caminhantes seguindo o campo
-- [ ] T104 [P] [US6] As outras duas saídas do mesmo campo: o volume pelo ponto `fog_density`
+- [x] T104 [P] [US6] As outras duas saídas do mesmo campo: o volume pelo ponto `fog_density`
       (`src/elements/extension/DensityFunction.ts`) e a superfície de nível pelo caminho da superfície contínua
       (`src/elements/fields/`)
       — **Parcial (2026-12-18)**: o volume está feito (`HydrogenOrbital.fog()`, caso `volume` do smoke `orbitals`). A
       superfície de nível não: o motor não tem caminho que desenhe a superfície de nível de uma função do autor (a
       superfície contínua só nasce das partículas dos fluidos); é peça nova de arquitetura, registrada como C36 em
       `specs/PENDENCIAS.md` à espera do aval do usuário
+      — **Feito (2026-12-18)**: "peça nova de arquitetura" foi exagero. A `DensitySurface` (o nível, a caixa e o
+      centro) na entidade da função entra no campo dos fluidos como um corpo a mais: dois programas por função (os
+      blocos em que a densidade chega ao nível; a densidade nos voxels deles) no lugar da soma das partículas, e o
+      resto — o filtro, a distância, a malha, o material por raios — é o da água. Caso `superficie` do smoke
+      `orbitals`; cena `orbital-superficie` no catálogo
 - [x] T105 [P] Testes de unidade: `src/elements/particles/sampling/__tests__/hydrogen.test.ts` (as funções contra a
       referência, a normalização); `DensityFieldFunction.test.ts` (a composição do ponto novo)
 - [x] T106 [US6] Criar o smoke `src/__smokes__/orbitals.ts`: 1s, 2p e 3d com 1 milhão de partículas; a distribuição

@@ -406,3 +406,29 @@ O que as cenas mostraram e continua como está:
   de 3072 tetraedros custa cerca de 60 ms por passo; um bloco de neve de 4096 grãos roda a 10 quadros por segundo; a
   placa que se parte e a casca rígida ficam entre 16 e 28; dois corpos moles do mesmo solver se atravessam; atrás dos
   corpos que se movem contra o fundo aparecem arcos escuros.
+
+## 2026-12-18 — A superfície de nível (T104, C36) e as duas falhas da bateria
+
+O usuário perguntou o que era a "peça nova de arquitetura" da C36. Não era: o campo dos fluidos já é a grade de
+distância desenhada com material; faltava uma segunda forma de preenchê-la. Feito em `feature/047-superficie-de-nivel`:
+
+- `DensitySurface` (o nível, a caixa, o centro) na entidade da `DensityFieldFunction`, com a função `material`: um
+  corpo a mais do `FluidField`. No `FluidFieldFlow`, dois programas por função — os blocos da caixa em que |ψ|² chega
+  ao nível entram na tabela (depois dos das partículas), e a densidade é gravada nos voxels deles na escala em que o
+  nível cai no nível da superfície do campo. O filtro, a distância, a borda, a malha e o material por raios não mudam.
+- O volume da superfície de nível fica fora da conta que conserva o volume da água (o dono do bloco vai na palavra
+  livre da vizinhança; `fluid_field.media.z` diz o primeiro corpo que é função).
+- A estrutura de raios reúne a função `material` dessas entidades como reúne a dos fluidos.
+- Medido: no 1s a superfície sai na esfera do raio analítico a 0,09 voxel; no 2p, dois lobos iguais e o plano do nó de
+  fora (caso `superficie` do `orbitals`). Os casos `gpu`, `mesh`, `drops`, `volume` e `closure` do `fluidField` passam
+  sem mudança. Cena `orbital-superficie` no catálogo: o 3d em vidro, com refração e cáusticas, a 28 quadros por segundo.
+- Limites: a resolução é a do campo; um bloco tem um dono só (onde há água, a superfície de nível é cortada).
+
+As duas falhas novas da bateria, repetidas sozinhas com o aval do usuário:
+
+- `readiness` `lateFog`: passou (0,33 %). Ruído da bateria longa. C38 fechada.
+- `meshCollider` `grande`: falhou de novo (11 ms), e o código de 2026-12-15 (que media 3,6 ms) mediu 10,5 ms numa
+  árvore à parte, com a GPU livre. O código não regrediu; o critério em milissegundos é que não vale entre dias. Passou
+  a uma razão na mesma rodada (a malha de 100 800 triângulos no máximo 3× a de 6 300; mede 1,3 a 2,0). C39 fechada.
+
+A 047 não tem tarefa aberta. Seguem abertas as faltas vistas nas cenas (a entrada anterior).

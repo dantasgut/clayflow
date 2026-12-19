@@ -39,6 +39,10 @@ fn field_apron_main(
             if (all(d == vec3i(0))) { inside += clamp(0.5 - phi / voxel, 0.0, 1.0); }
         }
     }
+    // O volume que o nível da superfície conserva é o das partículas: o de uma superfície de nível de um campo de
+    // densidade (os corpos a partir de `fluid_field.media.z`; spec 047, T104) fica de fora.
+    let first = fluid_field.media.z;
+    if (first != 0u && field_links[brick * 28u + 27u] >= first) { inside = 0.0; }
     atomicAdd(&field_wg_volume, u32(inside * FIELD_VOLUME_ONE + 0.5));
     workgroupBarrier();
     if (lid == 0u) { atomicAdd(&field_state[1], atomicLoad(&field_wg_volume)); }

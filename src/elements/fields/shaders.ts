@@ -15,6 +15,8 @@ import fieldBricksAtomicSource from '../gpu/wgsl/fields/field_bricks_atomic.wgsl
 import fieldLookupSource from '../gpu/wgsl/fields/field_lookup.wgsl?raw';
 import fieldAtlasSource from '../gpu/wgsl/fields/field_atlas.wgsl?raw';
 import fieldGatherSource from '../gpu/wgsl/fields/field_gather.wgsl?raw';
+import fieldFunctionMarkSource from '../gpu/wgsl/fields/field_function_mark.wgsl?raw';
+import fieldFunctionFillSource from '../gpu/wgsl/fields/field_function_fill.wgsl?raw';
 import fieldSortSource from '../gpu/wgsl/fields/field_sort.wgsl?raw';
 import fieldKernelsSource from '../gpu/wgsl/fields/field_kernels.wgsl?raw';
 import fieldLiquidsSource from '../gpu/wgsl/fields/field_liquids.wgsl?raw';
@@ -56,9 +58,11 @@ import {
     FIELD_FILM_LIQUIDS,
     FIELD_FILM_SURFACES,
     FIELD_FILM_WORDS,
+    FieldFunctionSchema,
     FieldGatherSchema,
     FluidFieldSchema,
 } from './schemas';
+import { densityFieldFnReady, densityFieldPointTypes } from '../particles/shaders';
 import {
     bsdf,
     colliderSurface,
@@ -163,6 +167,14 @@ export const fieldResources = Object.freeze({
         name: 'field_gather',
         binding: { uniform: true },
         type: { schema: FieldGatherSchema },
+        frequency: 'draw',
+        provider: 'private',
+    }),
+    /** A superfície de nível de um campo de densidade (spec 047, T104): a caixa, o corpo e o nível, por função. */
+    fn: wgslResource({
+        name: 'field_function',
+        binding: { uniform: true },
+        type: { schema: FieldFunctionSchema },
         frequency: 'draw',
         provider: 'private',
     }),
@@ -404,6 +416,46 @@ export const fieldMark = wgslModule({
         R.countsWrite,
         R.state,
         R.statePrevious,
+    ],
+});
+
+/**
+ * Os blocos da superfície de nível de um campo de densidade (spec 047, T104): o hospedeiro em que a função do ponto
+ * `density_field` é composta, um programa por função.
+ */
+export const fieldFunctionMark = wgslModule({
+    name: 'field_function_mark',
+    source: fieldFunctionMarkSource,
+    requires: [
+        timeResource,
+        NONE.module,
+        R.params,
+        fieldCommon,
+        fieldBricks.layout,
+        fieldBricksInsert,
+        R.dataAtomic,
+        R.countsWrite,
+        R.fn,
+        densityFieldPointTypes,
+        densityFieldFnReady,
+    ],
+});
+
+/** A densidade do campo de densidade nos voxels dos blocos da superfície de nível dele (spec 047, T104). */
+export const fieldFunctionFill = wgslModule({
+    name: 'field_function_fill',
+    source: fieldFunctionFillSource,
+    requires: [
+        timeResource,
+        WORKGROUP_SIZE.module,
+        R.params,
+        fieldCommon,
+        fieldLookup,
+        R.counts,
+        R.densityWrite,
+        R.fn,
+        densityFieldPointTypes,
+        densityFieldFnReady,
     ],
 });
 

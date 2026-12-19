@@ -48,6 +48,11 @@ import { MaterialFunction } from '../extension/MaterialFunction';
 import { RayScene } from '../raytrace/RayScene';
 import { RayWave } from '../raytrace/RayWave';
 import { isFieldBody } from './fieldBody';
+import { DensitySurface } from './DensitySurface';
+import { DensityFieldFunction } from '../particles/sampling/DensityFieldFunction';
+import { densityFieldPoint } from '../particles/shaders';
+import { bindPoints } from '../../scene/shaders/bindPoints';
+import { BLOCK_SIZE } from '../../scene/descriptors/blockPosition';
 import { ParticleBody } from '../physics/bodies/ParticleBody';
 import { FLUID_DROP_FIELD } from '../physics/bodies/FluidBody';
 import { ParticlePhysics } from '../physics/ParticlePhysics';
@@ -69,6 +74,7 @@ import { Atmosphere } from '../physics/wetting/Atmosphere';
 import { filmSurfaceTerms, type WettingLiquid } from '../physics/wetting/wetting';
 import {
     FIELD,
+    FIELD_BRICK,
     FIELD_BRICK_VOXELS,
     FIELD_FILM_CELLS,
     FIELD_FILM_DRIPS,
@@ -80,6 +86,7 @@ import {
     FIELD_LIGHT_RES,
     FIELD_MAX_BODIES,
     FIELD_PARTICLES_PER_BRICK,
+    FieldFunctionSchema,
     FieldGatherSchema,
     fieldContactShape,
 } from './schemas';
@@ -94,6 +101,8 @@ import {
     fieldFilmDrip,
     fieldFilmStep,
     fieldDensity,
+    fieldFunctionFill,
+    fieldFunctionMark,
     fieldGather,
     fieldRevive,
     fieldSort,
@@ -111,6 +120,8 @@ export interface FluidFieldSlots extends SlotMap {
     readonly field: SingletonSlot<false>;
     /** O atlas das vistas da luz da cena: o mapa da luz pela água é uma vista de meio dele (spec 042, R17). */
     readonly lightViewAtlas: SingletonSlot<true>;
+    /** As superfícies de nível de campos de densidade (spec 047, T104): a função do campo e a caixa. */
+    readonly levelSets: EntitiesSlot;
     /** Os corpos de partículas (os de superfície de fluido, `isFieldBody`, entram no campo). */
     readonly bodies: EntitiesSlot;
     /** A estrutura de raios: a composição das funções `material` dos acertos, onde a do corpo tem o seu índice. */
@@ -195,6 +206,22 @@ interface FieldBody {
     readonly body: ParticleBody;
     readonly fn: MaterialFunction | undefined;
     readonly poolKey: string;
+}
+
+/**
+ * A superfície de nível de um campo de densidade acompanhada (spec 047, T104): a caixa em blocos do campo, a origem da
+ * função no referencial do campo e os dois programas dela (a marcação dos blocos e a densidade nos voxels).
+ */
+interface FieldFunction {
+    readonly entity: EntityId;
+    readonly surface: DensitySurface;
+    readonly field: DensityFieldFunction;
+    readonly fn: MaterialFunction | undefined;
+    readonly lo: readonly [number, number, number];
+    readonly dims: readonly [number, number, number];
+    readonly origin: readonly [number, number, number];
+    readonly mark: string;
+    readonly fill: string;
 }
 
 /** Buffers de trabalho (por capacidade de partículas e de blocos). */
@@ -346,6 +373,12 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     private waveRevision = -1;
     private closuresPrepared = false;
     private order: FieldBody[] = [];
+    /** As superfícies de nível do campo, na ordem dos corpos delas (depois dos de fluido). */
+    private functions: FieldFunction[] = [];
+    private readonly functionDraws: PerStepUniforms;
+    private functionsWritten = '';
+    /** Os programas das superfícies de nível preparados (a marcação e a densidade de cada função). */
+    private readonly functionKernels = new Set<string>();
     /** O aviso de líquidos demais no campo já foi dado (C20). */
     private liquidsWarned = false;
     /** Conteúdo escrito nas regiões da junção e no uniform do campo (escritos quando mudam, não por quadro). */
@@ -395,6 +428,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             field: slot.singleton(FluidField.schema),
             lightViewAtlas: slot.singleton(LightViewAtlas.schema, { optional: true }),
             bodies: slot.entities({ all: [ParticleBody] }),
+            levelSets: slot.entities({ all: [DensitySurface, DensityFieldFunction] }),
             rays: slot.singleton(RayScene.schema, { optional: true }),
             particlePhysics: slot.singleton(ParticlePhysics.schema, { optional: true }),
             time: slot.singleton(Time.schema, { optional: true }),
@@ -423,6 +457,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     || r instanceof Atmosphere
                     || r instanceof GravityField
                     || r instanceof MaterialFunction
+                    || r instanceof DensityFieldFunction
                 )
                     this.fieldDirty = true;
             }),
@@ -436,6 +471,11 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             schema: FieldGatherSchema,
         });
         this.draws.reserve(1);
+        this.functionDraws = new PerStepUniforms(this.work, {
+            id: 'field_function',
+            schema: FieldFunctionSchema,
+        });
+        this.functionDraws.reserve(1);
         this.grid = new SpatialHashGrid(this.work, {
             discriminator: 'field_grid',
             label: 'FluidFieldFlow.grid',
@@ -469,7 +509,14 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     },
                 },
                 slotLost: 'ignore',
-                pipelinesCompiled: 'ignore',
+                // Um programa que ficou pronto (o de uma superfície de nível entra depois dos da construção): o campo é
+                // refeito com ele.
+                pipelinesCompiled: {
+                    to: 'idle',
+                    run: () => {
+                        this.rebuilds = true;
+                    },
+                },
                 bindGroupReplaced: 'ignore',
                 poolReallocated: {
                     to: 'idle',
@@ -547,6 +594,17 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             this.run(pass, at(CLEAR), table + 1, W);
             // Grupos de 256: os do alocador de páginas comum (`page_alloc.wgsl`).
             this.run(pass, at(MARK), this.particles, MARK_GROUP);
+            // Os blocos das superfícies de nível (spec 047, T104): os da caixa de cada uma em que a densidade chega ao
+            // nível, depois dos das partículas.
+            // O programa de uma função ainda por compilar fica de fora: a compilação pede o campo de novo
+            // (`pipelinesCompiled`).
+            this.functions.forEach((f, j) => {
+                const mark = bound.pipelines.get(f.mark);
+                if (mark?.role !== 'compute' || !mark.ready) return;
+                pass.bind.setPipeline(mark.spec);
+                mark.bindTo(pass.bind, { draw: [this.functionDraws.offset(j)] });
+                pass.dispatch.invocations(f.dims[0] * f.dims[1] * f.dims[2], MARK_GROUP);
+            });
             this.run(pass, at(LINKS), work.bricks, W);
         });
         // O nível e o volume do quadro foram para a fatia do canal do estado (a limpeza): o seguinte a lê como a anterior.
@@ -600,6 +658,17 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         frame.compute('FluidFieldFlow.density', (pass) => {
             this.run(pass, at(DENSITY), this.particles, W);
         });
+        // A densidade do campo de cada superfície de nível nos voxels dos blocos dela (spec 047, T104).
+        if (this.functions.length > 0)
+            frame.compute('FluidFieldFlow.function', (pass) => {
+                this.functions.forEach((f, j) => {
+                    const fill = bound.pipelines.get(f.fill);
+                    if (fill?.role !== 'compute' || !fill.ready) return;
+                    pass.bind.setPipeline(fill.spec);
+                    fill.bindTo(pass.bind, { draw: [this.functionDraws.offset(j)] });
+                    pass.dispatch.workgroupsIndirect(counts, SET_COUNT_DISPATCH_OFFSET);
+                });
+            });
         const indirect = (label: string, kernels: readonly PipelineDescriptor[]): void => {
             frame.compute(label, (pass) => {
                 for (const d of kernels) {
@@ -821,10 +890,15 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         }
         this.order = live.slice(0, FIELD_MAX_BODIES);
         this.particles = this.order.reduce((n, b) => n + b.body.count, 0);
-        this.active = this.particles > 0;
+        const physics = ctx.bound.slots.particlePhysics?.resource as ParticlePhysics | undefined;
+        const spacing = physics?.data.particleSpacing ?? DEFAULT_SPACING;
+        this.functions = this.levelSets(ctx, physics, spacing);
+        this.active = this.particles > 0 || this.functions.length > 0;
         field.setVolume(this.active);
         if (!this.active) return;
-        const bricks = Math.max(64, Math.ceil(this.particles / FIELD_PARTICLES_PER_BRICK));
+        const bricks =
+            Math.max(64, Math.ceil(this.particles / FIELD_PARTICLES_PER_BRICK))
+            + this.functions.reduce((n, f) => n + f.dims[0] * f.dims[1] * f.dims[2], 0);
         const sizeBefore = this.scratchSize;
         const bricksBefore = field.capacity.bricks;
         field.reserve({ bricks, table: bricks * 4 });
@@ -843,13 +917,13 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             return;
         }
         const work = this.ensureWork(this.particles, capacity);
-        const physics = ctx.bound.slots.particlePhysics?.resource as ParticlePhysics | undefined;
-        const spacing = physics?.data.particleSpacing ?? DEFAULT_SPACING;
         const radius = FIELD.radius * spacing;
         const reach = FIELD.neighborhood * spacing;
-        const gridRebuilt = this.grid.prepare(work.items, this.particles, reach);
+        // Só com superfícies de nível, a grade das partículas fica com um item (nenhum kernel a lê).
+        const gridRebuilt = this.grid.prepare(work.items, Math.max(1, this.particles), reach);
         this.args.prepare(counts);
         this.writeDraws();
+        this.writeFunctions();
         const layout = fieldDataLayout(field.capacity);
         // As luzes dos mapas da luz pela água: as que o atlas deu à vista de meio do campo, pelo slot no pool.
         const lightSlots = [NONE.value, NONE.value, NONE.value, NONE.value];
@@ -873,7 +947,13 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 // `time.simulated`; spec 042): sem passo de simulação no quadro (pausa, `step(0)`) o nível fica.
                 motion: [0, 0, 0, 0],
                 time: [0, 0, 0, 0],
-                media: [fieldMediaOffset(field.capacity), FIELD_MAX_BODIES, 0, 0],
+                // O primeiro corpo que é superfície de nível (0 sem): o volume dele não entra no nível da água.
+                media: [
+                    fieldMediaOffset(field.capacity),
+                    FIELD_MAX_BODIES,
+                    this.functions.length > 0 ? this.order.length + 1 : 0,
+                    0,
+                ],
                 lights: [0, FIELD_LIGHT_RES, FIELD_LIGHT_MAPS, 0],
                 lightSlots,
                 liquids: Array.from({ length: FIELD_FILM_LIQUIDS.value }, (_, k) => {
@@ -981,18 +1061,89 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     private bodyTable(ctx: Ctx, of: readonly number[]): number[][] {
         const functions =
             (ctx.bound.slots.rays?.resource as RayScene | undefined)?.materialFunctions ?? [];
-        return this.order.map((b, k) => {
-            const module = b.fn?.composite?.module;
+        const material = (fn: MaterialFunction | undefined, entity: EntityId): [number, number] => {
+            const module = fn?.composite?.module;
             const index =
                 module === undefined ? -1 : functions.findIndex((f) => f.module === module);
-            const params = b.fn?.getDescriptors()[0]?.schema?.name;
+            const params = fn?.getDescriptors()[0]?.schema?.name;
             const fnSlot =
                 index < 0 || params === undefined
                     ? 0
-                    : (this.resources.poolSlotOf(params, b.entity) ?? 0);
-            const liquid = of[k] ?? 0;
-            return [index + 1, fnSlot, liquid, of.indexOf(liquid) === k ? 1 : 0];
+                    : (this.resources.poolSlotOf(params, entity) ?? 0);
+            return [index + 1, fnSlot];
+        };
+        return [
+            ...this.order.map((b, k) => {
+                const liquid = of[k] ?? 0;
+                return [...material(b.fn, b.entity), liquid, of.indexOf(liquid) === k ? 1 : 0];
+            }),
+            // As superfícies de nível (spec 047, T104): o material delas; sem líquido próprio, não recebem pingos.
+            ...this.functions.map((f) => [...material(f.fn, f.entity), 0, 0]),
+        ];
+    }
+
+    /**
+     * As superfícies de nível da cena (spec 047, T104), nos corpos que sobram depois dos de fluido: a caixa de cada uma
+     * em blocos do campo (com um bloco de folga de cada lado: a borda da superfície) e a origem da função no referencial
+     * do campo (a âncora do domínio das partículas).
+     */
+    private levelSets(
+        ctx: Ctx,
+        physics: ParticlePhysics | undefined,
+        spacing: number,
+    ): FieldFunction[] {
+        const brick = FIELD_BRICK * FIELD.voxel * spacing;
+        const anchor = (physics ?? ParticlePhysics.defaults).anchor;
+        const room = FIELD_MAX_BODIES - this.order.length;
+        const entries = ctx.bound.slots.levelSets.entries;
+        if (entries.length > room && !this.overflowWarned) {
+            this.overflowWarned = true;
+            console.error(
+                `[FluidFieldFlow] ${this.order.length + entries.length} corpos no campo; ele tem ${FIELD_MAX_BODIES}: os demais ficam de fora`,
+            );
+        }
+        return entries.slice(0, Math.max(0, room)).map((entry) => {
+            const surface = entry.get(DensitySurface);
+            const field = entry.get(DensityFieldFunction);
+            const origin = [0, 1, 2].map((k) => surface.center[k]! - anchor[k]! * BLOCK_SIZE);
+            const lo = [0, 1, 2].map(
+                (k) => Math.floor((origin[k]! - surface.size[k]! / 2) / brick) - 1,
+            );
+            const hi = [0, 1, 2].map(
+                (k) => Math.floor((origin[k]! + surface.size[k]! / 2) / brick) + 1,
+            );
+            const key = `${entry.entityId}:${field.module.name}`;
+            return {
+                entity: entry.entityId,
+                surface,
+                field,
+                fn: entry.resources.find(
+                    (r): r is MaterialFunction => r instanceof MaterialFunction,
+                ),
+                lo: [lo[0]!, lo[1]!, lo[2]!],
+                dims: [hi[0]! - lo[0]! + 1, hi[1]! - lo[1]! + 1, hi[2]! - lo[2]! + 1],
+                origin: [origin[0]!, origin[1]!, origin[2]!],
+                mark: `function_mark:${key}`,
+                fill: `function_fill:${key}`,
+            };
         });
+    }
+
+    /** As regiões das superfícies de nível, uma por função (escritas quando mudam). */
+    private writeFunctions(): void {
+        const grown = this.functionDraws.reserve(Math.max(1, this.functions.length));
+        const regions = this.functions.map((f, j) => ({
+            lo: [...f.lo, this.order.length + 1 + j],
+            dims: [...f.dims, this.resources.poolSlotOf(f.field.record.name, f.entity) ?? 0],
+            origin: [...f.origin, f.surface.level],
+        }));
+        const key = JSON.stringify(regions);
+        if (!grown && key === this.functionsWritten) return;
+        this.functionsWritten = key;
+        regions.forEach((region, j) => {
+            this.functionDraws.write(j, region);
+        });
+        this.functionDraws.flush(this.functions.length);
     }
 
     /**
@@ -1112,6 +1263,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         }
         const sources = new Map<BindingKey, BindingSource>([
             [R.gather, this.draws.source()],
+            [R.fn, this.functionDraws.source()],
             [R.itemsWrite, work.items],
             [R.contactsWrite, work.contacts],
             [R.velocitiesWrite, work.velocities],
@@ -1195,6 +1347,32 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             this.gatherPools.add(poolKey);
             ctx.prepare(gatherKernel(poolKey));
             ctx.prepare(reviveKernel(poolKey));
+        }
+        // Os dois programas de cada superfície de nível, com a função do campo dela no ponto `density_field`.
+        const wanted = new Set<string>();
+        for (const f of this.functions) {
+            const shaders = [
+                [f.mark, fieldFunctionMark, 'field_function_mark_main'],
+                [f.fill, fieldFunctionFill, 'field_function_fill_main'],
+            ] as const;
+            for (const [id, host, entry] of shaders) {
+                wanted.add(id);
+                if (this.functionKernels.has(id)) continue;
+                this.functionKernels.add(id);
+                ctx.prepare({
+                    id,
+                    role: 'compute',
+                    shader: bindPoints(host, new Map([[densityFieldPoint, f.field.module]])),
+                    entryPoints: [entry],
+                    verify: true,
+                    extensions: [f.field],
+                });
+            }
+        }
+        for (const id of [...this.functionKernels]) {
+            if (wanted.has(id)) continue;
+            this.functionKernels.delete(id);
+            ctx.release(id);
         }
         for (const poolKey of [...this.gatherPools]) {
             if (pools.has(poolKey)) continue;
