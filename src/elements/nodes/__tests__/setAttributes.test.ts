@@ -322,3 +322,70 @@ describe('set.convertDomain (spec 049, T012)', () => {
         expect(() => compileSetGraph(g, (id) => g.node(id).values)).toThrow(/'cv'.*'heat'.*face/);
     });
 });
+
+describe('primitivas e transformar (spec 049, T019 e T023)', () => {
+    const capacity = (def: SetNodeDefinition, values: Record<string, number | number[]>) =>
+        def.capacity({ values, input: () => 0 });
+
+    it('as capacidades saem dos valores, com os mínimos', () => {
+        expect(capacity(nodes.set.box, {})).toEqual({ 'mesh.vertices': 24, 'mesh.triangles': 12 });
+        expect(capacity(nodes.set.sphere, { segments: 8, rings: 4 })).toEqual({
+            'mesh.vertices': 45,
+            'mesh.triangles': 64,
+        });
+        expect(capacity(nodes.set.sphere, { segments: 1, rings: 1 })).toEqual({
+            'mesh.vertices': 12,
+            'mesh.triangles': 12,
+        });
+        expect(capacity(nodes.set.cylinder, { segments: 8 })).toEqual({
+            'mesh.vertices': 38,
+            'mesh.triangles': 32,
+        });
+        expect(capacity(nodes.set.cylinder, { segments: 8, caps: 0 })).toEqual({
+            'mesh.vertices': 18,
+            'mesh.triangles': 16,
+        });
+        expect(capacity(nodes.set.cone, { segments: 8 })).toEqual(
+            capacity(nodes.set.cylinder, { segments: 8 }),
+        );
+        expect(capacity(nodes.set.disc, { segments: 6 })).toEqual({
+            'mesh.vertices': 8,
+            'mesh.triangles': 6,
+        });
+    });
+
+    it('cada primitiva é um despacho direto pelo maior entre vértices e triângulos', () => {
+        const h = workHarness();
+        const ctx = {
+            ...context(h, AttributeLayout.empty, {}),
+            values: () => ({ segments: 8, rings: 4 }),
+        };
+        expect(run(nodes.set.sphere, ctx)).toEqual([['set.sphere', [64, 256]]]);
+        expect(sourceOf(h.core, 'n:sphere_pipeline')).toContain('fn sphere_main(');
+    });
+
+    it('o cone é o tronco de cone com o raio de cima zero', () => {
+        const h = workHarness();
+        const ctx = {
+            ...context(h, AttributeLayout.empty, {}),
+            values: () => ({ radius: 2, height: 3, segments: 8 }),
+        };
+        run(nodes.set.cone, ctx);
+        const calls = (h.core.write as unknown as { mock: { calls: [unknown, ArrayBufferView][] } })
+            .mock.calls;
+        const params = calls.find(([spec]) =>
+            ((spec as { discriminator?: string }).discriminator ?? '').startsWith('n:params:'),
+        )![1];
+        const words = new Float32Array(params.buffer, params.byteOffset, 5);
+        // segments, caps (inteiros), radius_top, radius_bottom, height.
+        expect([words[2], words[3], words[4]]).toEqual([0, 2, 3]);
+    });
+
+    it('transformar: um despacho pelo registro dos vértices; os triângulos são os da entrada', () => {
+        const h = workHarness();
+        expect(
+            run(nodes.set.transform, context(h, AttributeLayout.empty, { vertices: 3 })),
+        ).toEqual([['set.transform', [-1, setDispatchOffset(3)]]]);
+        expect(nodes.set.transform.shares).toEqual({ 'mesh.triangles': 'mesh.triangles' });
+    });
+});

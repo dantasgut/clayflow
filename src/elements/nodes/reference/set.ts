@@ -365,3 +365,185 @@ export function setPosition(
     }
     return { vertices, triangles: mesh.triangles };
 }
+
+// ── Primitivas e transformação (spec 049, US4) ──────────────────────────────────────────────────────────────────────
+
+/** `set.box`: quatro vértices por face (a face `f` no eixo `f / 2`, lado + ou −), dois triângulos por face. */
+export function box(size: Vec3): ReferenceMesh {
+    const vertices = new Float64Array(24 * 8);
+    const axis = (k: number): number[] => [0, 1, 2].map((j) => (j === k ? 1 : 0));
+    for (let i = 0; i < 24; i++) {
+        const f = Math.floor(i / 4);
+        const c = i % 4;
+        const k = Math.floor(f / 2);
+        const side = 1 - 2 * (f % 2);
+        const n = axis(k).map((x) => x * side);
+        const u = axis((k + 1) % 3).map((x) => x * side);
+        const v = axis((k + 2) % 3);
+        const a = c & 1;
+        const b = c >> 1;
+        const p = [0, 1, 2].map(
+            (j) => 0.5 * size[j]! * (n[j]! + u[j]! * (2 * a - 1) + v[j]! * (2 * b - 1)),
+        );
+        vertices.set([...p, ...n, a, b], i * 8);
+    }
+    const triangles = new Uint32Array(36);
+    for (let f = 0; f < 6; f++) {
+        const o = 4 * f;
+        triangles.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], f * 6);
+    }
+    return { vertices, triangles };
+}
+
+/** `set.sphere`: (segments + 1)(rings + 1) vértices, os polos em ±y; triângulos (a, b, c) e (b, d, c) por célula. */
+export function sphere(radius: number, segments: number, rings: number): ReferenceMesh {
+    const row = segments + 1;
+    const vertices = new Float64Array(row * (rings + 1) * 8);
+    for (let i = 0; i < row * (rings + 1); i++) {
+        const su = (i % row) / segments;
+        const sv = Math.floor(i / row) / rings;
+        const theta = sv * Math.PI;
+        const phi = su * 2 * Math.PI;
+        const n = [
+            Math.sin(theta) * Math.cos(phi),
+            Math.cos(theta),
+            Math.sin(theta) * Math.sin(phi),
+        ];
+        vertices.set([...n.map((x) => x * radius), ...n, su, sv], i * 8);
+    }
+    const triangles = new Uint32Array(segments * rings * 6);
+    for (let i = 0; i < segments * rings; i++) {
+        const a = Math.floor(i / segments) * row + (i % segments);
+        const b = a + 1;
+        const c = a + row;
+        const d = c + 1;
+        triangles.set([a, b, c, b, d, c], i * 6);
+    }
+    return { vertices, triangles };
+}
+
+/**
+ * `set.cylinder` e `set.cone`: o tronco de cone de eixo y (o cone tem `radiusTop` zero): a lateral em dois anéis e,
+ * com `caps`, as duas tampas (um centro e segments + 1 vértices na borda cada).
+ */
+export function cylinder(
+    radiusTop: number,
+    radiusBottom: number,
+    height: number,
+    segments: number,
+    caps: boolean,
+): ReferenceMesh {
+    const row = segments + 1;
+    const side = 2 * row;
+    const cap = segments + 2;
+    const half = 0.5 * height;
+    const vertices = new Float64Array((side + (caps ? 2 * cap : 0)) * 8);
+    const rim = (j: number, radius: number, y: number): number[] => {
+        const phi = (2 * Math.PI * j) / segments;
+        return [radius * Math.cos(phi), y, radius * Math.sin(phi)];
+    };
+    for (let i = 0; i < side; i++) {
+        const j = i % row;
+        const ring = Math.floor(i / row);
+        const phi = (2 * Math.PI * j) / segments;
+        const raw = [Math.cos(phi) * height, radiusBottom - radiusTop, Math.sin(phi) * height];
+        const len = Math.hypot(raw[0]!, raw[1]!, raw[2]!);
+        vertices.set(
+            [
+                ...rim(j, ring === 1 ? radiusTop : radiusBottom, (ring * 2 - 1) * half),
+                ...raw.map((x) => x / len),
+                j / segments,
+                ring,
+            ],
+            i * 8,
+        );
+    }
+    if (caps)
+        for (let k = 0; k < 2 * cap; k++) {
+            const top = Math.floor(k / cap);
+            const local = k % cap;
+            const y = (top * 2 - 1) * half;
+            let p = [0, y, 0];
+            let uv = [0.5, 0.5];
+            if (local > 0) {
+                const phi = (2 * Math.PI * (local - 1)) / segments;
+                p = rim(local - 1, top === 1 ? radiusTop : radiusBottom, y);
+                uv = [0.5 + 0.5 * Math.cos(phi), 0.5 + 0.5 * Math.sin(phi)];
+            }
+            vertices.set([...p, 0, top * 2 - 1, 0, ...uv], (side + k) * 8);
+        }
+    const triangles = new Uint32Array((2 * segments + (caps ? 2 * segments : 0)) * 3);
+    for (let i = 0; i < segments; i++) {
+        const [a, b, c] = [i, i + 1, i + row];
+        const d = c + 1;
+        triangles.set([a, c, b, b, c, d], i * 6);
+        if (caps) {
+            const bottom = side;
+            const above = side + cap;
+            triangles.set([bottom, bottom + 1 + i, bottom + 2 + i], (2 * segments + i) * 3);
+            triangles.set([above, above + 2 + i, above + 1 + i], (3 * segments + i) * 3);
+        }
+    }
+    return { vertices, triangles };
+}
+
+/** `set.disc`: um centro e segments + 1 vértices na borda, normal +y; o triângulo (centro, j + 1, j) por fatia. */
+export function disc(radius: number, segments: number): ReferenceMesh {
+    const vertices = new Float64Array((segments + 2) * 8);
+    vertices.set([0, 0, 0, 0, 1, 0, 0.5, 0.5], 0);
+    for (let i = 1; i < segments + 2; i++) {
+        const phi = (2 * Math.PI * (i - 1)) / segments;
+        vertices.set(
+            [
+                radius * Math.cos(phi),
+                0,
+                radius * Math.sin(phi),
+                0,
+                1,
+                0,
+                0.5 + 0.5 * Math.cos(phi),
+                0.5 + 0.5 * Math.sin(phi),
+            ],
+            i * 8,
+        );
+    }
+    const triangles = new Uint32Array(segments * 3);
+    for (let i = 0; i < segments; i++) triangles.set([0, 2 + i, 1 + i], i * 3);
+    return { vertices, triangles };
+}
+
+/** `q · v` do quatérnio unitário `q` (x, y, z, w). */
+function rotate(q: readonly number[], v: readonly number[]): number[] {
+    const cross = (a: readonly number[], b: readonly number[]): number[] => [
+        a[1]! * b[2]! - a[2]! * b[1]!,
+        a[2]! * b[0]! - a[0]! * b[2]!,
+        a[0]! * b[1]! - a[1]! * b[0]!,
+    ];
+    const t = cross(q, v).map((x) => 2 * x);
+    const u = cross(q, t);
+    return v.map((x, j) => x + q[3]! * t[j]! + u[j]!);
+}
+
+/** `set.transform`: R · (S · p) + T; a normal por R · (n / S), normalizada. */
+export function transform(
+    mesh: ReferenceMesh,
+    translation: Vec3,
+    rotation: readonly [number, number, number, number],
+    scale: Vec3,
+): ReferenceMesh {
+    const vertices = Float64Array.from(mesh.vertices);
+    for (let k = 0; k < vertices.length / 8; k++) {
+        const p = rotate(
+            rotation,
+            position(mesh.vertices, k).map((x, j) => x * scale[j]!),
+        ).map((x, j) => x + translation[j]!);
+        let n = rotate(
+            rotation,
+            normal(mesh.vertices, k).map((x, j) => x / scale[j]!),
+        );
+        const len = Math.hypot(n[0]!, n[1]!, n[2]!);
+        if (len > 0) n = n.map((x) => x / len);
+        vertices.set([...p, ...n], k * 8);
+    }
+    return { vertices, triangles: mesh.triangles };
+}

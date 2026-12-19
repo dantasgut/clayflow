@@ -5,5 +5,6 @@ export { distributeOnMesh, realizeInstances, realizeTable } from './points';
 export { sequence, prefixSum, sort, compact, reduce } from './primitives';
 export { meshOutput, pointsOutput } from './output';
 export { setPosition, setPointsPosition } from './position';
+export { box, sphere, cylinder, cone, disc, transform } from './primitives3d';
 export { MESH, POINTS, U32S, MeshTriangleSchema, SetPointSchema, SetU32Schema } from './schemas';
 export { displaceHeightTarget, distributeDensityTarget } from './shaders';

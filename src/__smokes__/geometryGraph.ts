@@ -5,6 +5,8 @@
 //     guardado; os dois são levados de um domínio ao outro (`convertDomain`) e lidos de volta dos buffers do grafo.
 //   - campo: `set.setPosition` com o deslocamento por uma regra de vetor e a seleção por outra (x > 0), numa grade de
 //     16 × 16: os selecionados conferem com a conta na CPU (≤ 1e-5) e os outros ficam exatamente onde estavam.
+//   - operacoes: as primitivas (caixa, esfera, cilindro com e sem tampas, cone, disco) e a caixa transformada, contra a
+//     referência da CPU (`nodes/reference/set.ts`): vértices ≤ 1e-5 e os mesmos triângulos.
 // Para rodar: `npm run smoke -- geometryGraph --headless [--query case=atributo]`.
 // Resultado: `GEOMETRYGRAPH SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -26,6 +28,8 @@ import {
     storeAttribute,
     Transform,
 } from 'clayflow/web';
+import * as reference from '../elements/nodes/reference/set';
+import type { ReferenceMesh } from '../elements/nodes/reference/set';
 import { readBuffer, settle } from './support/extensionScenes';
 
 function log(msg: string): void {
@@ -324,9 +328,139 @@ async function caseField(): Promise<void> {
     app.dispose();
 }
 
+/** Executa o grafo de um nó fonte ligado à saída de malha e devolve os vértices e os índices do alvo. */
+async function runMesh(
+    graph: NodeGraph,
+    vertices: number,
+    triangles: number,
+    label: string,
+): Promise<{ vertices: Float32Array; indices: Uint32Array }> {
+    const app = await createApp();
+    const setGraph = new SetGraph({ graph });
+    const geometry = new GraphGeometry({ vertexCapacity: vertices, indexCapacity: triangles * 3 });
+    app.world.insert(
+        setGraph
+            .add(geometry)
+            .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 300);
+    for (let k = 0; k < 4; k++) app.step(1 / 60);
+    const series = app.resources.channelOf(geometry, 'vertices');
+    const out = await readBuffer(
+        app,
+        series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!,
+        `geometry_graph_${label}_v`,
+    );
+    const indices = await readBuffer(
+        app,
+        app.resources.bufferOf(geometry, 'indices')!,
+        `geometry_graph_${label}_i`,
+    );
+    app.dispose();
+    return {
+        vertices: out,
+        indices: new Uint32Array(indices.buffer, indices.byteOffset, indices.length),
+    };
+}
+
+async function caseOperations(): Promise<void> {
+    log('caso operacoes');
+    const half = Math.SQRT1_2;
+    const cases: readonly {
+        readonly name: string;
+        readonly source: unknown;
+        readonly reference: ReferenceMesh;
+    }[] = [
+        {
+            name: 'caixa',
+            source: nodes.set.box.with({ size: [2, 4, 6] }),
+            reference: reference.box([2, 4, 6]),
+        },
+        {
+            name: 'esfera',
+            source: nodes.set.sphere.with({ radius: 2, segments: 12, rings: 6 }),
+            reference: reference.sphere(2, 12, 6),
+        },
+        {
+            name: 'cilindro',
+            source: nodes.set.cylinder.with({ radius: 1.5, height: 3, segments: 10 }),
+            reference: reference.cylinder(1.5, 1.5, 3, 10, true),
+        },
+        {
+            name: 'cilindro sem tampas',
+            source: nodes.set.cylinder.with({ radius: 1, height: 2, segments: 8, caps: 0 }),
+            reference: reference.cylinder(1, 1, 2, 8, false),
+        },
+        {
+            name: 'cone',
+            source: nodes.set.cone.with({ radius: 1, height: 2, segments: 9 }),
+            reference: reference.cylinder(0, 1, 2, 9, true),
+        },
+        {
+            name: 'disco',
+            source: nodes.set.disc.with({ radius: 3, segments: 7 }),
+            reference: reference.disc(3, 7),
+        },
+    ];
+    const compare = async (
+        name: string,
+        graph: NodeGraph,
+        expected: ReferenceMesh,
+    ): Promise<void> => {
+        const vertices = expected.vertices.length / 8;
+        const triangles = expected.triangles.length / 3;
+        const got = await runMesh(graph, vertices, triangles, name.replace(/\W/g, '_'));
+        let worst = 0;
+        for (let k = 0; k < vertices * 8; k++)
+            worst = Math.max(worst, Math.abs(got.vertices[k]! - expected.vertices[k]!));
+        let wrong = 0;
+        for (let k = 0; k < triangles * 3; k++)
+            if (got.indices[k] !== expected.triangles[k]) wrong++;
+        log(
+            `  ${name}: ${vertices} vértices, ${triangles} triângulos; maior erro ${worst.toExponential(2)}; índices diferentes ${wrong}`,
+        );
+        check(
+            worst <= 1e-5,
+            `${name}: os vértices conferem com a referência (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+        );
+        check(wrong === 0, `${name}: os triângulos são os da referência`);
+    };
+    for (const c of cases)
+        await compare(
+            c.name,
+            new NodeGraph({
+                nodes: { src: c.source as never, out: nodes.set.meshOutput },
+                links: [['src.mesh', 'out.mesh']],
+            }),
+            c.reference,
+        );
+    // A caixa escalada, girada um quarto de volta em torno de z e movida.
+    await compare(
+        'caixa transformada',
+        new NodeGraph({
+            nodes: {
+                src: nodes.set.box.with({ size: [2, 2, 2] }),
+                move: nodes.set.transform.with({
+                    translation: [10, 0, 0],
+                    rotation: [0, 0, half, half],
+                    scale: [1, 3, 1],
+                }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['src.mesh', 'move.mesh'],
+                ['move.mesh', 'out.mesh'],
+            ],
+        }),
+        reference.transform(reference.box([2, 2, 2]), [10, 0, 0], [0, 0, half, half], [1, 3, 1]),
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
+    operacoes: caseOperations,
 };
 
 async function main(): Promise<void> {

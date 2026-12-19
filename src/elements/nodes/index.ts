@@ -29,6 +29,12 @@ import {
     setPointsPosition,
     setPosition,
     sort,
+    box,
+    sphere,
+    cylinder,
+    cone,
+    disc,
+    transform,
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
@@ -72,6 +78,12 @@ const set = {
     pointsOutput,
     setPosition,
     setPointsPosition,
+    box,
+    sphere,
+    cylinder,
+    cone,
+    disc,
+    transform,
 } as const;
 
 /**
