@@ -1582,6 +1582,13 @@ class SetEntry implements GroupMember {
         return key === undefined ? undefined : this.directory.poolSlotOf(key, this.entityId);
     }
 
+    get recordCount(): number {
+        const key = this.decl.record?.schema.name;
+        const range =
+            key === undefined ? undefined : this.directory.poolRangeOf(key, this.entityId);
+        return range?.count ?? 1;
+    }
+
     /** Recurso do tipo na entidade (poucos por entidade: busca linear, sem cópia por entrada). */
     get<T extends Resource>(type: ResourceType<T>): T {
         const r = this.resources.find((x) => x instanceof type);

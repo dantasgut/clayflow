@@ -275,6 +275,8 @@ interface RecordSet {
     readonly all: readonly ResourceType[];
     readonly entry: PoolEntry;
     users: number;
+    /** Os registros de cada entidade com faixa de instâncias (spec 049); as outras têm um. */
+    readonly spans: Map<EntityId, number>;
 }
 
 /** Uma vista além da principal (spec 044): a declaração, as cópias dos Resources e o diretório no escopo dela. */
@@ -804,7 +806,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             data: new Uint32Array(entry.capacity * fields.length),
             scratch: {},
         };
-        const set: RecordSet = { declaration, all, entry, users: 1 };
+        const set: RecordSet = { declaration, all, entry, users: 1, spans: new Map() };
         this.recordSets.set(key, set);
         for (const record of this.world.allRecords()) this.addRecord(set, record.id);
         for (const created of this.createdPools.splice(0)) {
@@ -1625,8 +1627,15 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const first = entry?.slotByEntity.get(entityId);
         if (entry === undefined || first === undefined) return undefined;
         const occupant = entry.occupants[first];
+        if (occupant === RECORD_OCCUPANT) {
+            // O registro de entidade: um slot, ou a faixa de instâncias (spec 049).
+            const span = [...this.recordSets.values()]
+                .find((s) => s.entry === entry)
+                ?.spans.get(entityId);
+            return { first, count: span ?? 1 };
+        }
         const tracked =
-            occupant === undefined || typeof occupant === 'number' || occupant === RECORD_OCCUPANT
+            occupant === undefined || typeof occupant === 'number'
                 ? undefined
                 : trackedOf(occupant);
         return { first, count: tracked === undefined ? 1 : spanIn(tracked, entry) };
@@ -3625,27 +3634,57 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         if (entry.slotByEntity.has(id)) return;
         const values = this.recordValues(set, id);
         if (values === undefined) return;
-        const slot = this.chooseRange([entry], 1);
-        this.occupyRange(entry, slot, 1, RECORD_OCCUPANT, id);
+        // A faixa de instâncias (spec 049): C registros, o campo da faixa valendo o slot dela + k.
+        const range = this.recordRange(set, id);
+        if (range === 'pending') return;
+        const span = range?.count ?? 1;
+        const slot = this.chooseRange([entry], span);
+        this.occupyRange(entry, slot, span, RECORD_OCCUPANT, id);
+        if (span > 1) set.spans.set(id, span);
         const store = entry.records!;
-        store.fields.forEach((field, i) => {
-            store.data[slot * store.fields.length + i] = values[field]!;
-        });
-        this.markSlot(entry, slot);
+        for (let k = 0; k < span; k++) {
+            store.fields.forEach((field, i) => {
+                const own =
+                    range !== undefined && field === set.declaration.range!.field
+                        ? range.first + k
+                        : values[field]!;
+                store.data[(slot + k) * store.fields.length + i] = own;
+            });
+            this.markSlot(entry, slot + k);
+        }
+    }
+
+    /**
+     * A faixa de instâncias da entidade para o registro (spec 049): `undefined` sem a declaração ou sem o Resource;
+     * `'pending'` com o Resource ainda sem a faixa alocada (o registro entra quando ela existir).
+     */
+    private recordRange(
+        set: RecordSet,
+        id: EntityId,
+    ): { readonly first: number; readonly count: number } | 'pending' | undefined {
+        const declared = set.declaration.range;
+        if (declared === undefined) return undefined;
+        const resource = this.world.resourcesOf(id).find((r) => r instanceof declared.type);
+        if (resource === undefined) return undefined;
+        return this.poolRangeOfResource(resource, declared.descId) ?? 'pending';
     }
 
     private removeRecord(set: RecordSet, id: EntityId): void {
         const entry = set.entry;
         const slot = entry.slotByEntity.get(id);
         if (slot === undefined) return;
+        const span = set.spans.get(id) ?? 1;
+        set.spans.delete(id);
         entry.slotByEntity.delete(id);
-        entry.entityBySlot[slot] = -1;
-        entry.occupants[slot] = undefined;
-        entry.free.release(slot, 1);
-        clearBit(entry.liveBits, slot);
-        this.markLive(entry, slot, slot + 1);
-        this.clearSlot(entry, slot);
-        clearBit(entry.writtenBits, slot);
+        for (let s = slot; s < slot + span; s++) {
+            entry.entityBySlot[s] = -1;
+            entry.occupants[s] = undefined;
+            clearBit(entry.liveBits, s);
+            this.clearSlot(entry, s);
+            clearBit(entry.writtenBits, s);
+        }
+        entry.free.release(slot, span);
+        this.markLive(entry, slot, slot + span);
     }
 
     /**
