@@ -1974,13 +1974,16 @@ async function caseParked(): Promise<void> {
     );
 }
 
-async function caseMirror(): Promise<void> {
-    log('caso espelho');
+async function caseMirror(attribute = false): Promise<void> {
+    log(attribute ? 'caso espelhoAtributo' : 'caso espelho');
     // SC-007: o chão de um grafo aparece num espelho com a mesma forma que na vista direta. O espelho é um plano em
     // z = −3; o chão fica atrás da câmera (só o espelho o mostra), e a vista direta é a da câmera refletida pelo espelho
     // (a imagem do espelho é a dela, invertida na horizontal).
     // O chão é emissivo (vermelho) sobre o fundo; a forma é a máscara vermelha de cada imagem.
     const side = 24;
+    // Com `attribute`, a cor do chão vem de um atributo por vértice (a posição x, de 0,45 a 0,95): no espelho o material lê o
+    // atributo no acerto do raio; na vista direta, no vértice do desenho. As duas imagens têm o mesmo vermelho.
+    const channels = attributeChannels([{ name: 'tone', type: 'f32' }]);
     const mirrorZ = -3;
     const eye: [number, number, number] = [0, 2, 3];
     const target: [number, number, number] = [0, 0.5, mirrorZ];
@@ -1998,26 +2001,47 @@ async function caseMirror(): Promise<void> {
                 h: nodes.noise.fbm3.with({ scale: 1.5, seed: 3, octaves: 3 }),
                 d: nodes.set.displace.with({ scale: 0.6 }),
                 n: nodes.set.recomputeNormals,
-                out: nodes.set.meshOutput,
+                out: attribute ? meshOutputWith(channels) : nodes.set.meshOutput,
+                ...(attribute
+                    ? {
+                          xyz: nodes.math.split3,
+                          slope: nodes.math.value.with({ value: 1 / 12 }),
+                          base: nodes.math.value.with({ value: 0.7 }),
+                          scaled: nodes.math.mul,
+                          tone: nodes.math.add,
+                          store: storeAttribute('tone', 'f32'),
+                      }
+                    : {}),
             },
             links: [
                 ['p.value', 'h.p'],
                 ['g.mesh', 'd.mesh'],
                 ['h.value', 'd.height'],
                 ['d.mesh', 'n.mesh'],
-                ['n.mesh', 'out.mesh'],
+                ...((attribute
+                    ? [
+                          ['p.value', 'xyz.v'],
+                          ['xyz.x', 'scaled.a'],
+                          ['slope.value', 'scaled.b'],
+                          ['scaled.value', 'tone.a'],
+                          ['base.value', 'tone.b'],
+                          ['tone.value', 'store.value'],
+                          ['n.mesh', 'store.mesh'],
+                          ['store.mesh', 'out.mesh'],
+                      ]
+                    : [['n.mesh', 'out.mesh']]) as [string, string][]),
             ],
         });
         const floor = new MaterialFunction({
             graph: new NodeGraph({
                 nodes: {
-                    r: nodes.math.value.with({ value: 1 }),
+                    r: attribute ? channels.input('tone') : nodes.math.value.with({ value: 1 }),
                     z: nodes.math.value.with({ value: 0 }),
                     rgb: nodes.math.combine3,
                     out: nodes.output.surfaceParams,
                 },
                 links: [
-                    ['r.value', 'rgb.x'],
+                    [attribute ? 'r.tone' : 'r.value', 'rgb.x'],
                     ['z.value', 'rgb.y'],
                     ['z.value', 'rgb.z'],
                     ['rgb.value', 'out.emissive'],
@@ -2031,6 +2055,7 @@ async function caseMirror(): Promise<void> {
                     new GraphGeometry({
                         vertexCapacity: side * side,
                         indexCapacity: 2 * (side - 1) * (side - 1) * 3,
+                        ...(attribute ? { attributes: channels } : {}),
                     }),
                 )
                 .add(new StandardMaterial({ albedo: [0, 0, 0, 1] }))
@@ -2100,8 +2125,28 @@ async function caseMirror(): Promise<void> {
         `espelho: o chão aparece nas duas imagens (${inMirror} e ${inDirect})`,
     );
     check(
-        differing <= 0.01 * Math.max(inMirror, inDirect),
+        differing <= (attribute ? 0.02 : 0.01) * Math.max(inMirror, inDirect),
         `espelho: a silhueta confere (${differing} pixels de diferença além de 1 pixel)`,
+    );
+    if (!attribute) return;
+    // O vermelho médio onde as duas imagens têm o chão: o mesmo (o atributo chega ao acerto do raio).
+    let sumMirror = 0;
+    let sumDirect = 0;
+    let both = 0;
+    for (let y = 0; y < W; y++)
+        for (let x = 0; x < W; x++)
+            if (red(mirrored, x, y) && red(direct, W - 1 - x, y)) {
+                sumMirror += mirrored[(y * W + x) * 4]!;
+                sumDirect += direct[(y * W + (W - 1 - x)) * 4]!;
+                both++;
+            }
+    const relative = Math.abs(sumMirror - sumDirect) / Math.max(sumDirect, 1);
+    log(
+        `  vermelho médio: espelho ${(sumMirror / both).toFixed(1)}, direto ${(sumDirect / both).toFixed(1)}`,
+    );
+    check(
+        both > 150 && relative < 0.04,
+        `espelhoAtributo: o atributo chega ao acerto do raio (${(relative * 100).toFixed(2)} %)`,
     );
 }
 
@@ -3112,7 +3157,8 @@ const CASES: Record<string, () => Promise<void>> = {
     edicao: caseEdit,
     milhao: caseMillion,
     parado: caseParked,
-    espelho: caseMirror,
+    espelho: () => caseMirror(),
+    espelhoAtributo: () => caseMirror(true),
     semente: caseSeed,
     amostra: caseSample,
     imagem: caseImage,

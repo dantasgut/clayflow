@@ -91,7 +91,7 @@ fn emitters_sphere_point(w: u32, k: u32, inst: RayInstance, blas: vec4u, share: 
     let area = 4.0 * PI * radius * radius * f32(blas.z) * share * (total / f32(EMITTER_SPHERE_CANDIDATES)) / power;
     let m = StandardMaterial(vec4f(inst.material0.rgb, 1.0), inst.material0.w, bitcast<f32>(inst.material1.x), 0.0, 0.0);
     ray_wave_put_glowing(w, 0u, inst.material1.y, position, normal, vec2f(0.0), emitter_points_time(), 0.0, 0.0, m,
-        radiance, vec4f(area, f32(k), 1.0, 0.0));
+        radiance, vec4f(area, f32(k), 1.0, 0.0), array<vec4f, 2>(vec4f(0.0), vec4f(0.0)));
     ray_wave_tag(w, pack2x16snorm(oct_encode(normal)));
 }
 
@@ -156,7 +156,7 @@ fn emitters_points_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     let m = StandardMaterial(vec4f(inst.material0.rgb, 1.0), inst.material0.w, bitcast<f32>(inst.material1.x), 0.0, 0.0);
     // Na carga: a área do ponto e a instância dele.
     ray_wave_put_surface(w, inst.ids.w & 0xFFFFu, inst.material1.y, position, normal, uv, emitter_points_time(), 0.0,
-        0.0, m, vec4f(area, f32(k), 0.0, 0.0));
+        0.0, m, vec4f(area, f32(k), 0.0, 0.0), array<vec4f, 2>(vec4f(0.0), vec4f(0.0)));
     // A normal da face (o lado que emite) na etiqueta do registro.
     ray_wave_tag(w, pack2x16snorm(oct_encode(geometric)));
 }
@@ -209,7 +209,7 @@ fn emitters_reflected_put(w: u32, r: u32, frame: u32) {
     let dist = hit.t + radius;
     let area = solid * dist * dist * f32(count) / f32(reflected);
     ray_wave_put_surface(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv,
-        emitter_points_time(), 0.0, 0.0, s.material, vec4f(area, -1.0 - f32(i), 0.0, 0.0));
+        emitter_points_time(), 0.0, 0.0, s.material, vec4f(area, -1.0 - f32(i), 0.0, 0.0), array<vec4f, 2>(s.sample.attributes0, s.sample.attributes1));
     // O lado de onde a luz chega (o que reflete) na etiqueta do registro.
     ray_wave_tag(w, pack2x16snorm(oct_encode(select(-s.sample.normal, s.sample.normal, dot(s.sample.normal, dir) < 0.0))));
 }

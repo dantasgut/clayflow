@@ -1,5 +1,6 @@
 import { frameReferenceResource } from '../scene/resources';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
+import type { BindablePoint } from '../../scene/shaders/bindPoints';
 import {
     wgslResource,
     type WgslResource,
@@ -39,8 +40,10 @@ import {
     RaySceneSchema,
 } from './schemas';
 import { renderablesResource } from '../scene/resources';
+import { poolArenaReader } from '../../scene/shaders/poolArena';
 import { standardMaterialsResource } from '../material/renderResources';
 import { RenderableSchema } from '../scene/Renderable';
+import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { StandardMaterialSchema } from '../material/StandardMaterialSchema';
 import { color, random, xformAffine, positionBlock } from '../gpu/shaders/math';
 import { lbvhModules, lbvhResources, rayCommon, rayMorton, rayReduce } from '../gpu/shaders/lbvh';
@@ -290,20 +293,82 @@ export const rayInstances = Object.freeze({
     origin: rayInstancesWith(rayOriginReference),
 });
 
-/** `ray_hit_surface(hit, time, width)`: a referência do material no ponto atingido (avaliado fora, na onda). */
-export const rayHit = wgslModule({
-    name: 'ray_hit',
-    source: rayHitSource,
-    requires: [
-        positionBlock,
-        frameReferenceResource,
-        rayScene,
-        rayInstanceRead,
-        materialPointTypes,
-        closure,
-    ],
-    structs: [StandardMaterialSchema],
+/** Os atributos por vértice das geometrias de grafo (spec 049), lidos no acerto: o pool, que existe mesmo vazio. */
+const rayHitAttributesPool = wgslResource({
+    name: 'ray_hit_attributes',
+    binding: { storage: 'read' },
+    type: { schema: VertexAttributesSchema, array: true },
+    frequency: 'stage',
+    provider: { pool: VertexAttributesSchema.name },
 });
+
+/** Os atributos por vértice no acerto, lidos do pool (a maioria dos traçados). */
+const rayHitAttributesReady = wgslModule({
+    name: 'ray_hit_attributes_of',
+    source: `/** Os atributos por vértice (os oito números) no ponto do acerto: o triângulo e as baricêntricas dão os três vértices. */
+fn ray_hit_attributes_of(hit: RayHit, inst: RayInstance) -> array<vec4f, 2> {
+    var out = array<vec4f, 2>(vec4f(0.0), vec4f(0.0));
+    if (inst.ids.y == NONE) { return out; }
+    let record = renderables[inst.ids.y];
+    let bw = ray_scene_info.blasFirst + inst.ids.x * RAY_BLAS_WORDS;
+    if (record.attributeSlot != NONE && ray_blas_a(bw).w == RAY_KIND_TRIANGLES) {
+        let base = ray_blas_b(bw).x;
+        let tri = ray_triangle_at(ray_scene_info.triangleFirst + (ray_blas_a(bw).y + hit.primitive) * RAY_TRIANGLE_WORDS);
+        let w = vec3f(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y);
+        let va = ray_hit_attributes[record.attributeSlot + tri.x - base];
+        let vb = ray_hit_attributes[record.attributeSlot + tri.y - base];
+        let vc = ray_hit_attributes[record.attributeSlot + tri.z - base];
+        out[0] = va.a * w.x + vb.a * w.y + vc.a * w.z;
+        out[1] = va.b * w.x + vb.b * w.y + vc.b * w.z;
+    }
+    if (record.instanceAttributeSlot != NONE) {
+        let a = ray_hit_attributes[record.instanceAttributeSlot];
+        out[0] = a.a;
+        out[1] = a.b;
+    }
+    return out;
+}
+`,
+    requires: [rayScene, rayInstanceRead, renderablesResource, rayHitAttributesPool],
+    structs: [RenderableSchema, VertexAttributesSchema],
+});
+
+/**
+ * O acerto sem atributos por vértice (zeros): o traçado cujo kernel já usa todos os buffers de storage que o adaptador
+ * dá (o acerto dos fótons das cáusticas) não liga o pool deles.
+ */
+export const rayHitNoAttributes = wgslModule({
+    name: 'ray_hit_attributes_none',
+    source: `fn ray_hit_attributes_of(hit: RayHit, inst: RayInstance) -> array<vec4f, 2> {
+    return array<vec4f, 2>(vec4f(0.0), vec4f(0.0));
+}`,
+    requires: [rayScene, rayInstanceRead],
+});
+
+/** O ponto dos atributos por vértice no acerto: o pronto lê o pool; `rayHitNoAttributes` o troca por zeros. */
+export const rayHitAttributesPoint: BindablePoint = Object.freeze({
+    name: 'ray_hit_attributes_of',
+    ready: rayHitAttributesReady,
+});
+
+const rayHitWith = (name: string, attributes: WgslModule): WgslModule =>
+    wgslModule({
+        name,
+        source: rayHitSource,
+        requires: [
+            positionBlock,
+            frameReferenceResource,
+            rayScene,
+            rayInstanceRead,
+            materialPointTypes,
+            closure,
+            attributes,
+        ],
+        structs: [StandardMaterialSchema],
+    });
+
+/** `ray_hit_surface(hit, time, width)`: a referência do material no ponto atingido (avaliado fora, na onda). */
+export const rayHit = rayHitWith('ray_hit', rayHitAttributesPoint.ready);
 
 /**
  * Luz direta num ponto atingido (spec 033 R2, comum na spec 034): `ray_direct(c, p, n, v, slots, seed, share, reach)` —

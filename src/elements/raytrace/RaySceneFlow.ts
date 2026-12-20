@@ -55,6 +55,7 @@ import { MaterialFunction } from '../extension/MaterialFunction';
 import { LOBES } from '../material/pbr/lobes';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
+import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { Transform } from '../scene/Transform';
 import { Camera } from '../scene/Camera';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
@@ -1394,6 +1395,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 Transform.worldSchema,
                 renderableRecord.schema,
                 StandardMaterial.schema,
+                // Os atributos por vértice que o material lê no acerto (spec 049).
+                VertexAttributesSchema,
             ])
                 this.resources.ensurePool(schema);
             const kernel = (

@@ -100,7 +100,8 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     }
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
     ray_wave_put_glowing(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
-        0.0, s.material, s.emission, vec4f(through, hit.t));
+        0.0, s.material, s.emission, vec4f(through, hit.t),
+        array<vec4f, 2>(s.sample.attributes0, s.sample.attributes1));
     ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }
 

@@ -6,7 +6,9 @@
 // triângulo (isotrópicas) — os nós da biblioteca filtram por elas (spec 034, H6); a geometria diferencial fica zerada
 // (as funções que dependem dela ou das derivadas de tela cruas valem só no desenho).
 // Entidade sem `StandardMaterial`: cinza médio fosco. Quem consome: a iluminação global, os fótons e a refração.
-// Requer: ray_scene, ray_bvh_read, material_point_types, closure.
+// Os atributos por vértice de uma geometria de grafo (spec 049) chegam ao material no acerto como no desenho: os dos três
+// vértices do triângulo pelas baricêntricas, e os da instância (as cópias) no lugar deles quando há.
+// Requer: ray_scene, ray_bvh_read, material_point_types, closure, ray_hit_attributes_of (`ray_hit_attributes` ou `ray_hit_plain`).
 
 /**
  * O material no acerto antes de avaliado: o índice da função `material` na composição (0 = as constantes), o slot dos
@@ -26,6 +28,7 @@ fn ray_hit_surface(hit: RayHit, time: f32, width: f32) -> RayHitSurface {
     let inst = ray_instance_at(ray_scene_info.instanceFirst + hit.instance * RAY_INSTANCE_WORDS);
     let m = StandardMaterial(vec4f(inst.material0.rgb, 1.0), inst.material0.w, bitcast<f32>(inst.material1.x), 0.0, 0.0);
     let duv = select(0.0, width * ray_scene_uv_density(hit), width > 0.0);
+    let attributes = ray_hit_attributes_of(hit, inst);
     // A posição de mundo absoluta para o material; a do quadro, a que a onda guarda (spec 044).
     let reference = frame_reference[0];
     let world = hit.position + block_absolute(reference.block.xyz, reference.origin.xyz);
@@ -47,8 +50,8 @@ fn ray_hit_surface(hit: RayHit, time: f32, width: f32) -> RayHitSurface {
         vec3f(0.0),
         hit.position,
         WorldPoint(reference.block.xyz, reference.origin.xyz + hit.position),
-        vec4f(0.0),
-        vec4f(0.0),
+        attributes[0],
+        attributes[1],
     );
     // A esfera de uma partícula que emite luz: a radiância dela está na segunda palavra da esfera.
     var emission = vec3f(0.0);

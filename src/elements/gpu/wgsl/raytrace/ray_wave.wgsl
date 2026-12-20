@@ -52,7 +52,7 @@ fn ray_wave_put_shaded(i: u32, h: RayWaveHit, c: Closure) {
  * `material` − 1).
  */
 fn ray_wave_hit(position: vec3f, normal: vec3f, uv: vec2f, time: f32, width: f32, duv: f32, m: StandardMaterial,
-    slot: u32, cls: u32, ray: u32, payload: vec4f) -> RayWaveHit {
+    slot: u32, cls: u32, ray: u32, payload: vec4f, attributes: array<vec4f, 2>) -> RayWaveHit {
     var h: RayWaveHit;
     h.position = position;
     h.width = width;
@@ -67,6 +67,8 @@ fn ray_wave_hit(position: vec3f, normal: vec3f, uv: vec2f, time: f32, width: f32
     h.cls = cls;
     h.ray = ray;
     h.payload = payload;
+    h.attributes0 = attributes[0];
+    h.attributes1 = attributes[1];
     return h;
 }
 
@@ -80,13 +82,13 @@ fn ray_wave_constants(m: StandardMaterial) -> Closure {
  * parâmetros do slot `slot` e a carga `payload` de quem traça.
  */
 fn ray_wave_put_surface(i: u32, index: u32, slot: u32, position: vec3f, normal: vec3f, uv: vec2f, time: f32,
-    width: f32, duv: f32, m: StandardMaterial, payload: vec4f) {
+    width: f32, duv: f32, m: StandardMaterial, payload: vec4f, attributes: array<vec4f, 2>) {
     if (index == 0u) {
         ray_wave_put_shaded(i, ray_wave_hit(position, normal, uv, time, width, duv, m, slot, RAY_WAVE_SHADED, i,
-            payload), ray_wave_constants(m));
+            payload, attributes), ray_wave_constants(m));
         return;
     }
-    ray_wave_put(i, ray_wave_hit(position, normal, uv, time, width, duv, m, slot, index - 1u, i, payload));
+    ray_wave_put(i, ray_wave_hit(position, normal, uv, time, width, duv, m, slot, index - 1u, i, payload, attributes));
 }
 
 /**
@@ -94,11 +96,11 @@ fn ray_wave_put_surface(i: u32, index: u32, slot: u32, position: vec3f, normal: 
  * partícula que emite luz, spec 047, T068: a radiância vem da estrutura de raios): as constantes com a emissão.
  */
 fn ray_wave_put_glowing(i: u32, index: u32, slot: u32, position: vec3f, normal: vec3f, uv: vec2f, time: f32,
-    width: f32, duv: f32, m: StandardMaterial, emission: vec3f, payload: vec4f) {
+    width: f32, duv: f32, m: StandardMaterial, emission: vec3f, payload: vec4f, attributes: array<vec4f, 2>) {
     if (index == 0u && any(emission > vec3f(0.0))) {
         ray_wave_put_shaded(i, ray_wave_hit(position, normal, uv, time, width, duv, m, slot, RAY_WAVE_SHADED, i,
-            payload), closure_sanitize(closure_from_params(SurfaceParams(m.albedo, m.roughness, m.metallic, emission))));
+            payload, attributes), closure_sanitize(closure_from_params(SurfaceParams(m.albedo, m.roughness, m.metallic, emission))));
         return;
     }
-    ray_wave_put_surface(i, index, slot, position, normal, uv, time, width, duv, m, payload);
+    ray_wave_put_surface(i, index, slot, position, normal, uv, time, width, duv, m, payload, attributes);
 }

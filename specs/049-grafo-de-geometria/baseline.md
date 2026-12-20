@@ -29,8 +29,7 @@ Medidas em 2026-12-20 no ramo `feature/049-grafo-de-geometria`, Apple M4 Max, Ch
 
 ## Limites conhecidos (vão para a lista de pendências do pedido)
 
-1. Os atributos por vértice valem zero nos acertos dos raios (reflexo, refração, luz rebatida): o registro dos acertos da
-   onda (`RayWaveHit`) não leva os oito números, e levá-los muda o formato dele (peça de arquitetura: pede decisão).
+1. (Resolvido) Os atributos por vértice chegam ao material nos acertos dos raios: o registro da onda passou a 128 B e o acerto lê o pool (caso `espelhoAtributo`: vermelho médio 198,9 no espelho, 198,8 na vista direta). Exceção: o kernel do acerto dos fótons das cáusticas já usa os dez buffers de storage do adaptador e lê zeros.
 2. A consulta de uma regra a outra geometria lê a estrutura de raios do quadro anterior (decisão de ordem do quadro
    registrada em `checkpoints.md`): o consultado chega ao consulente um quadro depois.
 3. A consulta precisa de um `RayScene` na cena e de uma câmera ativa.
