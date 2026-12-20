@@ -174,3 +174,26 @@ as cópias como instâncias de verdade (sem gastar memória de malha por cópia)
 nos raios. Fica para relatar ao usuário antes de criar.
 
 **Próximo**: fase F (a malha de grafo na colisão e nas consultas; a compilação em segundo plano) e fase G.
+
+## 2026-12-19 — T034 feito (aval dado); o desenho das cópias (T035) tem um problema de desenho a resolver
+
+**Feito**: o alvo `GraphInstances` (por peça: as matrizes e o registro de desenho) e a saída `set.instancesOutput`
+(compactação estável por peça, matriz T·R·S, `instance_count` escrito na GPU pelo `CountToArgs`). O `GraphFlow` ganhou
+alvos extras (`extras`). Smoke `instancias`: 18 + 18 cópias, matrizes com erro 9,5·10⁻⁸, `instance_count` 18 e 18.
+
+**O que o desenho precisa e ainda não tem** (levantamento dos arquivos, sem solução fechada):
+
+- O vértice do forward lê `renderables[draw_visible[instance]]`: a posição `instance_index` é uma posição da lista de
+  instâncias da C2, uma por entidade. Uma peça instanciada tem N instâncias com um só registro de desenho — então o
+  vértice não acha o registro da peça nem a base das matrizes a partir de `instance_index`.
+- O descarte (`DrawCulling`) só copia a palavra 0 (índices) do registro da fonte; a quantidade de instâncias do grupo vem
+  da CPU (`group.count`). O desenho indireto sem descarte (registro de desenho do próprio `GraphInstances`) é possível,
+  mas o desenho precisa levar a base das matrizes e o registro da peça por outro caminho.
+- Caminho que parece certo: uma entrada de vértice nova (`vs_instanced`) no mesmo `forward.wgsl`, escolhida por uma
+  variante do pipeline da peça (`|instanced`, como as variantes `|material` e `|camera` que o forward já faz), que lê o
+  registro da peça e a base das matrizes de um buffer de registros por peça (um pool, uma entrada por peça) e compõe
+  `mundo_da_peça × matriz_da_cópia`; o desenho vai por `indexedIndirect` do registro `SetCount` da peça, fora do descarte.
+  A sombra (`ShadowFlow`, que lê o slot de `WorldTransform` direto) e os raios (`ray_instances`, lista montada na CPU)
+  pedem o mesmo tratamento depois.
+- Até lá, as cópias aparecem pelo caminho de malha: `set.realizeCopies` (desenho, sombra e raios, com memória de malha
+  por cópia).
