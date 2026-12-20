@@ -8,7 +8,8 @@ import { wgslResource, type WgslResource } from '../../../../scene/shaders/WgslR
 import { MeshVertexSchema } from '../../../geometry/MeshVertexSchema';
 import { AtomicAllocCounterSchema } from '../../../gpu/compute/schemas';
 import { setCount } from '../../../gpu/compute/shaders';
-import { constants } from '../../../gpu/shaders/math';
+import { InstanceWorldSchema } from '../../../geometry/GraphInstances';
+import { constants, xformTrs } from '../../../gpu/shaders/math';
 import boxSource from '../../../gpu/wgsl/nodes/set/set_box.wgsl?raw';
 import cylinderSource from '../../../gpu/wgsl/nodes/set/set_cylinder.wgsl?raw';
 import discSource from '../../../gpu/wgsl/nodes/set/set_disc.wgsl?raw';
@@ -34,6 +35,8 @@ import onPointsSource from '../../../gpu/wgsl/nodes/set/set_instance_on_points.w
 import realizeCopiesSource from '../../../gpu/wgsl/nodes/set/set_realize_copies.wgsl?raw';
 import realizeCopiesCountSource from '../../../gpu/wgsl/nodes/set/set_realize_copies_count.wgsl?raw';
 import realizeKeepSource from '../../../gpu/wgsl/nodes/set/set_realize_keep.wgsl?raw';
+import instancesKeepSource from '../../../gpu/wgsl/nodes/set/set_instances_keep.wgsl?raw';
+import instancesOutputSource from '../../../gpu/wgsl/nodes/set/set_instances_output.wgsl?raw';
 import { elementFieldTarget } from '../attributes';
 import { attributesLoad } from '../attributeShaders';
 import { originWrite, SetOriginSchema } from '../origin';
@@ -533,3 +536,64 @@ export const setRealizeCopies = wgslModule({
         SetOriginSchema,
     ],
 });
+
+// As cópias como instâncias: a saída `set.instancesOutput`.
+/** Parâmetros de `set.instancesOutput` por peça: o número da peça, a capacidade por peça e o registro dela. */
+export const InstancesOutputParamsSchema = new StructSchema(
+    'InstancesOutputParams',
+    { piece: FieldType.u32, capacity: FieldType.u32, draw_slot: FieldType.u32 },
+    { addressSpace: 'uniform' },
+);
+
+export const instancesOutputParams = wgslResource({
+    name: 'instances_output',
+    binding: { uniform: true },
+    type: { schema: InstancesOutputParamsSchema },
+    frequency: 'stage',
+    provider: 'private',
+});
+export const instancesList = wgslResource({
+    name: 'instances_list',
+    binding: { storage: 'read' },
+    type: { wgsl: 'u32', array: true },
+    frequency: 'stage',
+    provider: 'private',
+});
+export const instancesWorlds = wgslResource({
+    name: 'instances_worlds',
+    binding: { storage: 'read_write' },
+    type: { schema: InstanceWorldSchema, array: true },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+export const instancesOutputModule = wgslModule({
+    name: 'set_instances_output',
+    source: instancesOutputSource,
+    requires: [
+        setCommon,
+        setCount,
+        xformTrs,
+        instancesOutputParams,
+        R.instancesIn,
+        instancesList,
+        instancesWorlds,
+    ],
+    structs: [InstancesOutputParamsSchema, SetInstanceSchema, InstanceWorldSchema],
+});
+
+export const instancesKeeps = new Map<number, WgslModule>();
+/** O predicado de compactação das cópias da peça `piece`. */
+export function instancesKeepOf(piece: number): WgslModule {
+    let m = instancesKeeps.get(piece);
+    if (m === undefined) {
+        m = wgslModule({
+            name: `set_instances_keep_${piece}`,
+            source: `const INSTANCES_PIECE: u32 = ${piece}u;\n${instancesKeepSource}`,
+            requires: [R.instancesIn],
+            structs: [SetInstanceSchema],
+        });
+        instancesKeeps.set(piece, m);
+    }
+    return m;
+}

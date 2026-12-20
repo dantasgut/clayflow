@@ -1,76 +1,25 @@
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
-import { FieldType } from '../../../scene/descriptors/FieldType';
-import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { SET_GROUP } from '../../../scene/graph/GraphFlow';
 import { defineSetNode, type SetNodeDefinition } from '../../../scene/graph/SetNode';
-import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
+import { type WgslResource } from '../../../scene/shaders/WgslResource';
 import { InstanceWorldSchema } from '../../geometry/GraphInstances';
 import { Compaction } from '../../gpu/compute/Compaction';
 import { CountToArgs } from '../../gpu/compute/CountToArgs';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
-import { setCount } from '../../gpu/compute/shaders';
-import { xformTrs } from '../../gpu/shaders/math';
-import instancesKeepSource from '../../gpu/wgsl/nodes/set/set_instances_keep.wgsl?raw';
-import instancesOutputSource from '../../gpu/wgsl/nodes/set/set_instances_output.wgsl?raw';
-import { INSTANCES, SetAcceptedParamsSchema, SetInstanceSchema } from './schemas';
-import { setAccepted, setCommon, setResources as R } from './shaders';
+import { INSTANCES, SetAcceptedParamsSchema } from './schemas';
+import { setAccepted, setResources as R } from './shaders';
+import {
+    InstancesOutputParamsSchema,
+    instancesKeepOf,
+    instancesList,
+    instancesOutputModule,
+    instancesOutputParams,
+    instancesWorlds,
+} from './ops/shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
 // A saída das cópias (spec 049, US3): para cada peça, a lista das matrizes das cópias dela e o registro de desenho com a
 // quantidade, no `GraphInstances` alvo. Nada volta à CPU.
-
-/** Parâmetros de `set.instancesOutput` por peça: o número da peça, a capacidade por peça e o registro dela. */
-export const InstancesOutputParamsSchema = new StructSchema(
-    'InstancesOutputParams',
-    { piece: FieldType.u32, capacity: FieldType.u32, draw_slot: FieldType.u32 },
-    { addressSpace: 'uniform' },
-);
-
-const params = wgslResource({
-    name: 'instances_output',
-    binding: { uniform: true },
-    type: { schema: InstancesOutputParamsSchema },
-    frequency: 'stage',
-    provider: 'private',
-});
-const list = wgslResource({
-    name: 'instances_list',
-    binding: { storage: 'read' },
-    type: { wgsl: 'u32', array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
-const worlds = wgslResource({
-    name: 'instances_worlds',
-    binding: { storage: 'read_write' },
-    type: { schema: InstanceWorldSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
-
-const outputModule = wgslModule({
-    name: 'set_instances_output',
-    source: instancesOutputSource,
-    requires: [setCommon, setCount, xformTrs, params, R.instancesIn, list, worlds],
-    structs: [InstancesOutputParamsSchema, SetInstanceSchema, InstanceWorldSchema],
-});
-
-const keeps = new Map<number, WgslModule>();
-/** O predicado de compactação das cópias da peça `piece`. */
-function keepOf(piece: number): WgslModule {
-    let m = keeps.get(piece);
-    if (m === undefined) {
-        m = wgslModule({
-            name: `set_instances_keep_${piece}`,
-            source: `const INSTANCES_PIECE: u32 = ${piece}u;\n${instancesKeepSource}`,
-            requires: [R.instancesIn],
-            structs: [SetInstanceSchema],
-        });
-        keeps.set(piece, m);
-    }
-    return m;
-}
 
 const outputs = new Map<string, SetNodeDefinition>();
 
@@ -116,7 +65,7 @@ export function instancesOutput(indexCounts: readonly number[]): SetNodeDefiniti
                       const own = k.uniform(`output_${piece}`, InstancesOutputParamsSchema);
                       const compaction = new Compaction(c.work, {
                           discriminator: `${c.id}:compact_${piece}`,
-                          predicate: keepOf(piece),
+                          predicate: instancesKeepOf(piece),
                           capacity: iin.capacity,
                           stable: true,
                           inputCapacity: iin.capacity,
@@ -130,12 +79,12 @@ export function instancesOutput(indexCounts: readonly number[]): SetNodeDefiniti
                           [R.accepted, counter],
                           [R.countsWrite, draw],
                       ]);
-                      k.kernel(`write_${piece}`, outputModule, 'instances_output_main', [
-                          [params, own],
+                      k.kernel(`write_${piece}`, instancesOutputModule, 'instances_output_main', [
+                          [instancesOutputParams, own],
                           [R.countsRead, draw],
                           [R.instancesIn, iin.buffer],
-                          [list, lists],
-                          [worlds, target],
+                          [instancesList, lists],
+                          [instancesWorlds, target],
                       ]);
                       return { piece, lists, counter, accepted, own, compaction };
                   })
