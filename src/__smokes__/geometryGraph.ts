@@ -44,6 +44,7 @@ import {
     meshToPoints,
     NodeGraph,
     nodes,
+    RayScene,
     SetGraph,
     StandardMaterial,
     storeAttribute,
@@ -52,6 +53,7 @@ import {
 import * as reference from '../elements/nodes/reference/set';
 import type { ReferenceMesh } from '../elements/nodes/reference/set';
 import { capture, readBuffer, readPool, settle } from './support/extensionScenes';
+import { materialGraph } from './support/materialScenes';
 
 function log(msg: string): void {
     console.log(`[geometryGraph] ${msg}`);
@@ -66,7 +68,11 @@ function check(ok: boolean, message: string): void {
     else failures.push(message);
 }
 
-async function createApp(shadow = false, profiling = false): Promise<Application> {
+async function createApp(
+    shadow = false,
+    profiling = false,
+    view?: { eye: [number, number, number]; target: [number, number, number] },
+): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 128;
@@ -82,8 +88,12 @@ async function createApp(shadow = false, profiling = false): Promise<Application
     app.world.insert(
         new Camera({ fov: Math.PI / 3, near: 0.05, far: 50 }).add(
             new Transform({
-                position: [0, 2, 2, 1],
-                rotation: Transform.lookRotation([0, 2, 2], [0, 0, 0], [0, 1, 0]),
+                position: [...(view?.eye ?? [0, 2, 2]), 1],
+                rotation: Transform.lookRotation(
+                    view?.eye ?? [0, 2, 2],
+                    view?.target ?? [0, 0, 0],
+                    [0, 1, 0],
+                ),
             }),
         ),
     );
@@ -1952,6 +1962,137 @@ async function caseParked(): Promise<void> {
     );
 }
 
+async function caseMirror(): Promise<void> {
+    log('caso espelho');
+    // SC-007: o chão de um grafo aparece num espelho com a mesma forma que na vista direta. O espelho é um plano em
+    // z = −3; o chão fica atrás da câmera (só o espelho o mostra), e a vista direta é a da câmera refletida pelo espelho
+    // (a imagem do espelho é a dela, invertida na horizontal).
+    // O chão é emissivo (vermelho) sobre o fundo; a forma é a máscara vermelha de cada imagem.
+    const side = 24;
+    const mirrorZ = -3;
+    const eye: [number, number, number] = [0, 2, 3];
+    const target: [number, number, number] = [0, 0.5, mirrorZ];
+    const virtualEye: [number, number, number] = [0, 2, 2 * mirrorZ - eye[2]];
+    const build = async (viewed: 'mirror' | 'direct'): Promise<Uint8ClampedArray> => {
+        const app = await createApp(
+            false,
+            false,
+            viewed === 'mirror' ? { eye, target } : { eye: virtualEye, target },
+        );
+        const graph = new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [side, side], size: [6, 6] }),
+                p: graphArgument('position'),
+                h: nodes.noise.fbm3.with({ scale: 1.5, seed: 3, octaves: 3 }),
+                d: nodes.set.displace.with({ scale: 0.6 }),
+                n: nodes.set.recomputeNormals,
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['p.value', 'h.p'],
+                ['g.mesh', 'd.mesh'],
+                ['h.value', 'd.height'],
+                ['d.mesh', 'n.mesh'],
+                ['n.mesh', 'out.mesh'],
+            ],
+        });
+        const floor = new MaterialFunction({
+            graph: new NodeGraph({
+                nodes: {
+                    r: nodes.math.value.with({ value: 1 }),
+                    z: nodes.math.value.with({ value: 0 }),
+                    rgb: nodes.math.combine3,
+                    out: nodes.output.surfaceParams,
+                },
+                links: [
+                    ['r.value', 'rgb.x'],
+                    ['z.value', 'rgb.y'],
+                    ['z.value', 'rgb.z'],
+                    ['rgb.value', 'out.emissive'],
+                ],
+                output: 'out.value',
+            }),
+        });
+        app.world.insert(
+            new SetGraph({ graph })
+                .add(
+                    new GraphGeometry({
+                        vertexCapacity: side * side,
+                        indexCapacity: 2 * (side - 1) * (side - 1) * 3,
+                    }),
+                )
+                .add(new StandardMaterial({ albedo: [0, 0, 0, 1] }))
+                .add(floor)
+                .add(new Transform({ position: [0, 0, 6, 1] })),
+        );
+        if (viewed === 'mirror') {
+            app.world.insert(new RayScene());
+            app.world.insert(
+                new BoxGeometry({ size: [8, 8, 0.05] })
+                    .add(new StandardMaterial({ albedo: [1, 1, 1, 1], roughness: 0 }))
+                    .add(
+                        materialGraph(
+                            {
+                                metal: nodes.bsdf.conductor.with({
+                                    color: [1, 1, 1],
+                                    roughness: 0,
+                                }),
+                            },
+                            [],
+                            'metal.value',
+                        ),
+                    )
+                    .add(new Transform({ position: [0, 0.5, mirrorZ - 0.025, 1] })),
+            );
+        }
+        await settle(app, 900);
+        for (let k = 0; k < 40; k++) app.step(1 / 60);
+        const image = capture(app.canvas);
+        app.dispose();
+        return image.data;
+    };
+    const mirrored = await build('mirror');
+    const direct = await build('direct');
+    const W = 128;
+    const red = (data: Uint8ClampedArray, x: number, y: number): boolean => {
+        const o = (y * W + x) * 4;
+        return data[o]! - Math.max(data[o + 1]!, data[o + 2]!) > 60;
+    };
+    let inMirror = 0;
+    let inDirect = 0;
+    let differing = 0;
+    // A diferença de silhueta: pixels que só uma das imagens cobre, a mais de um pixel de distância da borda da outra.
+    const near = (data: Uint8ClampedArray, x: number, y: number, flip: boolean): boolean => {
+        for (let dy = -1; dy <= 1; dy++)
+            for (let dx = -1; dx <= 1; dx++) {
+                const xx = (flip ? W - 1 - x : x) + dx;
+                const yy = y + dy;
+                if (xx >= 0 && xx < W && yy >= 0 && yy < W && red(data, xx, yy)) return true;
+            }
+        return false;
+    };
+    for (let y = 0; y < W; y++)
+        for (let x = 0; x < W; x++) {
+            const a = red(mirrored, x, y);
+            const b = red(direct, W - 1 - x, y);
+            if (a) inMirror++;
+            if (b) inDirect++;
+            if ((a && !near(direct, x, y, true)) || (b && !near(mirrored, W - 1 - x, y, false)))
+                differing++;
+        }
+    log(
+        `  espelho: ${inMirror} pixels do chão no espelho, ${inDirect} na vista direta; ${differing} pixels de diferença além de 1 pixel de tolerância`,
+    );
+    check(
+        inMirror > 200 && inDirect > 200,
+        `espelho: o chão aparece nas duas imagens (${inMirror} e ${inDirect})`,
+    );
+    check(
+        differing <= 0.01 * Math.max(inMirror, inDirect),
+        `espelho: a silhueta confere (${differing} pixels de diferença além de 1 pixel)`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -1969,6 +2110,7 @@ const CASES: Record<string, () => Promise<void>> = {
     edicao: caseEdit,
     milhao: caseMillion,
     parado: caseParked,
+    espelho: caseMirror,
 };
 
 async function main(): Promise<void> {
