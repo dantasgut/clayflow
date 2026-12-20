@@ -197,3 +197,21 @@ alvos extras (`extras`). Smoke `instancias`: 18 + 18 cópias, matrizes com erro 
   pedem o mesmo tratamento depois.
 - Até lá, as cópias aparecem pelo caminho de malha: `set.realizeCopies` (desenho, sombra e raios, com memória de malha
   por cópia).
+
+## 2026-12-19 — T035: as cópias desenhadas como instâncias no forward
+
+**Feito**: `InstancedPiece(instances, peça)` marca uma entidade (geometria, material, `Transform`) como a peça das cópias
+de um `GraphInstances`. O forward cria, para ela, um pipeline próprio com o vértice `vs_instanced` (no mesmo
+`forward.wgsl`; as matrizes das cópias e o registro da peça ligados só a ele — o molde do pipeline por geometria dos
+sprites) e uma variante de movimento (sem MSAA). O desenho vai por `indexedIndirect` do registro de desenho do
+`GraphInstances`: a quantidade de instâncias vem da GPU, fora do descarte. A peça não desenha a si mesma. O `GraphFlow`
+dá a posse dos alvos extras só às entidades que os têm.
+
+**Conferido**: smoke `geometryGraph`, caso `instanciadas` — 36 caixas desenhadas como instâncias contra as mesmas como
+malha (`set.realizeCopies`): diferença média 0,254 % do fundo de escala, 0,42 % dos pixels acima de 16 de 255. `nodeGraphs`
+parte (a): igual (0 por canal; GPU 0,530 e 0,537 ms). 3 134 testes passam. Memória presa 1,7 GB.
+
+**Limites** (a resolver nas tarefas seguintes ou registrados): a peça não entra na profundidade prévia, nem nos passes
+de reflexo, refração e subsuperfície, nem usa a variante por `MaterialFunction`; o `Transform` da peça tem de ser o da
+entidade dona do grafo; a entidade do grafo leva uma `GraphGeometry` (pode ser a mínima). Sombra (T037) e raios (T038)
+ainda não veem as instâncias.

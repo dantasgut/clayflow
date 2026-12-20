@@ -143,17 +143,20 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             graphs: slot.entities({
                 all: [SetGraph],
                 ...(options.target !== undefined && options.owns !== undefined
-                    ? {
-                          owns: [
-                              ...options.owns.map((d) => [options.target!, d] as const),
-                              ...(options.extras ?? []).flatMap((x) =>
-                                  x.owns.map((d) => [x.type, d] as const),
-                              ),
-                          ],
-                      }
+                    ? { owns: options.owns.map((d) => [options.target!, d] as const) }
                     : {}),
             }),
             work: slot.work(() => work),
+            // Os outros alvos (as cópias) só têm dono nas entidades que os têm: um slot por Resource extra.
+            ...Object.fromEntries(
+                (options.extras ?? []).map((x, k) => [
+                    `extra${k}`,
+                    slot.entities({
+                        all: [SetGraph, x.type],
+                        owns: x.owns.map((d) => [x.type, d] as const),
+                    }),
+                ]),
+            ),
             pools: slot.pools(Object.values(this.targetPools), { access: 'write' }),
         };
         this.transitions = {

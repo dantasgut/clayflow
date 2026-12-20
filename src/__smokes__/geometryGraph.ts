@@ -22,6 +22,7 @@
 import {
     Application,
     attributeChannels,
+    BoxGeometry,
     attributeInput,
     Camera,
     convertDomain,
@@ -36,6 +37,7 @@ import {
     graphArgument,
     instanceOnPoints,
     instancesOutput,
+    InstancedPiece,
     MaterialFunction,
     meshOutputWith,
     meshToPoints,
@@ -1370,6 +1372,133 @@ async function caseInstancedCopies(): Promise<void> {
     app.dispose();
 }
 
+async function caseDrawnInstances(): Promise<void> {
+    log('caso instanciadas');
+    // As mesmas 36 cópias de uma caixa pequena, desenhadas de duas formas: como instâncias de verdade (a peça com a
+    // quantidade e as matrizes da GPU) e como malha (`set.realizeCopies`). As imagens têm de conferir.
+    const N = 6;
+    const SIZE: [number, number, number] = [0.12, 0.08, 0.12];
+    const places = (): { nodes: Record<string, never>; links: [string, string][] } => ({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+            pts: meshToPoints('vertices'),
+            ip: graphArgument('position'),
+            ixyz: nodes.math.split3,
+            zero: nodes.math.value.with({ value: 0 }),
+            one: nodes.math.value.with({ value: 1 }),
+            wide: nodes.math.add,
+            size: nodes.math.combine3,
+            turn: nodes.math.combine3,
+        } as never,
+        links: [
+            ['g.mesh', 'pts.mesh'],
+            ['ip.value', 'ixyz.v'],
+            ['ixyz.z', 'wide.a'],
+            ['one.value', 'wide.b'],
+            ['wide.value', 'size.x'],
+            ['one.value', 'size.y'],
+            ['one.value', 'size.z'],
+            ['size.value', 'rocks.scale'],
+            ['zero.value', 'turn.x'],
+            ['ixyz.x', 'turn.y'],
+            ['zero.value', 'turn.z'],
+            ['turn.value', 'rocks.rotation'],
+            ['pts.points', 'rocks.points'],
+        ],
+    });
+    const drawn = async (instanced: boolean): Promise<ImageData> => {
+        const app = await createApp();
+        const base = places();
+        const albedo = [0.8, 0.5, 0.3, 1] as const;
+        if (instanced) {
+            const graph = new NodeGraph({
+                nodes: { ...base.nodes, rocks: instanceOnPoints(), out: instancesOutput([36]) },
+                links: [...base.links, ['rocks.instances', 'out.instances']],
+            });
+            const instances = new GraphInstances({ capacity: N * N, pieces: 1 });
+            // A entidade do grafo tem também uma `GraphGeometry` (o alvo de malha do grafo; aqui sem uso).
+            app.world.insert(
+                new SetGraph({ graph })
+                    .add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 }))
+                    .add(instances),
+            );
+            app.world.insert(
+                new BoxGeometry({ size: SIZE })
+                    .add(new StandardMaterial({ albedo: [...albedo] }))
+                    .add(new Transform())
+                    .add(new InstancedPiece(instances, 0)),
+            );
+        } else {
+            const graph = new NodeGraph({
+                nodes: {
+                    ...base.nodes,
+                    rocks: instanceOnPoints(),
+                    stone: nodes.set.box.with({ size: SIZE }),
+                    real: nodes.set.realizeCopies,
+                    out: nodes.set.meshOutput,
+                },
+                links: [
+                    ...base.links,
+                    ['rocks.instances', 'real.instances'],
+                    ['stone.mesh', 'real.piece'],
+                    ['real.mesh', 'out.mesh'],
+                ],
+            });
+            app.world.insert(
+                new SetGraph({ graph })
+                    .add(
+                        new GraphGeometry({
+                            vertexCapacity: N * N * 24,
+                            indexCapacity: N * N * 36,
+                        }),
+                    )
+                    .add(new StandardMaterial({ albedo: [...albedo] }))
+                    .add(new Transform()),
+            );
+        }
+        await settle(app, 600);
+        for (let k = 0; k < 30; k++) app.step(1 / 60);
+        const image = capture(app.canvas);
+        app.dispose();
+        return image;
+    };
+    const got = await drawn(true);
+    const want = await drawn(false);
+    let sum = 0;
+    let far = 0;
+    let lit = 0;
+    const { width, height } = got;
+    const background = [got.data[0]!, got.data[1]!, got.data[2]!];
+    for (let k = 0; k < width * height * 4; k += 4) {
+        let most = 0;
+        for (let c = 0; c < 3; c++) {
+            const d = Math.abs(got.data[k + c]! - want.data[k + c]!);
+            sum += d;
+            most = Math.max(most, d);
+        }
+        if (most > 16) far++;
+        if (
+            Math.abs(want.data[k]! - background[0]!) + Math.abs(want.data[k + 1]! - background[1]!)
+            > 24
+        )
+            lit++;
+    }
+    const mean = sum / (width * height * 3) / 255;
+    const farShare = far / (width * height);
+    log(
+        `  instanciadas: diferença média ${(mean * 100).toFixed(3)} % do fundo de escala; ${(farShare * 100).toFixed(2)} % dos pixels acima de 16; ${lit} pixels de cópias na referência`,
+    );
+    check(lit > 200, `instanciadas: as cópias aparecem na referência (${lit} pixels)`);
+    check(
+        mean <= 0.01,
+        `instanciadas: a imagem confere com a das cópias como malha (${(mean * 100).toFixed(3)} % ≤ 1 %)`,
+    );
+    check(
+        farShare <= 0.02,
+        `instanciadas: ${(farShare * 100).toFixed(2)} % dos pixels diferem mais que 16 de 255 (≤ 2 %)`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -1380,6 +1509,7 @@ const CASES: Record<string, () => Promise<void>> = {
     material: caseMaterial,
     capacidade: caseCapacity,
     instancias: caseInstancedCopies,
+    instanciadas: caseDrawnInstances,
 };
 
 async function main(): Promise<void> {

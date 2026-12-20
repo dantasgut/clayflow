@@ -23,6 +23,8 @@ import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { ForwardWorkSchema } from './renderSchemas';
 import { FlowWork } from '../../scene/flows/FlowWork';
+import { InstancedPiece, InstancePieceSchema } from '../../elements/geometry/InstancedPiece';
+import { SetCountSchema, SET_COUNT_DRAW_OFFSET } from '../../scene/graph/SetCountSchema';
 import type {
     BindingKey,
     BindingSource,
@@ -55,10 +57,13 @@ import { Geometry } from '../../elements/geometry/Geometry';
 import { SurfaceDiffSchema } from '../../elements/geometry/SurfaceSchemas';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { Material } from '../../elements/material/Material';
+import { forwardInstanced } from '../../elements/material/shaders';
 import { ForwardFrameParamsSchema } from '../../elements/material/forwardSchemas';
 import {
     drawVisibleResource,
     forwardFrameResource,
+    instancePieceResource,
+    instanceWorldsReadResource,
     pointVerticesResource,
     pointPreviousVerticesResource,
     surfaceDiffReadResource,
@@ -402,6 +407,20 @@ interface DrawStep {
     readonly count: number;
     readonly instances: number;
     readonly first: number;
+    /**
+     * O registro de desenho de uma peça instanciada (spec 049): a quantidade de instâncias vem da GPU, no byte `offset`
+     * deste buffer (não do descarte).
+     */
+    readonly indirect: IndirectBufferSpec | undefined;
+}
+
+/** Os pipelines de uma peça instanciada de um grafo de geometria (spec 049): o de cor, o de movimento e o registro. */
+interface InstancedPipelines {
+    readonly id: string;
+    readonly motion: string | undefined;
+    readonly draw: IndirectBufferSpec;
+    /** O byte do desenho indexado da peça no registro. */
+    readonly offset: number;
 }
 
 /** Os desenhos de cada passe do quadro (por registro de argumentos: a lista 1, a 2, as duas). */
@@ -551,6 +570,9 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     >();
     /** Entidades cujo material ainda não tem pool (tentadas de novo em `framePrepare`). */
     private readonly pendingMaterials = new Set<EntityId>();
+    /** As peças instanciadas das cópias de grafos (spec 049): os pipelines delas, por entidade. */
+    private readonly instancedPieces = new Map<EntityId, InstancedPipelines>();
+    private readonly instancePieceIds: string[] = [];
     /** Id do shader de cada material (pelo descritor; reconhecido uma vez por instância). */
     private readonly materialShader = new WeakMap<Material, string>();
     /**
@@ -1216,8 +1238,14 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             args: this.culling.indirect ? this.culling.args : undefined,
             prepass: this.prepassActive(ctx.bound),
             depth: records.map((r) => this.stepsOf(opaque, r, depthOf)),
-            color: records.map((r) => this.stepsOf(opaque, r, (_e, id) => id, true)),
-            motion: this.stepsOf(opaque, 2, (_e, id) => this.motionPipelines.get(id)),
+            color: records.map((r) => this.stepsOf(opaque, r, (_e, id) => id, true, 'color')),
+            motion: this.stepsOf(
+                opaque,
+                2,
+                (_e, id) => this.motionPipelines.get(id),
+                false,
+                'motion',
+            ),
             surfaceMotion: this.stepsOf(transmissive, 2, (_e, id) =>
                 this.surfaceMotionPipelines.get(id),
             ),
@@ -1260,6 +1288,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         record: CullRecord,
         pipelineFor: (entry: EntityEntry, baseId: string) => string | undefined,
         fns = false,
+        instanced?: 'color' | 'motion',
     ): DrawStep[] {
         const indirect = this.culling.indirect;
         const args = indirect ? this.culling.args : undefined;
@@ -1268,6 +1297,40 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         const out: DrawStep[] = [];
         for (const group of groups) {
             const entry = group.representative;
+            // A peça instanciada de um grafo (spec 049): não desenha a si mesma; uma vez, na cor ou no movimento, com a
+            // quantidade de instâncias do registro da GPU (a lista 2 do descarte não a repete).
+            if (this.isInstancedPiece(entry)) {
+                const piece = this.instancedPieces.get(entry.entityId);
+                const id = instanced === 'motion' ? piece?.motion : piece?.id;
+                const vertices = this.resources.bufferOf(entry.get(Geometry), 'vertices');
+                const indices = this.resources.bufferOf(entry.get(Geometry), 'indices');
+                if (
+                    instanced === undefined
+                    || record === 1
+                    || piece === undefined
+                    || id === undefined
+                    || vertices?.subkind !== 'vertex'
+                    || indices?.subkind !== 'index'
+                )
+                    continue;
+                out.push({
+                    pipeline: id,
+                    projected: undefined,
+                    fn: undefined,
+                    fnProjected: undefined,
+                    quads: false,
+                    vertices,
+                    previous: vertices,
+                    series: undefined,
+                    indices,
+                    offset: piece.offset,
+                    count: indices.count,
+                    instances: 0,
+                    first: 0,
+                    indirect: piece.draw,
+                });
+                continue;
+            }
             const draw = this.materialDraw.get(entry.get(Material));
             if (draw === undefined) continue;
             const topology = draw.topology;
@@ -1300,6 +1363,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 offset,
                 instances: group.count,
                 first: group.first,
+                indirect: undefined,
             };
             if (topology === 'point-list' || edges?.subkind === 'index') {
                 // Sprites: um quad (6 vértices) por vértice da geometria, lida como storage pelo shader. Arame: um quad
@@ -1376,6 +1440,14 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                     }
                 }
                 current = prepared;
+            }
+            if (s.indirect !== undefined && s.vertices !== undefined && s.indices !== undefined) {
+                // A peça instanciada: os vértices da peça, a quantidade de instâncias do registro escrito na GPU.
+                pass.geometry.vertex(0, s.vertices);
+                pass.geometry.vertex(1, s.previous ?? s.vertices);
+                pass.geometry.index(s.indices);
+                pass.draw.indexedIndirect(s.indirect, s.offset);
+                continue;
             }
             if (s.quads || s.vertices === undefined || s.previous === undefined) {
                 if (args !== undefined) pass.draw.indirect(args, s.offset);
@@ -2032,6 +2104,10 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         const samples = ctx.bound.slots.target.sampleCount;
         for (const entry of entries) {
             this.uncheckedGeometries.add(entry.get(Geometry));
+            if (this.isInstancedPiece(entry)) {
+                this.prepareInstancedPiece(ctx, entry, format, samples);
+                continue;
+            }
             const material = entry.get(Material);
             const topology = material.topology;
             const perGeometry = topology === 'point-list' || topology === 'line-list';
@@ -2145,6 +2221,101 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             this.materialPipelines.set(desc.id, pipelines);
             this.materialDraw.set(material, { topology, pipelines });
         }
+    }
+
+    /** A entidade é a peça instanciada de um grafo de geometria (spec 049)? */
+    private isInstancedPiece(entry: EntityEntry): boolean {
+        return entry.resources.some((r) => r instanceof InstancedPiece);
+    }
+
+    /**
+     * Prepara os pipelines da peça instanciada `entry` (spec 049): o vértice `vs_instanced` com as matrizes das cópias e o
+     * registro da peça (o `Renderable` dela e a base das matrizes) ligados só a eles, a cor e — sem MSAA — o movimento. A
+     * quantidade de instâncias é a do registro de desenho do `GraphInstances`, escrito na GPU. Sem os buffers ainda, a
+     * peça fica para o quadro seguinte.
+     */
+    private prepareInstancedPiece(
+        ctx: Ctx,
+        entry: EntityEntry,
+        format: GPUTextureFormat,
+        samples: number,
+    ): void {
+        if (this.instancedPieces.has(entry.entityId)) return;
+        const piece = entry.resources.find((r): r is InstancedPiece => r instanceof InstancedPiece);
+        const desc = entry.get(Material).getPipelineDescriptors()[0];
+        if (piece === undefined || desc === undefined) return;
+        const worlds = this.resources.bufferOf(piece.instances, 'worlds');
+        const draw = this.resources.bufferOf(piece.instances, 'draw');
+        const renderable = this.resources.poolSlotOf('Renderable', entry.entityId);
+        if (
+            worlds?.subkind !== 'storage'
+            || draw?.subkind !== 'indirect'
+            || renderable === undefined
+        ) {
+            this.pendingMaterials.add(entry.entityId);
+            return;
+        }
+        this.pendingMaterials.delete(entry.entityId);
+        // O registro da peça: um uniform próprio no trabalho do estágio, escrito uma vez.
+        const uniformId = `forward_instance_piece:${entry.entityId}`;
+        this.instancePieceIds.push(uniformId);
+        this.work.use({
+            descriptors: () => [
+                { id: uniformId, role: 'uniform', schema: InstancePieceSchema, upload: 'never' },
+            ],
+        });
+        this.work.refresh();
+        const uniform = this.resources.bufferOf(this.work, uniformId);
+        if (uniform?.subkind !== 'uniform') return;
+        this.resources.writeNow(
+            this.work,
+            uniformId,
+            InstancePieceSchema.pack({
+                renderable,
+                base: piece.piece * piece.instances.options.capacity,
+            }),
+        );
+        const id = `forward:${desc.id}:instanced:${entry.entityId}`;
+        const motion = samples === 1 ? `${id}:motion` : undefined;
+        const bindOf = (pipeline: string): [BindingKey, BindingSource][] => [
+            [{ pipeline, resource: instanceWorldsReadResource }, worlds],
+            [{ pipeline, resource: instancePieceResource }, uniform],
+        ];
+        ctx.bind(new Map([...bindOf(id), ...(motion !== undefined ? bindOf(motion) : [])]));
+        const color: PipelineDescriptor = {
+            ...desc,
+            id,
+            shader: forwardInstanced,
+            entryPoints: ['vs_instanced', ...desc.entryPoints.filter((e) => e.startsWith('fs_'))],
+            topology: 'triangle-list',
+            cullMode: desc.cullMode ?? 'back',
+            frontFace: 'ccw',
+            vertexBuffers: SURFACE_VERTEX_LAYOUT,
+            colorTargets: [{ format }, ...this.lightTargets(ctx, true)],
+            depth: {
+                format: 'depth32float',
+                depthWriteEnabled: true,
+                depthCompare: this.depthPrepass ? 'greater-equal' : 'greater',
+            },
+            multisample: { count: samples as 1 | 4 },
+            ...(this.preferAsync ? { preferAsync: true } : {}),
+        };
+        ctx.prepare(color);
+        if (motion !== undefined) {
+            ctx.prepare({
+                ...color,
+                id: motion,
+                entryPoints: ['vs_instanced', 'fs_motion'],
+                colorTargets: [{ format: 'rgba16float' }],
+                depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' },
+            });
+        }
+        this.instancedPieces.set(entry.entityId, {
+            id,
+            motion,
+            draw,
+            offset: piece.piece * SetCountSchema.stride + SET_COUNT_DRAW_OFFSET,
+        });
     }
 
     /**

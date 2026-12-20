@@ -32,6 +32,7 @@ export interface GraphInstancesOptions {
  * O alvo das cópias de um grafo: por peça, até `capacity` matrizes (`worlds`, a peça `p` em
  * `[p · capacity, (p + 1) · capacity)`) e um registro de contagem (`draw`: `SetCount`, o `instance_count` no byte 16 + 4)
  * que o desenho lê como argumento indireto. Escritos só pela GPU (`upload: 'never'`; o `GraphFlow` declara a posse).
+ * A entidade do grafo leva também uma `GraphGeometry` (o alvo de malha do grafo; pode ser a mínima, sem uso).
  */
 export class GraphInstances extends Entity implements Resource {
     state: ResourceState = ResourceState.Uninitialized;
