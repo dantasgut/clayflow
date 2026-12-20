@@ -40,7 +40,6 @@ import {
     RaySceneSchema,
 } from './schemas';
 import { renderablesResource } from '../scene/resources';
-import { poolArenaReader } from '../../scene/shaders/poolArena';
 import { standardMaterialsResource } from '../material/renderResources';
 import { RenderableSchema } from '../scene/Renderable';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
