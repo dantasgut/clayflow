@@ -324,3 +324,11 @@ inteiro segue passando. 3 137 testes; lint e ciclos limpos; a métrica "nada na 
 vale perto, pelo contato dos triângulos), no máximo 16 superfícies e malhas na cena, e o campo é refeito inteiro quando o
 grafo reescreve (não por quadro: só quando o grafo roda). Uma malha deformada pelo grafo não empurra por velocidade
 própria (sem velocidade de superfície no motor).
+
+## 2026-12-20 — T045: as consultas espaciais acham o chão do grafo
+
+`spatialQueries` `grafo`: o raio de cima para baixo acerta o chão de um grafo a 0,3000 m (normal em y ≈ 1), a esfera
+lançada de raio 0,2 para com o centro a 0,5000 m (0,3 do chão mais o raio), e com o deslocamento editado para 0,6 o raio
+acerta a 0,6000 m — nenhuma mudança no `SpatialQueryFlow` nem no `RayQuery`: a malha de grafo entra como qualquer
+colisor de malha da 046 (as consultas e o controle de personagem passam pelo mesmo `collider_set_contact`). As consultas
+dão o ponto, a normal, a entidade e o tipo da forma, não o triângulo acertado (como já era com `MeshCollider`).
