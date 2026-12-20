@@ -64,6 +64,12 @@ export interface GPUDescriptor {
      *     (eficiente para muitos RigidBodies, partículas, etc.).
      */
     readonly storage?: 'individual' | 'pool';
+    /**
+     * Faixa adicional da entidade num pool (spec 049): o descritor ocupa os slots dele no pool, mas não vira o slot da
+     * entidade ali (`poolSlotOf`/`poolRangeOf` seguem apontando para o do descritor principal da entidade no mesmo
+     * pool, como o `world` do `Transform`). A faixa se consulta pelo Resource (`poolRangeOfResource`).
+     */
+    readonly secondary?: boolean;
     /** Forma da textura (dimensões, format, usage) — apenas para role 'texture'. */
     readonly textureShape?: TextureShape;
     /** Configuração do sampler — apenas para role 'sampler'. */

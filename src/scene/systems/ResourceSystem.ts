@@ -1632,6 +1632,18 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return { first, count: tracked === undefined ? 1 : spanIn(tracked, entry) };
     }
 
+    /**
+     * A faixa que o descritor `descId` do `resource` ocupa no pool dele (`count` slots a partir de `first`), inclusive a
+     * faixa adicional (`secondary`, spec 049) que `poolRangeOf` não enxerga; `undefined` fora da cena ou sem o descritor.
+     */
+    poolRangeOfResource(
+        resource: Resource,
+        descId: string,
+    ): { readonly first: number; readonly count: number } | undefined {
+        const located = this.poolSlotOfDescriptor(resource, descId);
+        return located === undefined ? undefined : { first: located.slot, count: located.span };
+    }
+
     /** O slot do pool é de posse da GPU (`acquireOwnership`)? */
     poolSlotOwnedByGpu(poolKey: string, slot: number): boolean {
         const entry = this.pools.get(poolKey);
@@ -3200,9 +3212,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             } else {
                 tracked.ranges ??= new Map();
             }
+            // Faixa adicional (`secondary`): ocupa o pool sem tomar o slot da entidade nele.
+            const register = !group.every((g) => g.desc.secondary === true);
             for (const { entry } of group) {
                 if (tracked.ranges !== undefined) tracked.ranges.set(entry, { first, span });
-                this.occupyRange(entry, first, span, resource, entityId);
+                this.occupyRange(entry, first, span, resource, entityId, register);
             }
         }
         // Com contagens diferentes, o primário também entra no mapa (cada pool consulta a sua faixa).
@@ -3236,6 +3250,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         span: number,
         occupant: Occupant,
         entityId: EntityId | undefined,
+        register = true,
     ): void {
         const end = first + span;
         while (end > entry.capacity) this.growPool(entry);
@@ -3253,7 +3268,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             if (entityId !== undefined) entry.entityBySlot[slot] = entityId;
         }
         this.markLive(entry, first, end);
-        if (entityId !== undefined) entry.slotByEntity.set(entityId, first);
+        if (entityId !== undefined && register) entry.slotByEntity.set(entityId, first);
         // Entidade nova no pool de uma série: o slot pode ter sido de outra (spec 037).
         entry.channel?.invalidate();
     }
@@ -3720,7 +3735,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             if (entry.occupants[first] !== resource) continue;
             const span = spanIn(tracked, entry);
             const eid = entry.entityBySlot[first]!;
-            if (eid >= 0) entry.slotByEntity.delete(asEntityId(eid));
+            if (eid >= 0 && desc.secondary !== true) entry.slotByEntity.delete(asEntityId(eid));
             for (let slot = first; slot < first + span; slot++) {
                 entry.occupants[slot] = undefined;
                 entry.initial.delete(slot);

@@ -79,6 +79,31 @@ class Single extends Entity implements Resource {
     }
 }
 
+/** Faixa adicional de `n` pontos no mesmo pool (`secondary`): não toma o slot da entidade nele (spec 049). */
+class Extra extends Entity implements Resource {
+    state = ResourceState.Uninitialized;
+    constructor(readonly n: number) {
+        super();
+        this.data = { pos: new Float32Array(n * 4), tag: new Array<number>(n).fill(0) };
+    }
+    getDescriptors(): readonly GPUDescriptor[] {
+        return [
+            {
+                id: 'dots',
+                role: 'storage-rw',
+                storage: 'pool',
+                schema: Dot,
+                upload: 'never',
+                count: this.n,
+                secondary: true,
+            },
+        ];
+    }
+    getPipelineDescriptors() {
+        return [];
+    }
+}
+
 function setup() {
     const events = new DefaultEventBus();
     const world = new World(events);
@@ -190,5 +215,33 @@ describe('faixas de pool (spec 008)', () => {
     it('count inválido é erro com o descritor', () => {
         const s = setup();
         expect(() => s.world.insert(new Cloud(0, 1))).toThrow(/'dots'.*count 0/);
+    });
+
+    it('faixa adicional (secondary): a entidade mantém o slot principal; a faixa se consulta pelo Resource', () => {
+        for (const extraFirst of [false, true]) {
+            const s = setup();
+            const single = new Single(5);
+            const extra = new Extra(4);
+            const root = extraFirst ? extra.add(single) : single.add(extra);
+            const id = s.world.insert(root);
+            s.frame();
+            const main = s.resources.poolSlotOf('RangeDot', id)!;
+            const range = s.resources.poolRangeOfResource(extra, 'dots')!;
+            // O slot principal é o do `Single` (um slot); a faixa adicional tem 4, em outro lugar do mesmo pool.
+            expect(s.resources.poolRangeOfResource(single, 'dots')).toEqual({
+                first: main,
+                count: 1,
+            });
+            expect(range.count).toBe(4);
+            expect(range.first + range.count <= main || main < range.first).toBe(true);
+            expect(s.resources.poolRangeOf('RangeDot', id)).toEqual({ first: main, count: 1 });
+            expect(s.resources.poolCount('RangeDot')).toBe(5);
+            expect(s.resources.poolEntityBySlot('RangeDot', range.first + 2)).toBe(id);
+            // Remover a entidade libera as duas faixas.
+            s.world.remove(root);
+            s.frame();
+            expect(s.resources.poolSlotOf('RangeDot', id)).toBeUndefined();
+            expect(s.resources.poolEntityBySlot('RangeDot', range.first + 2)).toBeUndefined();
+        }
     });
 });
