@@ -46,6 +46,7 @@ import {
     nodes,
     RayScene,
     SetGraph,
+    SphereGeometry,
     StandardMaterial,
     VirtualImage,
     VirtualTextures,
@@ -2978,6 +2979,122 @@ async function caseCost(): Promise<void> {
     );
 }
 
+/**
+ * O exemplo do guia (SC-011): um chão por ruído com pedras nas encostas e a cor por altura — o autor escreve só o grafo,
+ * os atributos e os materiais; nenhum código de sombreamento. As linhas entre as marcas são as que o guia mostra.
+ */
+// <exemplo>
+function terrainExample(app: Application): { rocks: InstanceRange; entity: number } {
+    const owner = new Transform();
+    const rocks = new InstanceRange({ capacity: 4096, owner });
+    const relief = new NodeGraph({
+        nodes: {
+            grid: nodes.set.grid.with({ resolution: [129, 129], size: [40, 40] }),
+            at: graphArgument('position'),
+            noise: nodes.noise.fbm3.with({ scale: 0.1, seed: 3, octaves: 4 }),
+            lift: nodes.set.displace.with({ scale: 4 }),
+            normals: nodes.set.recomputeNormals,
+            n: graphArgument('normal'),
+            ny: nodes.math.split3,
+            flat: nodes.math.value.with({ value: 0.85 }),
+            steep: nodes.condition.compare.with({ op: compareOps.less }),
+            scatter: nodes.set.distributeSpaced.with({ per_triangle: 1, distance: 0.8 }),
+            copies: instanceOnPoints(),
+            ground: nodes.set.meshOutput,
+            stones: instancesOutput(1),
+        },
+        links: [
+            ['at.value', 'noise.p'],
+            ['noise.value', 'lift.height'],
+            ['grid.mesh', 'lift.mesh'],
+            ['lift.mesh', 'normals.mesh'],
+            ['normals.mesh', 'ground.mesh'],
+            ['n.value', 'ny.v'],
+            ['ny.y', 'steep.a'],
+            ['flat.value', 'steep.b'],
+            ['normals.mesh', 'scatter.mesh'],
+            ['steep.value', 'scatter.density'],
+            ['scatter.points', 'copies.points'],
+            ['copies.instances', 'stones.instances'],
+        ],
+    });
+    const paint = new NodeGraph({
+        nodes: {
+            s: nodes.input.surfaceSample(),
+            y: nodes.math.split3,
+            c: nodes.color.ramp4.with({
+                stop0: [0.2, 0.4, 0.1, -1],
+                stop1: [0.5, 0.4, 0.2, 0],
+                stop2: [0.5, 0.5, 0.5, 1],
+                stop3: [1, 1, 1, 2],
+            }),
+            out: nodes.output.surfaceParams,
+        },
+        links: [
+            ['s.world_position', 'y.v'],
+            ['y.y', 'c.t'],
+            ['c.color', 'out.base_color'],
+        ],
+        output: 'out.value',
+    });
+    const entity = app.world.insert(
+        new SetGraph({ graph: relief })
+            .add(new GraphGeometry({ vertexCapacity: 129 * 129, indexCapacity: 2 * 128 * 128 * 3 }))
+            .add(new GraphInstances([rocks]))
+            .add(new StandardMaterial({ roughness: 0.9 }))
+            .add(new MaterialFunction({ graph: paint }))
+            .add(owner),
+    );
+    app.world.insert(
+        new SphereGeometry({ radius: 0.25 })
+            .add(new StandardMaterial())
+            .add(new Transform())
+            .add(rocks),
+    );
+    return { rocks, entity };
+}
+// </exemplo>
+
+async function caseTerrain(): Promise<void> {
+    log('caso terreno');
+    const app = await createApp(true, false, { eye: [0, 18, 30], target: [0, 0, 0] });
+    const { rocks } = terrainExample(app);
+    await settle(app, 900);
+    for (let k = 0; k < 30; k++) app.step(1 / 60);
+    const image = capture(app.canvas);
+    // As pedras: as cópias vivas (escala não nula) no pool das matrizes de mundo da faixa.
+    const bytes = await readPool(app, 'WorldTransform');
+    const all = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+    const stride = Transform.worldSchema.stride / 4;
+    const range = app.resources.poolRangeOfResource(rocks, 'world')!;
+    let live = 0;
+    for (let k = 0; k < range.count; k++) {
+        const o = (range.first + k) * stride;
+        if (all[o]! ** 2 + all[o + 1]! ** 2 + all[o + 2]! ** 2 > 0) live++;
+    }
+    let green = 0;
+    let white = 0;
+    for (let i = 0; i < image.width * image.height; i++) {
+        const r = image.data[i * 4]!;
+        const g = image.data[i * 4 + 1]!;
+        const b = image.data[i * 4 + 2]!;
+        if (g > r + 8 && g > b + 8) green++;
+        if (Math.min(r, g, b) > 120 && Math.max(r, g, b) - Math.min(r, g, b) < 25) white++;
+    }
+    log(
+        `  terreno: ${live} pedras vivas; ${green} pixels verdes (baixo), ${white} cinza-claros (alto)`,
+    );
+    check(
+        live > 50 && live < range.count,
+        `terreno: pedras nas encostas (${live} de ${range.count} posições)`,
+    );
+    check(
+        green > 500 && white > 100,
+        `terreno: a cor muda com a altura (${green} verdes, ${white} claros)`,
+    );
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -3001,6 +3118,7 @@ const CASES: Record<string, () => Promise<void>> = {
     imagem: caseImage,
     consulta: caseQuery,
     custo: caseCost,
+    terreno: caseTerrain,
 };
 
 async function main(): Promise<void> {

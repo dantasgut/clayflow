@@ -86,6 +86,9 @@ export class SpatialQueryFlow extends Flow<SpatialQuerySlots, 'idle'> {
     readonly type = 'SpatialQueryFlow';
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
+        // O personagem publica a posição no `Transform`; o grafo de geometria escreve a intenção das cópias no mesmo pool antes
+        // (spec 049).
+        use.pool(Transform.schema.name, { access: 'readWrite', after: ['GraphFlow', 'LCPFlow'] }),
         // O personagem empurra os corpos e pesa no chão de corpo (C16): a reação nos corpos rígidos (P7).
         use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
     ];
