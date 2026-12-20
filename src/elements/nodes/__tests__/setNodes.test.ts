@@ -95,6 +95,7 @@ function context(
         targetPool: () => undefined,
         resources: [],
         poolRange: () => undefined,
+        track: () => undefined,
     };
 }
 

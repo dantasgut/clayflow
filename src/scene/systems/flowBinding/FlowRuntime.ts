@@ -308,6 +308,7 @@ export class FlowRuntime {
                             shader: spec.shader,
                             entryPoints: [spec.entryPoint],
                             ...(spec.constants === undefined ? {} : { constants: spec.constants }),
+                            ...(spec.preferAsync === true ? { preferAsync: true } : {}),
                         },
                         false,
                     );

@@ -96,6 +96,8 @@ interface Running {
     recorded: boolean;
     /** A leitura das contagens (capacidade excedida) está pedida ou em espera. */
     checking: boolean;
+    /** Quem compila em segundo plano nesta execução (os kernels dos nós). */
+    tracked: { ready(): boolean }[];
     /** O último excesso avisado (`chave:pedido;…`): o mesmo excesso não avisa de novo. */
     warned: string;
 }
@@ -105,6 +107,11 @@ interface Running {
  * excedida é diagnóstico, e a leitura de volta custa uma cópia pequena.
  */
 export const GRAPH_CAPACITY_CHECK_FRAMES = 300;
+
+/** Todos os programas desta execução do grafo estão compilados (a compilação é em segundo plano). */
+function isCompiled(r: Running): boolean {
+    return r.tracked.every((t) => t.ready());
+}
 
 /**
  * Grafo de nós de conjunto compilado num Flow (spec 031, R10, FR-017–FR-020): para cada entidade com `SetGraph`, o
@@ -208,7 +215,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                             if (
                                 r.target?.getDescriptors().some((d) => d.id === 'vertices') === true
                             )
-                                c.produced(r.target, 'vertices', r.stale);
+                                c.produced(r.target, 'vertices', r.stale && isCompiled(r));
                         }
                     },
                 },
@@ -278,7 +285,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     /** Grafos desatualizados: grava os nós em ordem topológica. */
     dispatch(frame: Frame, _bound: BoundFlow<GraphFlowSlots>): void {
         for (const r of this.running.values()) {
-            if (!r.stale) continue;
+            // Editada a estrutura, o resultado anterior segue valendo até compilarem os programas novos (spec 049).
+            if (!r.stale || !isCompiled(r)) continue;
             for (const instance of r.instances) instance.record(frame);
             r.recorded = true;
         }
@@ -475,6 +483,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             stale: true,
             recorded: false,
             checking: false,
+            tracked: [],
             warned: '',
         };
         this.writeInputs(r);
@@ -512,6 +521,9 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             work: this.work,
             id: `${disc}:${nodeId}`,
             counts: r.counts,
+            track: (part) => {
+                r.tracked.push(part);
+            },
             input: (port, set) =>
                 setBuffer(node.inputs.get(`${port}.${set}`), `de entrada '${port}.${set}'`),
             output: (port, set) =>

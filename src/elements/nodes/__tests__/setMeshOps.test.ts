@@ -172,6 +172,7 @@ function context(h: ReturnType<typeof workHarness>, layout: AttributeLayout): Se
         targetPool: () => undefined,
         resources: [],
         poolRange: () => undefined,
+        track: () => undefined,
     };
 }
 

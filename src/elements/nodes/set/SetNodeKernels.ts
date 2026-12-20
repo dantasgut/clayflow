@@ -44,6 +44,14 @@ export class SetNodeKernels implements WorkPart {
     ) {
         ctx.work.work.use(this);
         this.params = this.uniform('params', schema);
+        ctx.track(this);
+    }
+
+    /** Todos os kernels desta instância compilaram (a compilação é em segundo plano). */
+    ready(): boolean {
+        for (const id of this.kernels.values())
+            if (this.ctx.work.work.pipelines.compute(id) === undefined) return false;
+        return true;
     }
 
     descriptors(): readonly GPUDescriptor[] {
@@ -121,6 +129,7 @@ export class SetNodeKernels implements WorkPart {
                 shader,
                 entryPoint: entry,
                 bindings: new Map(bindings),
+                preferAsync: true,
             }),
         );
     }

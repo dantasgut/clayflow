@@ -117,6 +117,11 @@ export interface SetNodeContext {
     /** Os atributos do grafo, por domínio (spec 049). */
     readonly layout: AttributeLayout;
     /**
+     * Registra quem compila em segundo plano nesta instância (spec 049): o grafo só grava depois que todos estão
+     * prontos, e até lá o resultado anterior segue valendo.
+     */
+    track(part: { ready(): boolean }): void;
+    /**
      * O buffer de atributos do domínio `domain` da geometria na porta `port` (de entrada ou de saída), ou `undefined`
      * sem atributos nesse domínio no grafo (ou sem o domínio no tipo da porta). Um registro por elemento, com a
      * contagem do conjunto do domínio.

@@ -344,3 +344,13 @@ direita mais vermelhas que as da esquerda (833 260 contra 636 451 de vermelho so
 metades se igualam (794 825 e 794 658). Os casos `instancias`, `instanciadas`, `sombras`, `funcao`, `material`,
 `nodeGraphs` (a) e `rayScene` `copies` seguem passando (o `funcao` varia de 0,2 a 1,2 % entre rodadas, dentro do limite;
 a primeira rodada depois de editar um shader é a fria). 3 137 testes.
+
+## 2026-12-20 — Fase F fechada (T047, T048)
+
+Os programas dos nós do grafo compilam em segundo plano (`WorkKernel.preferAsync`; `SetNodeKernels.ready`; o `GraphFlow`
+só grava a execução quando todos estão prontos, e a geometria do alvo segue com o resultado anterior). Casos em
+`geometryGraph`: `edicao` (a estrutura trocada: nenhum quadro com a malha quebrada; o valor editado a cada quadro aparece
+no quadro seguinte e nenhum quadro passa do dobro do mediano), `milhao` (1 000 000 pontos, ruído, inclinação como atributo
+e normais: 1,28 ms de GPU contra o limite de 4,17), `parado` (razão 1,001 do desenho da malha pronta; nenhum passe do
+grafo em 120 quadros), `espelho` (silhueta no espelho contra a vista da câmera refletida: 1 pixel de diferença em 362);
+SC-006 apertado em `meshCollider` `grafo` (28,00 cm, tolerância de 2 mm). Testes: 3 137.

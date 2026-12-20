@@ -103,8 +103,8 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [x] T044 [US5] A `GraphGeometry` como colisor de malha, refeito quando o grafo anuncia a gravação, em `src/elements/physics/`
 - [x] T045 [US5] As consultas espaciais contra a malha de grafo
 - [x] T046 [US5] A capacidade excedida: o registro da contagem pedida, lido com atraso, e o aviso ao autor
-- [ ] T047 [US5] A compilação em segundo plano na edição da estrutura, com o resultado anterior valendo
-- [ ] T048 [US5] Casos `parado`, `edicao`, `colisao`, `espelho` e `milhao` (SC-002, SC-004 a SC-007) em `src/__smokes__/geometryGraph.ts`
+- [x] T047 [US5] A compilação em segundo plano na edição da estrutura, com o resultado anterior valendo
+- [x] T048 [US5] Casos `parado`, `edicao`, `colisao`, `espelho` e `milhao` (SC-002, SC-004 a SC-007) em `src/__smokes__/geometryGraph.ts`
 - [ ] T049 Ponto de controle da fase F
 
 ## Fase G — Ler outra geometria (US6)
