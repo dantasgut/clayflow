@@ -65,7 +65,7 @@ function check(ok: boolean, message: string): void {
     else failures.push(message);
 }
 
-async function createApp(): Promise<Application> {
+async function createApp(shadow = false): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 128;
@@ -85,7 +85,13 @@ async function createApp(): Promise<Application> {
             }),
         ),
     );
-    app.world.insert(new DirectionalLight({ direction: [-0.3, -1, -0.4, 0], intensity: 1 }));
+    app.world.insert(
+        new DirectionalLight({
+            direction: [-0.3, -1, -0.4, 0],
+            intensity: 1,
+            ...(shadow ? { castShadow: true } : {}),
+        }),
+    );
     return app;
 }
 
@@ -1390,15 +1396,24 @@ async function caseInstancedCopies(): Promise<void> {
     app.dispose();
 }
 
-async function caseDrawnInstances(): Promise<void> {
-    log('caso instanciadas');
+async function caseDrawnInstances(shadow = false): Promise<void> {
+    log(shadow ? 'caso sombras' : 'caso instanciadas');
     // As mesmas 36 cópias de uma caixa pequena, desenhadas de duas formas: como instâncias de verdade (a faixa da peça
     // no desenho comum) e como malha (`set.realizeCopies`). As imagens têm de conferir.
     const N = 6;
-    const SIZE: [number, number, number] = [0.12, 0.08, 0.12];
+    // Com sombra, as caixas são mais altas: a sombra no chão tem de ser bem visível.
+    const SIZE: [number, number, number] = shadow ? [0.12, 0.3, 0.12] : [0.12, 0.08, 0.12];
     const albedo = [0.8, 0.5, 0.3, 1];
-    const drawn = async (instanced: boolean): Promise<ImageData> => {
-        const app = await createApp();
+    const drawn = async (instanced: boolean, lit = shadow): Promise<ImageData> => {
+        const app = await createApp(lit);
+        if (shadow) {
+            // O chão que recebe as sombras das cópias.
+            app.world.insert(
+                new BoxGeometry({ size: [3, 0.05, 3] })
+                    .add(new StandardMaterial({ albedo: [0.6, 0.6, 0.6, 1] }))
+                    .add(new Transform({ position: [0, -0.08, 0, 1] })),
+            );
+        }
         if (instanced) {
             insertInstanced(app, N, SIZE, new Transform(), albedo, false);
         } else {
@@ -1428,13 +1443,16 @@ async function caseDrawnInstances(): Promise<void> {
             );
         }
         await settle(app, 600);
-        for (let k = 0; k < 30; k++) app.step(1 / 60);
+        for (let k = 0; k < (shadow ? 120 : 30); k++) app.step(1 / 60);
         const image = capture(app.canvas);
         app.dispose();
         return image;
     };
     const got = await drawn(true);
     const want = await drawn(false);
+    // O controle: as mesmas instâncias com o sol sem sombra — as sombras delas têm de fazer diferença na imagem.
+    const without = shadow ? await drawn(true, false) : undefined;
+    const withoutMesh = shadow ? await drawn(false, false) : undefined;
     let sum = 0;
     let far = 0;
     let lit = 0;
@@ -1459,7 +1477,10 @@ async function caseDrawnInstances(): Promise<void> {
     log(
         `  instanciadas: diferença média ${(mean * 100).toFixed(3)} % do fundo de escala; ${(farShare * 100).toFixed(2)} % dos pixels acima de 16; ${lit} pixels de cópias na referência`,
     );
-    check(lit > 200, `instanciadas: as cópias aparecem na referência (${lit} pixels)`);
+    check(
+        lit > 200,
+        `${shadow ? 'sombras' : 'instanciadas'}: as cópias aparecem na referência (${lit} pixels)`,
+    );
     check(
         mean <= 0.01,
         `instanciadas: a imagem confere com a das cópias como malha (${(mean * 100).toFixed(3)} % ≤ 1 %)`,
@@ -1468,6 +1489,22 @@ async function caseDrawnInstances(): Promise<void> {
         farShare <= 0.02,
         `instanciadas: ${(farShare * 100).toFixed(2)} % dos pixels diferem mais que 16 de 255 (≤ 2 %)`,
     );
+    if (without !== undefined && withoutMesh !== undefined) {
+        let shaded = 0;
+        for (let k = 0; k < width * height * 4; k += 4)
+            if (Math.abs(got.data[k]! - without.data[k]!) > 16) shaded++;
+        let meshShaded = 0;
+        for (let k = 0; k < width * height * 4; k += 4)
+            if (Math.abs(want.data[k]! - withoutMesh.data[k]!) > 16) meshShaded++;
+        log(
+            `  sombras: ${shaded} pixels das instâncias e ${meshShaded} da malha diferem do sol sem sombra`,
+        );
+        check(meshShaded > 150, `sombras: a referência tem sombra visível (${meshShaded} pixels)`);
+        check(
+            shaded >= 0.9 * meshShaded,
+            `sombras: as instâncias projetam como a malha (${shaded} de ${meshShaded} pixels de sombra)`,
+        );
+    }
 }
 
 const CASES: Record<string, () => Promise<void>> = {
@@ -1480,7 +1517,8 @@ const CASES: Record<string, () => Promise<void>> = {
     material: caseMaterial,
     capacidade: caseCapacity,
     instancias: caseInstancedCopies,
-    instanciadas: caseDrawnInstances,
+    instanciadas: () => caseDrawnInstances(false),
+    sombras: () => caseDrawnInstances(true),
 };
 
 async function main(): Promise<void> {

@@ -224,6 +224,11 @@ fn sp_view_group(base: u32, v: u32) -> u32 {
 
 // ---- 3. os retângulos das instâncias ----
 
+// A matriz sem extensão (escala zero nos três eixos): a instância nula.
+fn sp_null_world(w: mat4x4f) -> bool {
+    return dot(w[0].xyz, w[0].xyz) + dot(w[1].xyz, w[1].xyz) + dot(w[2].xyz, w[2].xyz) == 0.0;
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn sp_instances_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let vj = sp_split(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, sp.instanceCount);
@@ -239,7 +244,9 @@ fn sp_instances_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         let b = sp.boundsBase + group * 6u;
         let lo = vec3f(sp_f(b), sp_f(b + 1u), sp_f(b + 2u));
         let hi = vec3f(sp_f(b + 3u), sp_f(b + 4u), sp_f(b + 5u));
-        if (all(lo <= hi)) { rect = sp_box_rect(m, sp_world(instances[j].world, m), lo, hi); }
+        // A instância de escala zero (as que sobram da faixa de cópias, spec 049) não projeta nada.
+        let world = sp_world(instances[j].world, m);
+        if (all(lo <= hi) && !sp_null_world(world)) { rect = sp_box_rect(m, world, lo, hi); }
     }
     sp_cast(v, rect);
     let r = sp_vb(v) + sp.rectsBase + j * 4u;

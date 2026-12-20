@@ -46,6 +46,7 @@ import {
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { World } from '../../scene/world/World';
 import { Geometry } from '../../elements/geometry/Geometry';
+import { InstanceRange } from '../../elements/geometry/InstanceRange';
 import {
     geometryViewDescriptor,
     type GeometryViewPart,
@@ -469,7 +470,11 @@ export function shadowGroupKey(entry: EntityEntry, world: World): string {
     // Os vértices como sprites que projetam: o raio na chave (as instâncias de um grupo dividem o raio).
     if (casts && material instanceof PointSpriteMaterial)
         return `${SPRITE_SHADOW}${material.data.radius}|${geometry}|${faces}`;
-    return `${casts ? '' : NO_SHADOW}${geometry}|${faces}`;
+    // Uma entidade com faixa de instâncias (spec 049) tem grupo próprio: as posições do grupo são só dela.
+    const range = entry.resources.some((r) => r instanceof InstanceRange)
+        ? `|range:${entry.entityId}`
+        : '';
+    return `${casts ? '' : NO_SHADOW}${geometry}|${faces}${range}`;
 }
 
 function slotsOf(world: World, work: ShadowWork): ShadowSlots {
@@ -485,6 +490,7 @@ function slotsOf(world: World, work: ShadowWork): ShadowSlots {
                 schema: ShadowInstanceSchema,
                 key: (entry) => shadowGroupKey(entry, world),
                 instance: [Transform, 'world'],
+                range: [InstanceRange, 'world'],
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
