@@ -105,7 +105,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [x] T046 [US5] A capacidade excedida: o registro da contagem pedida, lido com atraso, e o aviso ao autor
 - [x] T047 [US5] A compilação em segundo plano na edição da estrutura, com o resultado anterior valendo
 - [x] T048 [US5] Casos `parado`, `edicao`, `colisao`, `espelho` e `milhao` (SC-002, SC-004 a SC-007) em `src/__smokes__/geometryGraph.ts`
-- [ ] T049 Ponto de controle da fase F
+- [x] T049 Ponto de controle da fase F
 
 ## Fase G — Ler outra geometria (US6)
 
@@ -120,7 +120,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 - [x] T056 [US7] `Subgraph.set` com os tipos novos (atributos, campos, cópias) em `src/scene/graph/Subgraph.ts`
 - [x] T057 [US7] A serialização dos tipos novos em `src/scene/graph/serialize.ts`
-- [ ] T058 [US7] A repetição exata: conferir que todo nó novo é estável; caso `semente` (SC-008), também a 10⁶ m da origem
+- [x] T058 [US7] A repetição exata: conferir que todo nó novo é estável; caso `semente` (SC-008), também a 10⁶ m da origem
 - [ ] T059 Ponto de controle da fase H
 
 ## Fase I — Fechamento

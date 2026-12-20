@@ -500,6 +500,7 @@ async function runGraph(
     graph: NodeGraph,
     vertexCapacity: number,
     triangleCapacity: number,
+    position: [number, number, number] = [0, 0, 0],
 ): Promise<{
     readonly plan: ReturnType<typeof compileSetGraph>;
     count(node: string, set: string): Promise<number>;
@@ -515,7 +516,7 @@ async function runGraph(
         setGraph
             .add(geometry)
             .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
-            .add(new Transform()),
+            .add(new Transform({ position: [...position, 1] })),
     );
     await settle(app, 300);
     for (let k = 0; k < 4; k++) app.step(1 / 60);
@@ -2093,6 +2094,82 @@ async function caseMirror(): Promise<void> {
     );
 }
 
+async function caseSeed(): Promise<void> {
+    log('caso semente');
+    // SC-008: o mesmo grafo com a mesma semente dá o mesmo resultado, bit a bit, em duas execuções e a 10⁶ m da origem
+    // (o grafo trabalha no espaço local da entidade: a posição dela no mundo não entra nas contas).
+    const N = 24;
+    const SEED = 7;
+    const build = (seed: number): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [N, N], size: [4, 4] }),
+                p: graphArgument('position'),
+                h: nodes.noise.fbm3.with({ scale: 1.7, seed, octaves: 3 }),
+                d: nodes.set.displace.with({ scale: 0.4 }),
+                nrm: nodes.set.recomputeNormals,
+                pts: nodes.set.distributeOnMesh.with({ per_triangle: 3, seed }),
+                spaced: nodes.set.distributeSpaced.with({ per_triangle: 3, seed, distance: 0.2 }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['p.value', 'h.p'],
+                ['g.mesh', 'd.mesh'],
+                ['h.value', 'd.height'],
+                ['d.mesh', 'nrm.mesh'],
+                ['nrm.mesh', 'pts.mesh'],
+                ['nrm.mesh', 'spaced.mesh'],
+                ['nrm.mesh', 'out.mesh'],
+            ],
+        });
+    const triangles = 2 * (N - 1) * (N - 1);
+    const read = async (
+        seed: number,
+        position: [number, number, number],
+    ): Promise<Record<string, Uint32Array>> => {
+        const run = await runGraph(build(seed), N * N, triangles, position);
+        const out: Record<string, Uint32Array> = {};
+        for (const key of ['nrm.mesh.vertices', 'pts.points.points', 'spaced.points.points']) {
+            const words = await run.words(key);
+            out[key] = words;
+        }
+        out.pointCount = Uint32Array.of(await run.count('pts', 'points.points'));
+        out.spacedCount = Uint32Array.of(await run.count('spaced', 'points.points'));
+        run.dispose();
+        return out;
+    };
+    const differences = (
+        a: Record<string, Uint32Array>,
+        b: Record<string, Uint32Array>,
+    ): number => {
+        let diff = 0;
+        for (const key of Object.keys(a)) {
+            const x = a[key]!;
+            const y = b[key]!;
+            // Só as posições vivas dos conjuntos de pontos (o resto da capacidade é lixo de alocação).
+            const live =
+                key === 'pts.points.points'
+                    ? a.pointCount![0]! * 6
+                    : key === 'spaced.points.points'
+                      ? a.spacedCount![0]! * 6
+                      : x.length;
+            for (let k = 0; k < Math.min(live, x.length); k++) if (x[k] !== y[k]) diff++;
+        }
+        return diff;
+    };
+    const first = await read(SEED, [0, 0, 0]);
+    const again = await read(SEED, [0, 0, 0]);
+    const far = await read(SEED, [1e6, 0, 0]);
+    const other = await read(SEED + 1, [0, 0, 0]);
+    log(
+        `  ${first.pointCount![0]} pontos e ${first.spacedCount![0]} espaçados; palavras diferentes: segunda execução ${differences(first, again)}, a 10⁶ m ${differences(first, far)}; outra semente ${differences(first, other)}`,
+    );
+    check(first.pointCount![0]! > 50, `semente: pontos distribuídos (${first.pointCount![0]})`);
+    check(differences(first, again) === 0, 'semente: duas execuções iguais, bit a bit');
+    check(differences(first, far) === 0, 'semente: a 10⁶ m da origem, igual, bit a bit');
+    check(differences(first, other) > 0, 'semente: outra semente muda o resultado');
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -2111,6 +2188,7 @@ const CASES: Record<string, () => Promise<void>> = {
     milhao: caseMillion,
     parado: caseParked,
     espelho: caseMirror,
+    semente: caseSeed,
 };
 
 async function main(): Promise<void> {

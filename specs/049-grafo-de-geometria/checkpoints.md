@@ -354,3 +354,10 @@ no quadro seguinte e nenhum quadro passa do dobro do mediano), `milhao` (1 000 0
 e normais: 1,28 ms de GPU contra o limite de 4,17), `parado` (razão 1,001 do desenho da malha pronta; nenhum passe do
 grafo em 120 quadros), `espelho` (silhueta no espelho contra a vista da câmera refletida: 1 pixel de diferença em 362);
 SC-006 apertado em `meshCollider` `grafo` (28,00 cm, tolerância de 2 mm). Testes: 3 137.
+
+## 2026-12-20 — T058: a repetição exata (SC-008)
+
+Caso `semente` em `geometryGraph`: a mesma grade com ruído, normais, `distributeOnMesh` e `distributeSpaced`, mesma
+semente — 0 palavras diferentes entre duas execuções e 0 a 10⁶ m da origem (3 174 pontos e 263 espaçados; os vértices
+e as posições dos pontos), e outra semente muda 22 927 palavras. Nenhum nó novo usa atômico de ordem (a soma das
+normais é em ponto fixo; a compactação é estável).
