@@ -36,6 +36,7 @@ import {
     GraphInstances,
     graphArgument,
     InstanceRange,
+    MeshGeometry,
     instanceOnPoints,
     instancesOutput,
     MaterialFunction,
@@ -65,7 +66,7 @@ function check(ok: boolean, message: string): void {
     else failures.push(message);
 }
 
-async function createApp(shadow = false): Promise<Application> {
+async function createApp(shadow = false, profiling = false): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 128;
@@ -75,6 +76,7 @@ async function createApp(shadow = false): Promise<Application> {
         scene: createScene(),
         autoResize: false,
         captureErrors: true,
+        ...(profiling ? { profiling: 'passes' as const, profilingCapacity: 1024 } : {}),
     });
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
     app.world.insert(
@@ -1639,6 +1641,317 @@ async function caseInstanceAttributes(): Promise<void> {
     );
 }
 
+async function caseEdit(): Promise<void> {
+    log('caso edicao');
+    // A edição da estrutura do grafo (um nó novo): o resultado anterior segue valendo enquanto os programas do grafo novo
+    // compilam em segundo plano, e o novo aparece sem nenhum quadro com a malha quebrada (T047, SC-005).
+    const N = 8;
+    const make = (extra: boolean): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+                h: nodes.math.value.with({ value: 1 }),
+                ...(extra ? { wave: nodes.math.sin } : {}),
+                d: nodes.set.displace.with({ scale: 0.2 }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['g.mesh', 'd.mesh'],
+                ...(extra
+                    ? ([
+                          ['h.value', 'wave.x'],
+                          ['wave.value', 'd.height'],
+                      ] as [string, string][])
+                    : ([['h.value', 'd.height']] as [string, string][])),
+                ['d.mesh', 'out.mesh'],
+            ],
+        });
+    const app = await createApp();
+    const set = new SetGraph({ graph: make(false) });
+    const geometry = new GraphGeometry({
+        vertexCapacity: N * N,
+        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
+    });
+    app.world.insert(
+        set
+            .add(geometry)
+            .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 300);
+    for (let k = 0; k < 4; k++) app.step(1 / 60);
+    const heights = async (): Promise<{ min: number; max: number }> => {
+        const series = app.resources.channelOf(geometry, 'vertices');
+        const target = series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!;
+        const v = await readBuffer(app, target, 'geometry_graph_edit');
+        let min = Infinity;
+        let max = -Infinity;
+        for (let i = 0; i < N * N; i++) {
+            min = Math.min(min, v[i * 8 + 1]!);
+            max = Math.max(max, v[i * 8 + 1]!);
+        }
+        return { min, max };
+    };
+    const before = await heights();
+    check(
+        Math.abs(before.min - 0.2) < 1e-5 && Math.abs(before.max - 0.2) < 1e-5,
+        `edicao: antes, o chão a 0,2 (${before.min}, ${before.max})`,
+    );
+    // O tempo do quadro antes e depois da edição (a compilação não pode parar o quadro).
+    const timeFrame = (): number => {
+        const t0 = performance.now();
+        app.step(1 / 60);
+        return performance.now() - t0;
+    };
+    let calm = 0;
+    for (let k = 0; k < 20; k++) calm = Math.max(calm, timeFrame());
+    set.setGraph(make(true));
+    let longest = 0;
+    // O grafo novo (a regra com seno: um programa novo a compilar) desloca por 0,2 · sen 1.
+    const fresh = 0.2 * Math.sin(1);
+    let broken = 0;
+    let appeared = -1;
+    for (let frame = 0; frame < 120; frame++) {
+        longest = Math.max(longest, timeFrame());
+        const h = await heights();
+        const old = Math.abs(h.min - 0.2) < 1e-5 && Math.abs(h.max - 0.2) < 1e-5;
+        const isFresh = Math.abs(h.min - fresh) < 1e-5 && Math.abs(h.max - fresh) < 1e-5;
+        if (!old && !isFresh) broken++;
+        if (isFresh && appeared < 0) appeared = frame;
+        if (frame % 10 === 9) await new Promise((r) => setTimeout(r, 0));
+    }
+    log(
+        `  edição: o resultado novo apareceu no quadro ${appeared}; ${broken} quadros com a malha quebrada`,
+    );
+    log(
+        `  quadro mais longo depois da edição ${longest.toFixed(1)} ms (antes, ${calm.toFixed(1)} ms)`,
+    );
+    log(
+        `  quadro mais longo depois da edição ${longest.toFixed(1)} ms (antes, ${calm.toFixed(1)} ms)`,
+    );
+    check(appeared >= 0, 'edicao: o resultado do grafo novo aparece');
+    check(broken === 0, `edicao: nenhum quadro com a malha quebrada (${broken})`);
+    // A edição de um valor (SC-005): aparece no quadro seguinte, e nenhum quadro passa do dobro do mediano.
+    const times: number[] = [];
+    let wrong = 0;
+    for (let frame = 0; frame < 60; frame++) {
+        const scale = 0.1 + 0.01 * (frame % 20);
+        set.values.d_scale = scale;
+        times.push(timeFrame());
+        const h = await heights();
+        // O grafo novo desloca por escala · sen 1 (a regra com seno).
+        if (Math.abs(h.max - scale * Math.sin(1)) > 1e-5) wrong++;
+        if (frame % 10 === 9) await new Promise((r) => setTimeout(r, 0));
+    }
+    const sorted = [...times].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)]!;
+    const worstTime = sorted[sorted.length - 1]!;
+    log(
+        `  valor editado a cada quadro: ${wrong} quadros sem o valor novo; mediana ${median.toFixed(2)} ms, o mais longo ${worstTime.toFixed(2)} ms`,
+    );
+    check(wrong === 0, `edicao: o valor editado aparece no quadro seguinte (${wrong} falhas)`);
+    check(
+        worstTime <= 2 * median + 0.5,
+        `edicao: nenhum quadro passa do dobro do mediano (${worstTime.toFixed(2)} contra ${median.toFixed(2)} ms; folga de 0,5 ms de relógio)`,
+    );
+    app.dispose();
+}
+
+async function caseMillion(): Promise<void> {
+    log('caso milhao');
+    // SC-002: um milhão de pontos deslocados por ruído, com a inclinação guardada como atributo e as normais
+    // recalculadas, em no máximo um quarto do quadro de 60 Hz (4,17 ms), medido na GPU a cada execução do grafo.
+    const side = 1000;
+    const app = await createApp(false, true);
+    const channels = attributeChannels([{ name: 'slope', type: 'f32' }]);
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [side, side], size: [8, 8] }),
+            p: graphArgument('position'),
+            h: nodes.noise.fbm3.with({ scale: 1.5, seed: 3, octaves: 4 }),
+            d: nodes.set.displace.with({ scale: 0.5 }),
+            n: nodes.set.recomputeNormals,
+            nn: graphArgument('normal'),
+            split: nodes.math.split3,
+            one: nodes.math.value.with({ value: 1 }),
+            tilt: nodes.math.sub,
+            slope: storeAttribute('slope', 'f32'),
+            out: meshOutputWith(channels),
+        },
+        links: [
+            ['p.value', 'h.p'],
+            ['g.mesh', 'd.mesh'],
+            ['h.value', 'd.height'],
+            ['d.mesh', 'n.mesh'],
+            ['nn.value', 'split.v'],
+            ['one.value', 'tilt.a'],
+            ['split.y', 'tilt.b'],
+            ['tilt.value', 'slope.value'],
+            ['n.mesh', 'slope.mesh'],
+            ['slope.mesh', 'out.mesh'],
+        ],
+    });
+    const set = new SetGraph({ graph });
+    const geometry = new GraphGeometry({
+        vertexCapacity: side * side,
+        indexCapacity: 2 * (side - 1) * (side - 1) * 3,
+        attributes: channels,
+    });
+    app.world.insert(
+        set
+            .add(geometry)
+            .add(new StandardMaterial({ albedo: [0.6, 0.6, 0.5, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 600);
+    // A cada quadro um valor novo: o grafo roda inteiro a cada quadro, e o tempo dele sai do perfil por estágio.
+    const samples: number[] = [];
+    const names = new Set<string>();
+    const off = app.events.on('frameComplete', (e) => {
+        const stages = e.stats.stagesNs;
+        if (stages === undefined) return;
+        let graphNs = 0;
+        for (const [name, ns] of Object.entries(stages)) {
+            names.add(name);
+            if (name.startsWith('GraphFlow') || name.startsWith('set.')) graphNs += ns;
+        }
+        samples.push(graphNs / 1e6);
+    });
+    for (let k = 0; k < 40; k++) {
+        set.values.d_scale = 0.5 + 0.001 * k;
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    off();
+    const warm = samples.slice(10).sort((a, b) => a - b);
+    const median = warm[Math.floor(warm.length / 2)] ?? 0;
+    log(`  estágios medidos: ${[...names].join(', ')}`);
+    log(
+        `  o grafo de ${side * side} pontos: mediana ${median.toFixed(3)} ms na GPU por execução (limite 4,17 ms = um quarto do quadro de 60 Hz)`,
+    );
+    check(
+        warm.length > 10 && median > 0,
+        `milhao: o tempo do grafo foi medido (${warm.length} amostras)`,
+    );
+    check(median <= 16.667 / 4, `milhao: o grafo custa ${median.toFixed(3)} ms (≤ 4,17)`);
+    app.dispose();
+}
+
+async function caseParked(): Promise<void> {
+    log('caso parado');
+    // SC-004: com o grafo parado, a cena custa o mesmo tempo de quadro (dentro de 2 %) que a mesma cena com a malha
+    // pronta, e nenhum passe do grafo roda por quadro. A malha pronta é a que o grafo escreveu, lida de volta uma vez.
+    const side = 300;
+    const frames = 120;
+    const median = (xs: number[]): number =>
+        [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+    const run = async (app: Application): Promise<{ forward: number; graphPasses: number }> => {
+        const forward: number[] = [];
+        let graphPasses = 0;
+        const off = app.events.on('frameComplete', (e) => {
+            const stages = e.stats.stagesNs;
+            if (stages === undefined) return;
+            let ns = 0;
+            for (const [name, v] of Object.entries(stages)) {
+                if (name.startsWith('ForwardFlow')) ns += v;
+                if (name.startsWith('set.')) graphPasses++;
+            }
+            forward.push(ns / 1e6);
+        });
+        for (let k = 0; k < frames + 6; k++) {
+            app.step(1 / 60);
+            await new Promise((r) => setTimeout(r, 0));
+        }
+        off();
+        return { forward: median(forward.slice(6)), graphPasses };
+    };
+    // A cena com o grafo parado.
+    const appA = await createApp(false, true);
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [side, side], size: [4, 4] }),
+            p: graphArgument('position'),
+            h: nodes.noise.fbm3.with({ scale: 1.5, seed: 3, octaves: 3 }),
+            d: nodes.set.displace.with({ scale: 0.4 }),
+            n: nodes.set.recomputeNormals,
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['p.value', 'h.p'],
+            ['g.mesh', 'd.mesh'],
+            ['h.value', 'd.height'],
+            ['d.mesh', 'n.mesh'],
+            ['n.mesh', 'out.mesh'],
+        ],
+    });
+    const geometry = new GraphGeometry({
+        vertexCapacity: side * side,
+        indexCapacity: 2 * (side - 1) * (side - 1) * 3,
+    });
+    appA.world.insert(
+        new SetGraph({ graph })
+            .add(geometry)
+            .add(new StandardMaterial({ albedo: [0.6, 0.6, 0.5, 1] }))
+            .add(new Transform()),
+    );
+    await settle(appA, 600);
+    for (let k = 0; k < 4; k++) appA.step(1 / 60);
+    // A malha escrita pelo grafo, lida de volta uma vez (só para montar a cena de comparação).
+    const series = appA.resources.channelOf(geometry, 'vertices');
+    const vertices = await readBuffer(
+        appA,
+        series?.buffer(0) ?? appA.resources.bufferOf(geometry, 'vertices')!,
+        'geometry_graph_parked_v',
+    );
+    const indexBytes = await readBuffer(
+        appA,
+        appA.resources.bufferOf(geometry, 'indices')!,
+        'geometry_graph_parked_i',
+    );
+    const count = side * side;
+    const positions = new Float32Array(count * 3);
+    const normals = new Float32Array(count * 3);
+    const uvs = new Float32Array(count * 2);
+    for (let i = 0; i < count; i++) {
+        positions.set([vertices[i * 8]!, vertices[i * 8 + 1]!, vertices[i * 8 + 2]!], i * 3);
+        normals.set([vertices[i * 8 + 3]!, vertices[i * 8 + 4]!, vertices[i * 8 + 5]!], i * 3);
+        uvs.set([vertices[i * 8 + 6]!, vertices[i * 8 + 7]!], i * 2);
+    }
+    const indices = new Uint32Array(
+        indexBytes.buffer,
+        indexBytes.byteOffset,
+        2 * (side - 1) * (side - 1) * 3,
+    );
+    const parked = await run(appA);
+    appA.dispose();
+    // A mesma cena com a malha pronta, duas vezes (a segunda dá o ruído da medida).
+    const ready: number[] = [];
+    for (let k = 0; k < 2; k++) {
+        const app = await createApp(false, true);
+        app.world.insert(
+            new MeshGeometry({ positions, indices: Array.from(indices), normals, uvs })
+                .add(new StandardMaterial({ albedo: [0.6, 0.6, 0.5, 1] }))
+                .add(new Transform()),
+        );
+        await settle(app, 600);
+        ready.push((await run(app)).forward);
+        app.dispose();
+    }
+    const ratio = parked.forward / ready[0]!;
+    const noise = Math.abs(ready[0]! / ready[1]! - 1);
+    log(
+        `  parado: o desenho custa ${parked.forward.toFixed(3)} ms com o grafo e ${ready[0]!.toFixed(3)} ms com a malha pronta (razão ${ratio.toFixed(3)}; ruído da medida ${(noise * 100).toFixed(1)} %); passes do grafo em ${frames} quadros: ${parked.graphPasses}`,
+    );
+    check(
+        parked.graphPasses === 0,
+        `parado: nenhum passe do grafo por quadro (${parked.graphPasses})`,
+    );
+    check(
+        ratio <= 1.02 + noise,
+        `parado: o desenho com o grafo parado custa ${ratio.toFixed(3)} vezes o da malha pronta (≤ 1,02 mais o ruído de ${(noise * 100).toFixed(1)} %)`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -1653,6 +1966,9 @@ const CASES: Record<string, () => Promise<void>> = {
     sombras: () => caseDrawnInstances(true),
     funcao: () => caseDrawnInstances(false, true),
     atributosCopia: caseInstanceAttributes,
+    edicao: caseEdit,
+    milhao: caseMillion,
+    parado: caseParked,
 };
 
 async function main(): Promise<void> {
