@@ -58,6 +58,7 @@ export {
     meshToPoints,
     instanceOnPoints,
     meshOutputWith,
+    instancesOutput,
     INSTANCES,
     SetInstanceSchema,
     type CarriedAttribute,

@@ -125,10 +125,19 @@ export class SetNodeKernels implements WorkPart {
         );
     }
 
-    /** Despacho pelo argumento indireto do registro `slot` dos contadores do grafo (contagem lida no kernel). */
-    indirect(frame: Frame, label: string, name: string, slot: number): void {
+    /**
+     * Despacho pelo argumento indireto do registro `slot` dos contadores do grafo (contagem lida no kernel), ou de
+     * outros registros `counts` (o do alvo das cópias).
+     */
+    indirect(
+        frame: Frame,
+        label: string,
+        name: string,
+        slot: number,
+        counts: IndirectBufferSpec = this.ctx.counts,
+    ): void {
         this.run(frame, label, name, (pass) =>
-            pass.dispatch.workgroupsIndirect(this.ctx.counts, setDispatchOffset(slot)),
+            pass.dispatch.workgroupsIndirect(counts, setDispatchOffset(slot)),
         );
     }
 

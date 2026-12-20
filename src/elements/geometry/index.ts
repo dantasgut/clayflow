@@ -18,6 +18,7 @@ export type { ParametricFunction } from './ParametricGeometry';
 export { ParametricSurfaceGeometry } from './ParametricSurfaceGeometry';
 export { SurfaceGeometry, type SurfaceGeometryData } from './SurfaceGeometry';
 export { GraphGeometry, type GraphGeometryData, type GraphGeometryOptions } from './GraphGeometry';
+export { GraphInstances, InstanceWorldSchema, type GraphInstancesOptions } from './GraphInstances';
 export {
     attributeChannels,
     type AttributeChannel,

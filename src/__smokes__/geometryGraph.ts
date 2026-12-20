@@ -32,8 +32,10 @@ import {
     DirectionalLight,
     GraphFlow,
     GraphGeometry,
+    GraphInstances,
     graphArgument,
     instanceOnPoints,
+    instancesOutput,
     MaterialFunction,
     meshOutputWith,
     meshToPoints,
@@ -1229,6 +1231,145 @@ async function caseCapacity(): Promise<void> {
     check(fits.length === 0, 'capacidade: nenhum aviso quando a malha cabe no alvo');
 }
 
+async function caseInstancedCopies(): Promise<void> {
+    log('caso instancias');
+    // As cópias como instâncias: uma grade de 6 × 6, uma cópia em cada vértice, a peça 1 onde x > 0 e a 0 no resto, com
+    // a escala e o giro por regra. A saída escreve, por peça, as matrizes e o registro de desenho — contra a referência.
+    const N = 6;
+    const CAPACITY = N * N;
+    const app = await createApp();
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+            pts: meshToPoints('vertices'),
+            ip: graphArgument('position'),
+            ixyz: nodes.math.split3,
+            zero: nodes.math.value.with({ value: 0 }),
+            which: nodes.condition.compare.with({ op: compareOps.greater }),
+            one: nodes.math.value.with({ value: 1 }),
+            wide: nodes.math.add,
+            size: nodes.math.combine3,
+            turn: nodes.math.combine3,
+            rocks: instanceOnPoints(),
+            out: instancesOutput([36, 36]),
+            keep: nodes.set.meshOutput,
+        },
+        links: [
+            ['g.mesh', 'pts.mesh'],
+            ['pts.points', 'rocks.points'],
+            ['ip.value', 'ixyz.v'],
+            ['ixyz.x', 'which.a'],
+            ['zero.value', 'which.b'],
+            ['which.value', 'rocks.piece'],
+            ['ixyz.z', 'wide.a'],
+            ['one.value', 'wide.b'],
+            ['wide.value', 'size.x'],
+            ['one.value', 'size.y'],
+            ['one.value', 'size.z'],
+            ['size.value', 'rocks.scale'],
+            ['zero.value', 'turn.x'],
+            ['ixyz.x', 'turn.y'],
+            ['zero.value', 'turn.z'],
+            ['turn.value', 'rocks.rotation'],
+            ['rocks.instances', 'out.instances'],
+            ['g.mesh', 'keep.mesh'],
+        ],
+    });
+    const geometry = new GraphGeometry({
+        vertexCapacity: N * N,
+        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
+    });
+    const instances = new GraphInstances({ capacity: CAPACITY, pieces: 2 });
+    app.world.insert(
+        new SetGraph({ graph })
+            .add(geometry)
+            .add(instances)
+            .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 300);
+    for (let k = 0; k < 4; k++) app.step(1 / 60);
+    const worlds = await readBuffer(
+        app,
+        app.resources.bufferOf(instances, 'worlds')! as never,
+        'graph_instances_worlds',
+    );
+    const draw = await readBuffer(
+        app,
+        app.resources.bufferOf(instances, 'draw')! as never,
+        'graph_instances_draw',
+    );
+    const drawWords = new Uint32Array(draw.buffer, draw.byteOffset, draw.length);
+    // O grid tem os pontos do plano y = 0 com normal +y: sem alinhar (align = 1 alinha +y a +y: nada muda).
+    const grid = reference.grid(N, N, 2, 2);
+    const pts = reference.meshToPoints(grid, 'vertices').points;
+    const expected = reference.instanceOnPoints(pts, {
+        piece: (e) => (e.position[0] > 0 ? 1 : 0),
+        scale: (e) => [e.position[2] + 1, 1, 1],
+        rotation: (e) => [0, e.position[0], 0],
+    });
+    const total = expected.length / 12;
+    const stride = 16 + 12; // mat4x4f (16 f32) + mat3x3f (3 colunas de vec4: 12 f32) = 28 f32
+    // SetCount: count (word 0) e instance_count em word 5 (byte 16 + 4).
+    const sc = drawWords.length / 2;
+    const counts = [0, 1].map((p) => drawWords[p * sc]!);
+    const instanceCounts = [0, 1].map((p) => drawWords[p * sc + 5]!);
+    const want = [0, 1].map(
+        (p) =>
+            Array.from({ length: total }, (_, k) => expected[k * 12 + 3]).filter((x) => x === p)
+                .length,
+    );
+    log(
+        `  cópias por peça: ${counts.join(', ')} (referência ${want.join(', ')}); instance_count ${instanceCounts.join(', ')}`,
+    );
+    check(
+        counts[0] === want[0] && counts[1] === want[1],
+        'instâncias: a quantidade por peça confere',
+    );
+    check(
+        instanceCounts[0] === want[0] && instanceCounts[1] === want[1],
+        'instâncias: o registro de desenho leva a quantidade de instâncias de cada peça',
+    );
+    // Cada matriz contra T·R·S da referência.
+    let worst = 0;
+    const seen = [0, 0];
+    for (let k = 0; k < total; k++) {
+        const piece = expected[k * 12 + 3]!;
+        const slot = piece * CAPACITY + seen[piece]!;
+        seen[piece]!++;
+        const [px, py, pz, , qx, qy, qz, qw, sx, sy, sz] = Array.from(
+            { length: 11 },
+            (_, j) => expected[k * 12 + j]!,
+        );
+        // Coluna j da matriz (T·R·S): R·(S e_j); a translação na quarta coluna.
+        const rot = (v: number[]): number[] => {
+            const t = [
+                2 * (qy! * v[2]! - qz! * v[1]!),
+                2 * (qz! * v[0]! - qx! * v[2]!),
+                2 * (qx! * v[1]! - qy! * v[0]!),
+            ];
+            return [
+                v[0]! + qw! * t[0]! + (qy! * t[2]! - qz! * t[1]!),
+                v[1]! + qw! * t[1]! + (qz! * t[0]! - qx! * t[2]!),
+                v[2]! + qw! * t[2]! + (qx! * t[1]! - qy! * t[0]!),
+            ];
+        };
+        const cols = [rot([sx!, 0, 0]), rot([0, sy!, 0]), rot([0, 0, sz!]), [px!, py!, pz!]];
+        for (let c = 0; c < 4; c++)
+            for (let r = 0; r < 3; r++)
+                worst = Math.max(
+                    worst,
+                    Math.abs(worlds[slot * stride + c * 4 + r]! - cols[c]![r]!),
+                );
+    }
+    log(`  matrizes: ${total} cópias; maior erro ${worst.toExponential(2)}`);
+    check(
+        worst <= 1e-5,
+        `instâncias: as matrizes conferem com T·R·S (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+    );
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -1238,6 +1379,7 @@ const CASES: Record<string, () => Promise<void>> = {
     copias: caseInstances,
     material: caseMaterial,
     capacidade: caseCapacity,
+    instancias: caseInstancedCopies,
 };
 
 async function main(): Promise<void> {

@@ -86,6 +86,7 @@ export {
     meshToPoints,
     instanceOnPoints,
     meshOutputWith,
+    instancesOutput,
     type CarriedAttribute,
 } from './set';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */

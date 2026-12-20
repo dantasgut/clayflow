@@ -85,7 +85,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 - [x] T032 [US3] O tipo `INSTANCES` e o registro `SetInstance` em `src/elements/nodes/set/schemas.ts`
 - [x] T033 [US3] `set.instanceOnPoints` (peças, escolha, rotação, escala por regra) em `src/elements/nodes/set/instances.ts`
-- [ ] T034 [US3] O Resource `src/elements/geometry/GraphInstances.ts` e a saída `set.instancesOutput`
+- [x] T034 [US3] O Resource `src/elements/geometry/GraphInstances.ts` e a saída `set.instancesOutput`
 - [ ] T035 [US3] As cópias no desenho: o grupo por peça com a contagem vinda da GPU em `src/presentation/flows/DrawCulling.ts` e `ForwardFlow.ts`
 - [ ] T036 [US3] Caso `copias` (SC-003) em `src/__smokes__/geometryGraph.ts`
 - [ ] T037 [US3] As cópias na sombra (`src/presentation/flows/ShadowFlow.ts`)

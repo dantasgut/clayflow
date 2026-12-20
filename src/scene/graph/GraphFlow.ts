@@ -42,6 +42,11 @@ export interface GraphFlowOptions {
      * chave do pool: o nó de saída escreve neles a partir do primeiro slot da entidade (`targetPool`).
      */
     readonly pools?: Readonly<Record<string, string>>;
+    /**
+     * Outros Resources que o grafo escreve na mesma entidade (spec 049: as cópias, `GraphInstances`): o tipo e os
+     * descritores que o grafo possui. `SetNodeContext.target(descId)` procura o descritor no alvo e depois nestes.
+     */
+    readonly extras?: readonly { readonly type: ResourceType; readonly owns: readonly string[] }[];
 }
 
 /** Slots do `GraphFlow`. */
@@ -67,6 +72,8 @@ interface Running {
     readonly entity: EntityId;
     readonly graph: SetGraph;
     readonly target: Resource | undefined;
+    /** Os outros Resources escritos pelo grafo na entidade (`GraphFlowOptions.extras`). */
+    readonly extras: readonly Resource[];
     /** Prefixo dos ids dos descritores do grafo no trabalho. */
     readonly disc: string;
     /** Os descritores do grafo no trabalho (conjuntos, contagens, uniforms). */
@@ -115,6 +122,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private readonly resources: ResourceDirectory;
     private readonly work: WorkContext;
     private readonly target: ResourceType | undefined;
+    private readonly extraTypes: NonNullable<GraphFlowOptions['extras']>;
     private readonly targetPools: Readonly<Record<string, string>>;
     /** Os pools dos descritores do alvo, como estão ligados agora (pela chave). */
     private bound: BoundFlow<GraphFlowSlots>['slots']['pools'] | undefined;
@@ -127,6 +135,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         this.resources = ctx.resources;
         this.events = ctx.events;
         this.target = options.target;
+        this.extraTypes = options.extras ?? [];
         this.targetPools = options.pools ?? {};
         const work = new GraphWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
@@ -134,7 +143,14 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             graphs: slot.entities({
                 all: [SetGraph],
                 ...(options.target !== undefined && options.owns !== undefined
-                    ? { owns: options.owns.map((d) => [options.target!, d] as const) }
+                    ? {
+                          owns: [
+                              ...options.owns.map((d) => [options.target!, d] as const),
+                              ...(options.extras ?? []).flatMap((x) =>
+                                  x.owns.map((d) => [x.type, d] as const),
+                              ),
+                          ],
+                      }
                     : {}),
             }),
             work: slot.work(() => work),
@@ -300,7 +316,10 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 this.target === undefined
                     ? undefined
                     : entry.resources.find((r) => r instanceof this.target!);
-            this.running.set(id, this.build(id, graph, target));
+            const extras = this.extraTypes.flatMap((x) =>
+                entry.resources.filter((r) => r instanceof x.type),
+            );
+            this.running.set(id, this.build(id, graph, target, extras));
         }
     }
 
@@ -351,7 +370,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             const uses = r.target?.getDescriptors().some((d) => pooled.includes(d.id)) ?? false;
             if (!uses) continue;
             this.release(r);
-            this.running.set(id, this.build(id, r.graph, r.target));
+            this.running.set(id, this.build(id, r.graph, r.target, r.extras));
         }
     }
 
@@ -360,13 +379,13 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         for (const [id, r] of this.running) {
             if (r.graph.revision !== r.revision) {
                 this.release(r);
-                this.running.set(id, this.build(id, r.graph, r.target));
+                this.running.set(id, this.build(id, r.graph, r.target, r.extras));
                 continue;
             }
             const plan = compileSetGraph(r.graph.graph, (n) => r.graph.valuesOf(n));
             if (!samePlan(plan, r.plan)) {
                 this.release(r);
-                this.running.set(id, this.build(id, r.graph, r.target));
+                this.running.set(id, this.build(id, r.graph, r.target, r.extras));
                 continue;
             }
             this.writeInputs(r);
@@ -375,7 +394,12 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         }
     }
 
-    private build(id: EntityId, graph: SetGraph, target: Resource | undefined): Running {
+    private build(
+        id: EntityId,
+        graph: SetGraph,
+        target: Resource | undefined,
+        extras: readonly Resource[],
+    ): Running {
         const plan = compileSetGraph(graph.graph, (n) => graph.valuesOf(n));
         const disc = `graph:${id}:${graph.revision}`;
         // Os conjuntos, os registros de contagem e os uniforms dos grafos de ponto: descritores do trabalho.
@@ -425,6 +449,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             entity: id,
             graph,
             target,
+            extras,
             disc,
             part,
             revision: graph.revision,
@@ -497,6 +522,12 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             },
             values: () => r.graph.valuesOf(nodeId),
             target: (descId) => {
+                // O descritor num dos Resources extras (as cópias), se algum o tem.
+                const extra = r.extras.find((x) => x.getDescriptors().some((d) => d.id === descId));
+                if (extra !== undefined) {
+                    const b = this.resources.bufferOf(extra, descId);
+                    return b === undefined || b.subkind === 'staging' ? undefined : b;
+                }
                 if (r.target === undefined) {
                     missing.push(nodeId);
                     return undefined;
