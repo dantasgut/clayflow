@@ -35,9 +35,9 @@ import {
     GraphGeometry,
     GraphInstances,
     graphArgument,
+    InstanceRange,
     instanceOnPoints,
     instancesOutput,
-    InstancedPiece,
     MaterialFunction,
     meshOutputWith,
     meshToPoints,
@@ -50,7 +50,7 @@ import {
 } from 'clayflow/web';
 import * as reference from '../elements/nodes/reference/set';
 import type { ReferenceMesh } from '../elements/nodes/reference/set';
-import { capture, readBuffer, settle } from './support/extensionScenes';
+import { capture, readBuffer, readPool, settle } from './support/extensionScenes';
 
 function log(msg: string): void {
     console.log(`[geometryGraph] ${msg}`);
@@ -1233,36 +1233,32 @@ async function caseCapacity(): Promise<void> {
     check(fits.length === 0, 'capacidade: nenhum aviso quando a malha cabe no alvo');
 }
 
-async function caseInstancedCopies(): Promise<void> {
-    log('caso instancias');
-    // As cópias como instâncias: uma grade de 6 × 6, uma cópia em cada vértice, a peça 1 onde x > 0 e a 0 no resto, com
-    // a escala e o giro por regra. A saída escreve, por peça, as matrizes e o registro de desenho — contra a referência.
-    const N = 6;
-    const CAPACITY = N * N;
-    const app = await createApp();
-    const graph = new NodeGraph({
+/** O grafo das cópias das duas formas de desenho: uma caixa por ponto da grade, com escala e giro por regra. */
+function copiesGraph(
+    side: number,
+    output: Record<string, never> | Record<string, unknown>,
+    links: [string, string][],
+): NodeGraph {
+    return new NodeGraph({
         nodes: {
-            g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
+            g: nodes.set.grid.with({ resolution: [side, side], size: [2, 2] }),
             pts: meshToPoints('vertices'),
             ip: graphArgument('position'),
             ixyz: nodes.math.split3,
             zero: nodes.math.value.with({ value: 0 }),
-            which: nodes.condition.compare.with({ op: compareOps.greater }),
             one: nodes.math.value.with({ value: 1 }),
+            which: nodes.condition.compare.with({ op: compareOps.greater }),
             wide: nodes.math.add,
             size: nodes.math.combine3,
             turn: nodes.math.combine3,
             rocks: instanceOnPoints(),
-            out: instancesOutput([36, 36]),
-            keep: nodes.set.meshOutput,
-        },
+            ...output,
+        } as never,
         links: [
             ['g.mesh', 'pts.mesh'],
-            ['pts.points', 'rocks.points'],
             ['ip.value', 'ixyz.v'],
             ['ixyz.x', 'which.a'],
             ['zero.value', 'which.b'],
-            ['which.value', 'rocks.piece'],
             ['ixyz.z', 'wide.a'],
             ['one.value', 'wide.b'],
             ['wide.value', 'size.x'],
@@ -1273,77 +1269,95 @@ async function caseInstancedCopies(): Promise<void> {
             ['ixyz.x', 'turn.y'],
             ['zero.value', 'turn.z'],
             ['turn.value', 'rocks.rotation'],
-            ['rocks.instances', 'out.instances'],
-            ['g.mesh', 'keep.mesh'],
+            ['pts.points', 'rocks.points'],
+            ...links,
         ],
     });
-    const geometry = new GraphGeometry({
-        vertexCapacity: N * N,
-        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
-    });
-    const instances = new GraphInstances({ capacity: CAPACITY, pieces: 2 });
+}
+
+/** As cópias como instâncias: a peça (caixa) com a faixa, o dono do grafo com o `Transform` dele. */
+function insertInstanced(
+    app: Application,
+    side: number,
+    size: [number, number, number],
+    ownerTransform: Transform,
+    albedo: number[],
+    selectPieces: boolean,
+): { piece: InstanceRange } {
+    // Mais posições que cópias: as que sobram ficam nulas (escala zero).
+    const piece = new InstanceRange({ capacity: side * side + 12, owner: ownerTransform });
+    const graph = copiesGraph(side, { out: instancesOutput(1) }, [
+        ['rocks.instances', 'out.instances'],
+        ...(selectPieces ? ([] as [string, string][]) : []),
+    ]);
+    // O dono do grafo: o grafo, a geometria mínima do alvo de malha, a lista das peças e o `Transform` dele.
     app.world.insert(
         new SetGraph({ graph })
-            .add(geometry)
-            .add(instances)
-            .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
-            .add(new Transform()),
+            .add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 }))
+            .add(new GraphInstances([piece]))
+            .add(ownerTransform),
     );
-    await settle(app, 300);
-    for (let k = 0; k < 4; k++) app.step(1 / 60);
-    const worlds = await readBuffer(
-        app,
-        app.resources.bufferOf(instances, 'worlds')! as never,
-        'graph_instances_worlds',
+    // A peça: geometria, material, o `Transform` próprio (sem uso) e a faixa de instâncias.
+    app.world.insert(
+        new BoxGeometry({ size })
+            .add(new StandardMaterial({ albedo: [...albedo] }))
+            .add(new Transform())
+            .add(piece),
     );
-    const draw = await readBuffer(
-        app,
-        app.resources.bufferOf(instances, 'draw')! as never,
-        'graph_instances_draw',
-    );
-    const drawWords = new Uint32Array(draw.buffer, draw.byteOffset, draw.length);
-    // O grid tem os pontos do plano y = 0 com normal +y: sem alinhar (align = 1 alinha +y a +y: nada muda).
+    return { piece };
+}
+
+async function caseInstancedCopies(): Promise<void> {
+    log('caso instancias');
+    // As 36 cópias como instâncias de uma peça, com o dono do grafo deslocado em x e girado: a matriz de mundo de cada
+    // instância é a do dono composta com a local da cópia (T·R·S da referência), lida do pool das matrizes de mundo.
+    const N = 6;
+    const app = await createApp();
+    const owner = new Transform({
+        position: [0.4, 0, 0, 1],
+        rotation: Transform.lookRotation([0, 0, 0], [1, 0, 0], [0, 1, 0]),
+    });
+    const { piece } = insertInstanced(app, N, [0.12, 0.08, 0.12], owner, [0.8, 0.5, 0.3, 1], false);
+    await settle(app, 600);
+    for (let k = 0; k < 6; k++) app.step(1 / 60);
+    const bytes = await readPool(app, 'WorldTransform');
+    const all = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+    const stride = Transform.worldSchema.stride / 4;
+    const range = app.resources.poolRangeOfResource(piece, 'world')!;
+    const ownerSlot = app.resources.poolSlotOf(
+        'WorldTransform',
+        app.world.entityIdOfResource(owner)!,
+    )!;
+    const ownerWorld = Array.from(all.slice(ownerSlot * stride, ownerSlot * stride + 16));
     const grid = reference.grid(N, N, 2, 2);
     const pts = reference.meshToPoints(grid, 'vertices').points;
     const expected = reference.instanceOnPoints(pts, {
-        piece: (e) => (e.position[0] > 0 ? 1 : 0),
         scale: (e) => [e.position[2] + 1, 1, 1],
         rotation: (e) => [0, e.position[0], 0],
     });
     const total = expected.length / 12;
-    const stride = 16 + 12; // mat4x4f (16 f32) + mat3x3f (3 colunas de vec4: 12 f32) = 28 f32
-    // SetCount: count (word 0) e instance_count em word 5 (byte 16 + 4).
-    const sc = drawWords.length / 2;
-    const counts = [0, 1].map((p) => drawWords[p * sc]!);
-    const instanceCounts = [0, 1].map((p) => drawWords[p * sc + 5]!);
-    const want = [0, 1].map(
-        (p) =>
-            Array.from({ length: total }, (_, k) => expected[k * 12 + 3]).filter((x) => x === p)
-                .length,
-    );
-    log(
-        `  cópias por peça: ${counts.join(', ')} (referência ${want.join(', ')}); instance_count ${instanceCounts.join(', ')}`,
-    );
-    check(
-        counts[0] === want[0] && counts[1] === want[1],
-        'instâncias: a quantidade por peça confere',
-    );
-    check(
-        instanceCounts[0] === want[0] && instanceCounts[1] === want[1],
-        'instâncias: o registro de desenho leva a quantidade de instâncias de cada peça',
-    );
-    // Cada matriz contra T·R·S da referência.
+    // Coluna c da matriz local (T·R·S) e o produto dono · local.
+    const mul = (a: number[], b: number[]): number[] =>
+        Array.from({ length: 16 }, (_, i) => {
+            const col = Math.floor(i / 4);
+            const row = i % 4;
+            return [0, 1, 2, 3].reduce((acc, k) => acc + a[k * 4 + row]! * b[col * 4 + k]!, 0);
+        });
     let worst = 0;
-    const seen = [0, 0];
-    for (let k = 0; k < total; k++) {
-        const piece = expected[k * 12 + 3]!;
-        const slot = piece * CAPACITY + seen[piece]!;
-        seen[piece]!++;
+    let dead = 0;
+    for (let k = 0; k < range.count; k++) {
+        const got = Array.from(
+            all.slice((range.first + k) * stride, (range.first + k) * stride + 16),
+        );
+        if (k >= total) {
+            // A instância além das cópias: matriz de escala zero (extensão nula).
+            if (got.slice(0, 12).every((x) => Math.abs(x) < 1e-6)) dead++;
+            continue;
+        }
         const [px, py, pz, , qx, qy, qz, qw, sx, sy, sz] = Array.from(
             { length: 11 },
             (_, j) => expected[k * 12 + j]!,
         );
-        // Coluna j da matriz (T·R·S): R·(S e_j); a translação na quarta coluna.
         const rot = (v: number[]): number[] => {
             const t = [
                 2 * (qy! * v[2]! - qz! * v[1]!),
@@ -1356,94 +1370,51 @@ async function caseInstancedCopies(): Promise<void> {
                 v[2]! + qw! * t[2]! + (qx! * t[1]! - qy! * t[0]!),
             ];
         };
-        const cols = [rot([sx!, 0, 0]), rot([0, sy!, 0]), rot([0, 0, sz!]), [px!, py!, pz!]];
-        for (let c = 0; c < 4; c++)
-            for (let r = 0; r < 3; r++)
-                worst = Math.max(
-                    worst,
-                    Math.abs(worlds[slot * stride + c * 4 + r]! - cols[c]![r]!),
-                );
+        const cols = [rot([sx!, 0, 0]), rot([0, sy!, 0]), rot([0, 0, sz!])];
+        const local = [...cols[0]!, 0, ...cols[1]!, 0, ...cols[2]!, 0, px!, py!, pz!, 1];
+        const want = mul(ownerWorld, local);
+        for (let j = 0; j < 16; j++) worst = Math.max(worst, Math.abs(got[j]! - want[j]!));
     }
-    log(`  matrizes: ${total} cópias; maior erro ${worst.toExponential(2)}`);
+    log(
+        `  instâncias: ${total} de ${range.count}; maior erro da matriz de mundo ${worst.toExponential(2)}; ${dead} nulas além delas`,
+    );
+    check(range.count === N * N + 12, `instâncias: a faixa tem ${range.count} slots`);
     check(
         worst <= 1e-5,
-        `instâncias: as matrizes conferem com T·R·S (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+        `instâncias: a matriz de mundo é a do dono composta com a local (erro ${worst.toExponential(2)} ≤ 1e-5)`,
+    );
+    check(
+        dead === range.count - total,
+        `instâncias: as ${range.count - total} além das cópias têm escala zero (${dead})`,
     );
     app.dispose();
 }
 
 async function caseDrawnInstances(): Promise<void> {
     log('caso instanciadas');
-    // As mesmas 36 cópias de uma caixa pequena, desenhadas de duas formas: como instâncias de verdade (a peça com a
-    // quantidade e as matrizes da GPU) e como malha (`set.realizeCopies`). As imagens têm de conferir.
+    // As mesmas 36 cópias de uma caixa pequena, desenhadas de duas formas: como instâncias de verdade (a faixa da peça
+    // no desenho comum) e como malha (`set.realizeCopies`). As imagens têm de conferir.
     const N = 6;
     const SIZE: [number, number, number] = [0.12, 0.08, 0.12];
-    const places = (): { nodes: Record<string, never>; links: [string, string][] } => ({
-        nodes: {
-            g: nodes.set.grid.with({ resolution: [N, N], size: [2, 2] }),
-            pts: meshToPoints('vertices'),
-            ip: graphArgument('position'),
-            ixyz: nodes.math.split3,
-            zero: nodes.math.value.with({ value: 0 }),
-            one: nodes.math.value.with({ value: 1 }),
-            wide: nodes.math.add,
-            size: nodes.math.combine3,
-            turn: nodes.math.combine3,
-        } as never,
-        links: [
-            ['g.mesh', 'pts.mesh'],
-            ['ip.value', 'ixyz.v'],
-            ['ixyz.z', 'wide.a'],
-            ['one.value', 'wide.b'],
-            ['wide.value', 'size.x'],
-            ['one.value', 'size.y'],
-            ['one.value', 'size.z'],
-            ['size.value', 'rocks.scale'],
-            ['zero.value', 'turn.x'],
-            ['ixyz.x', 'turn.y'],
-            ['zero.value', 'turn.z'],
-            ['turn.value', 'rocks.rotation'],
-            ['pts.points', 'rocks.points'],
-        ],
-    });
+    const albedo = [0.8, 0.5, 0.3, 1];
     const drawn = async (instanced: boolean): Promise<ImageData> => {
         const app = await createApp();
-        const base = places();
-        const albedo = [0.8, 0.5, 0.3, 1] as const;
         if (instanced) {
-            const graph = new NodeGraph({
-                nodes: { ...base.nodes, rocks: instanceOnPoints(), out: instancesOutput([36]) },
-                links: [...base.links, ['rocks.instances', 'out.instances']],
-            });
-            const instances = new GraphInstances({ capacity: N * N, pieces: 1 });
-            // A entidade do grafo tem também uma `GraphGeometry` (o alvo de malha do grafo; aqui sem uso).
-            app.world.insert(
-                new SetGraph({ graph })
-                    .add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 }))
-                    .add(instances),
-            );
-            app.world.insert(
-                new BoxGeometry({ size: SIZE })
-                    .add(new StandardMaterial({ albedo: [...albedo] }))
-                    .add(new Transform())
-                    .add(new InstancedPiece(instances, 0)),
-            );
+            insertInstanced(app, N, SIZE, new Transform(), albedo, false);
         } else {
-            const graph = new NodeGraph({
-                nodes: {
-                    ...base.nodes,
-                    rocks: instanceOnPoints(),
+            const graph = copiesGraph(
+                N,
+                {
                     stone: nodes.set.box.with({ size: SIZE }),
                     real: nodes.set.realizeCopies,
                     out: nodes.set.meshOutput,
                 },
-                links: [
-                    ...base.links,
+                [
                     ['rocks.instances', 'real.instances'],
                     ['stone.mesh', 'real.piece'],
                     ['real.mesh', 'out.mesh'],
                 ],
-            });
+            );
             app.world.insert(
                 new SetGraph({ graph })
                     .add(

@@ -138,10 +138,10 @@ export class EntityGroups {
         }
         const key = this.declaration.key(entry);
         const value = this.valueOf(entry);
+        const count = group.ranged ? group.values.length : 1;
         if (
             key === group.key
-            && value !== undefined
-            && value.count === (group.ranged ? group.values.length : 1)
+            && value?.count === count
             && value.first === group.values[entry.groupIndex]
         )
             return;

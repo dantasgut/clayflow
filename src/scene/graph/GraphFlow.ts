@@ -43,10 +43,15 @@ export interface GraphFlowOptions {
      */
     readonly pools?: Readonly<Record<string, string>>;
     /**
-     * Outros Resources que o grafo escreve na mesma entidade (spec 049: as cópias, `GraphInstances`): o tipo e os
-     * descritores que o grafo possui. `SetNodeContext.target(descId)` procura o descritor no alvo e depois nestes.
+     * Resources de outras entidades que o grafo escreve por faixa de pool (spec 049: as instâncias das peças,
+     * `InstanceRange`): o tipo, o descritor que o grafo possui e a chave do pool dele. Os nós os acham pela entidade
+     * dona (`SetNodeContext.resources`) e escrevem na faixa (`SetNodeContext.poolRange`).
      */
-    readonly extras?: readonly { readonly type: ResourceType; readonly owns: readonly string[] }[];
+    readonly ranges?: readonly {
+        readonly type: ResourceType;
+        readonly descId: string;
+        readonly poolKey: string;
+    }[];
 }
 
 /** Slots do `GraphFlow`. */
@@ -72,8 +77,8 @@ interface Running {
     readonly entity: EntityId;
     readonly graph: SetGraph;
     readonly target: Resource | undefined;
-    /** Os outros Resources escritos pelo grafo na entidade (`GraphFlowOptions.extras`). */
-    readonly extras: readonly Resource[];
+    /** Os Resources da entidade dona do grafo (as peças das cópias, spec 049). */
+    readonly resources: readonly Resource[];
     /** Prefixo dos ids dos descritores do grafo no trabalho. */
     readonly disc: string;
     /** Os descritores do grafo no trabalho (conjuntos, contagens, uniforms). */
@@ -122,7 +127,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private readonly resources: ResourceDirectory;
     private readonly work: WorkContext;
     private readonly target: ResourceType | undefined;
-    private readonly extraTypes: NonNullable<GraphFlowOptions['extras']>;
+    private readonly rangeOptions: NonNullable<GraphFlowOptions['ranges']>;
     private readonly targetPools: Readonly<Record<string, string>>;
     /** Os pools dos descritores do alvo, como estão ligados agora (pela chave). */
     private bound: BoundFlow<GraphFlowSlots>['slots']['pools'] | undefined;
@@ -135,7 +140,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         this.resources = ctx.resources;
         this.events = ctx.events;
         this.target = options.target;
-        this.extraTypes = options.extras ?? [];
+        this.rangeOptions = options.ranges ?? [];
         this.targetPools = options.pools ?? {};
         const work = new GraphWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
@@ -147,17 +152,21 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     : {}),
             }),
             work: slot.work(() => work),
-            // Os outros alvos (as cópias) só têm dono nas entidades que os têm: um slot por Resource extra.
+            // As faixas de instâncias das peças (outras entidades): o grafo escreve nelas — a posse da GPU.
             ...Object.fromEntries(
-                (options.extras ?? []).map((x, k) => [
-                    `extra${k}`,
-                    slot.entities({
-                        all: [SetGraph, x.type],
-                        owns: x.owns.map((d) => [x.type, d] as const),
-                    }),
+                (options.ranges ?? []).map((x, k) => [
+                    `range${k}`,
+                    slot.entities({ all: [x.type], owns: [[x.type, x.descId] as const] }),
                 ]),
             ),
-            pools: slot.pools(Object.values(this.targetPools), { access: 'write' }),
+            pools: slot.pools(
+                [
+                    ...Object.values(this.targetPools),
+                    ...(options.ranges ?? []).map((x) => x.poolKey),
+                ],
+                // O grafo escreve a intenção das instâncias no pool `Transform` depois da pose dos corpos (outros slots).
+                { access: 'write', after: ['LCPFlow'] },
+            ),
         };
         this.transitions = {
             '*': {
@@ -176,7 +185,10 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     to: 'idle',
                     run: (e, c) => {
                         this.bound = c.bound.slots.pools;
-                        if (e.type === 'entitiesChanged') this.track(e.added, e.removed, c);
+                        if (e.type !== 'entitiesChanged') return;
+                        // Uma peça com faixa de instâncias entrou ou saiu: os grafos escrevem na faixa dela.
+                        if (e.slot.startsWith('range')) this.rebindPools(c);
+                        else this.track(e.added, e.removed, c);
                     },
                 },
                 poolWritten: {
@@ -319,10 +331,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 this.target === undefined
                     ? undefined
                     : entry.resources.find((r) => r instanceof this.target!);
-            const extras = this.extraTypes.flatMap((x) =>
-                entry.resources.filter((r) => r instanceof x.type),
-            );
-            this.running.set(id, this.build(id, graph, target, extras));
+            this.running.set(id, this.build(id, graph, target, entry.resources));
         }
     }
 
@@ -368,12 +377,14 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private rebindPools(ctx: Ctx): void {
         this.bound = ctx.bound.slots.pools;
         const pooled = Object.keys(this.targetPools);
-        if (pooled.length === 0) return;
+        if (pooled.length === 0 && this.rangeOptions.length === 0) return;
         for (const [id, r] of this.running) {
-            const uses = r.target?.getDescriptors().some((d) => pooled.includes(d.id)) ?? false;
+            const uses =
+                this.rangeOptions.length > 0
+                || (r.target?.getDescriptors().some((d) => pooled.includes(d.id)) ?? false);
             if (!uses) continue;
             this.release(r);
-            this.running.set(id, this.build(id, r.graph, r.target, r.extras));
+            this.running.set(id, this.build(id, r.graph, r.target, r.resources));
         }
     }
 
@@ -382,13 +393,13 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         for (const [id, r] of this.running) {
             if (r.graph.revision !== r.revision) {
                 this.release(r);
-                this.running.set(id, this.build(id, r.graph, r.target, r.extras));
+                this.running.set(id, this.build(id, r.graph, r.target, r.resources));
                 continue;
             }
             const plan = compileSetGraph(r.graph.graph, (n) => r.graph.valuesOf(n));
             if (!samePlan(plan, r.plan)) {
                 this.release(r);
-                this.running.set(id, this.build(id, r.graph, r.target, r.extras));
+                this.running.set(id, this.build(id, r.graph, r.target, r.resources));
                 continue;
             }
             this.writeInputs(r);
@@ -401,7 +412,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         id: EntityId,
         graph: SetGraph,
         target: Resource | undefined,
-        extras: readonly Resource[],
+        resources: readonly Resource[],
     ): Running {
         const plan = compileSetGraph(graph.graph, (n) => graph.valuesOf(n));
         const disc = `graph:${id}:${graph.revision}`;
@@ -452,7 +463,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             entity: id,
             graph,
             target,
-            extras,
+            resources,
             disc,
             part,
             revision: graph.revision,
@@ -525,18 +536,21 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             },
             values: () => r.graph.valuesOf(nodeId),
             target: (descId) => {
-                // O descritor num dos Resources extras (as cópias), se algum o tem.
-                const extra = r.extras.find((x) => x.getDescriptors().some((d) => d.id === descId));
-                if (extra !== undefined) {
-                    const b = this.resources.bufferOf(extra, descId);
-                    return b === undefined || b.subkind === 'staging' ? undefined : b;
-                }
                 if (r.target === undefined) {
                     missing.push(nodeId);
                     return undefined;
                 }
                 const b = this.resources.bufferOf(r.target, descId);
                 return b === undefined || b.subkind === 'staging' ? undefined : b;
+            },
+            resources: r.resources,
+            poolRange: (resource, descId) => {
+                const option = this.rangeOptions.find((x) => x.descId === descId);
+                const pool = option === undefined ? undefined : this.bound?.get(option.poolKey);
+                const range = this.resources.poolRangeOfResource(resource, descId);
+                return pool === undefined || range === undefined
+                    ? undefined
+                    : { buffer: pool.buffer, first: range.first, count: range.count };
             },
             targetPool: (descId) => {
                 const key = this.targetPools[descId];

@@ -93,6 +93,8 @@ function context(
             return buffer === undefined ? undefined : { kind: 'buffer' as const, buffer };
         },
         targetPool: () => undefined,
+        resources: [],
+        poolRange: () => undefined,
     };
 }
 

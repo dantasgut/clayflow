@@ -1,7 +1,5 @@
 import { poolArenaReader, type ArenaReader } from '../../scene/shaders/poolArena';
 import { wgslResource } from '../../scene/shaders/WgslResource';
-import { InstanceWorldSchema } from '../geometry/GraphInstances';
-import { InstancePieceSchema } from '../geometry/InstancedPiece';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
@@ -145,23 +143,5 @@ export const particleDrawResource = wgslResource({
     binding: { uniform: true },
     type: { schema: ParticleDrawParamsSchema },
     frequency: 'draw',
-    provider: 'private',
-});
-
-/** As matrizes das cópias de um grafo de geometria (spec 049; privado do pipeline de cada peça instanciada). */
-export const instanceWorldsReadResource = wgslResource({
-    name: 'instance_worlds',
-    binding: { storage: 'read' },
-    type: { schema: InstanceWorldSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
-
-/** O registro da peça instanciada: o `Renderable` dela e a base das matrizes dela (privado do pipeline). */
-export const instancePieceResource = wgslResource({
-    name: 'forward_instance_piece',
-    binding: { uniform: true },
-    type: { schema: InstancePieceSchema },
-    frequency: 'stage',
     provider: 'private',
 });

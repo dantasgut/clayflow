@@ -251,3 +251,30 @@ estágio:
 **Ordem:** (1) faixa por entidade no `ResourceSystem`; (2) `EntityGroups` em modo de faixa; (3) o grafo escreve as
 matrizes e as marcas de vida na faixa, composto com o dono; (4) descarte e desenho; (5) sombra; (6) raios; (7) remover o
 caminho paralelo e conferir contra a referência (imagem, sombra, reflexo).
+
+## 2026-12-20 — Correção do T035: etapas 1 a 4 (o forward desenha as instâncias pela arquitetura)
+
+**Feito** (o caminho paralelo `vs_instanced`/`InstancedPiece` foi removido):
+
+- `InstanceRange(capacidade, dono)` na entidade da peça: uma faixa de instâncias nos pools `Transform` e `WorldTransform`
+  (faixa adicional da entidade: `secondary` no descritor, `poolRangeOfResource`).
+- O grafo escreve a intenção de `Transform` (posição, rotação e escala locais ao dono) na faixa de cada peça
+  (`set.instancesOutput(peças)`, posse da GPU como a pose dos corpos rígidos); as posições além das cópias ficam de
+  escala zero.
+- O estágio de transformação compõe a matriz de mundo de cada instância com a do dono pela hierarquia que já existia
+  (cada slot da faixa é filho do dono): o dono pode se mover, girar e escalar, a série de duas fatias e as inversas
+  valem como para qualquer entidade.
+- `EntityGroups` em modo de faixa (a entidade contribui com C posições, em grupo próprio) e os registros `Renderable`
+  com faixa (um por instância, `transformSlot` = slot da matriz de mundo). O descarte e o desenho do forward não mudaram:
+  veem C instâncias comuns.
+- O Flow do grafo escreve depois da física no pool `Transform` (dependência nova `GraphFlow → TransformFlow` no ledger
+  do teste da ordem do quadro).
+
+**Conferido**: `geometryGraph` `instancias` — as 36 matrizes de mundo (dono deslocado e girado) contra T·R·S composto,
+erro 1,1·10⁻⁷, e as 12 instâncias que sobram com escala zero; `instanciadas` — 36 caixas como instâncias contra as mesmas
+como malha: diferença média 0,263 % (limite 1 %), 0,42 % dos pixels acima de 16 (limite 2 %); `copias` segue passando.
+3 136 testes de unidade passam; tipos, lint e ciclos limpos.
+
+**Falta da correção**: a instância de escala zero ainda é desenhada como triângulos degenerados — o descarte, a sombra e
+os raios precisam tratá-la como vazia (etapas 4 final, 5 e 6); a sombra e os raios ainda não veem as instâncias;
+atributos por cópia até o material (T039).

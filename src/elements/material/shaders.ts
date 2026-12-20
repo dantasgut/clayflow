@@ -34,8 +34,6 @@ import {
     standardMaterialsResource,
     surfaceDiffReadResource,
     vertexAttributesReadResource,
-    instanceWorldsReadResource,
-    instancePieceResource,
     wireEdgesResource,
     wireframeMaterialsResource,
     wireVerticesResource,
@@ -57,7 +55,6 @@ import { cameraSpace } from '../scene/flows/shaders';
 import { cameraPointTypes } from '../scene/flows/shaders';
 import { forwardMaterialReady, materialPointTypes } from './point/shaders';
 import forwardSource from '../gpu/wgsl/forward.wgsl?raw';
-import forwardInstancedSource from '../gpu/wgsl/forward_instanced.wgsl?raw';
 import forwardCameraReadySource from '../gpu/wgsl/forward_camera_ready.wgsl?raw';
 import forwardCameraFnSource from '../gpu/wgsl/forward_camera_fn.wgsl?raw';
 import particleEmissionSource from '../gpu/wgsl/particle_emission.wgsl?raw';
@@ -84,8 +81,6 @@ import { Transform } from '../scene/Transform';
 import { RenderableSchema } from '../scene/Renderable';
 import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
-import { InstanceWorldSchema } from '../geometry/GraphInstances';
-import { InstancePieceSchema } from '../geometry/InstancedPiece';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
@@ -168,17 +163,6 @@ export const forward = wgslModule({
         SurfaceDiffSchema,
         VertexAttributesSchema,
     ],
-});
-
-/**
- * O vértice do desenho forward das cópias de um grafo de geometria (spec 049): a entrada `vs_instanced` sobre o módulo
- * `forward` (o fragmento é o dele).
- */
-export const forwardInstanced = wgslModule({
-    name: 'forward_instanced',
-    source: forwardInstancedSource,
-    requires: [forward, instanceWorldsReadResource, instancePieceResource],
-    structs: [InstanceWorldSchema, InstancePieceSchema],
 });
 
 /**

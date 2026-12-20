@@ -8,8 +8,8 @@ import { wgslResource, type WgslResource } from '../../../../scene/shaders/WgslR
 import { MeshVertexSchema } from '../../../geometry/MeshVertexSchema';
 import { AtomicAllocCounterSchema } from '../../../gpu/compute/schemas';
 import { setCount } from '../../../gpu/compute/shaders';
-import { InstanceWorldSchema } from '../../../geometry/GraphInstances';
-import { constants, xformTrs } from '../../../gpu/shaders/math';
+import { Transform } from '../../../scene/Transform';
+import { constants } from '../../../gpu/shaders/math';
 import boxSource from '../../../gpu/wgsl/nodes/set/set_box.wgsl?raw';
 import cylinderSource from '../../../gpu/wgsl/nodes/set/set_cylinder.wgsl?raw';
 import discSource from '../../../gpu/wgsl/nodes/set/set_disc.wgsl?raw';
@@ -538,10 +538,13 @@ export const setRealizeCopies = wgslModule({
 });
 
 // As cópias como instâncias: a saída `set.instancesOutput`.
-/** Parâmetros de `set.instancesOutput` por peça: o número da peça, a capacidade por peça e o registro dela. */
+/**
+ * Parâmetros de `set.instancesOutput` por peça: o registro de contagem das cópias da peça, o primeiro slot da faixa dela
+ * no pool `Transform` e a capacidade da faixa.
+ */
 export const InstancesOutputParamsSchema = new StructSchema(
     'InstancesOutputParams',
-    { piece: FieldType.u32, capacity: FieldType.u32, draw_slot: FieldType.u32 },
+    { count_slot: FieldType.u32, first: FieldType.u32, capacity: FieldType.u32 },
     { addressSpace: 'uniform' },
 );
 
@@ -559,27 +562,26 @@ export const instancesList = wgslResource({
     frequency: 'stage',
     provider: 'private',
 });
-export const instancesWorlds = wgslResource({
-    name: 'instances_worlds',
+/** O pool `Transform` onde o grafo escreve a intenção das cópias (a faixa da peça). */
+export const instancesTransforms = wgslResource({
+    name: 'instances_transforms',
     binding: { storage: 'read_write' },
-    type: { schema: InstanceWorldSchema, array: true },
+    type: { schema: Transform.schema, array: true },
     frequency: 'stage',
     provider: 'private',
 });
-
 export const instancesOutputModule = wgslModule({
     name: 'set_instances_output',
     source: instancesOutputSource,
     requires: [
         setCommon,
         setCount,
-        xformTrs,
         instancesOutputParams,
         R.instancesIn,
         instancesList,
-        instancesWorlds,
+        instancesTransforms,
     ],
-    structs: [InstancesOutputParamsSchema, SetInstanceSchema, InstanceWorldSchema],
+    structs: [InstancesOutputParamsSchema, SetInstanceSchema, Transform.schema],
 });
 
 export const instancesKeeps = new Map<number, WgslModule>();

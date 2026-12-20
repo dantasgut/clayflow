@@ -20,10 +20,12 @@ import {
     type WorkSlot,
 } from '../../../scene/flows/slots';
 import type { EntityId } from '../../../scene/world/EntityId';
+import type { World } from '../../../scene/world/World';
 import { ExtensionPipelines } from '../../../scene/flows/ExtensionPipelines';
 import { Time } from '../../../scene/time/Time';
 import { TransformFunction } from '../../extension/TransformFunction';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
+import { InstanceRange } from '../../geometry/InstanceRange';
 import { Parent } from '../Parent';
 import { Transform } from '../Transform';
 import {
@@ -58,6 +60,8 @@ export interface TransformSlots extends SlotMap {
     readonly entities: EntitiesSlot;
     /** Entidades com `Transform` e `Parent` (a hierarquia opcional). */
     readonly children: EntitiesSlot;
+    /** Entidades com faixa de instâncias (spec 049): as instâncias são filhas do dono do grafo. */
+    readonly ranges: EntitiesSlot;
     /** Entidades com `Transform` e `TransformFunction` (spec 009; registros nos pools das formas, spec 031). */
     readonly functions: EntitiesSlot;
     /** Relógio da cena (tempo simulado das funções; sem relógio, 0). */
@@ -154,6 +158,7 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
     private readonly work: TransformWork;
     /** A C2: o slot do registro de cada função (no pool da forma dela) e a escrita do trabalho. */
     private readonly pools: ResourceDirectory;
+    private readonly world: World;
     /** Contagem escrita em `TransformParams` (-1 = ainda não escrita). */
     private writtenCount = -1;
     private linkCapacity = MIN_LINKS;
@@ -184,6 +189,7 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
         const work = new TransformWork();
         this.work = work;
         this.pools = ctx.resources;
+        this.world = ctx.world;
         // Parâmetros e listas escritos pela CPU quando mudam (`writeNow`, antes da gravação do quadro); as listas pela
         // capacidade (potências de 2).
         work.use({
@@ -229,6 +235,8 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
             inverses: slot.pool(Transform.worldInverseSchema.name, { access: 'write' }),
             entities: slot.entities({ all: [Transform] }),
             children: slot.entities({ all: [Transform, Parent] }),
+            // As instâncias de peças de grafos (spec 049): cada slot da faixa é filho do dono do grafo.
+            ranges: slot.entities({ all: [Transform, InstanceRange] }),
             functions: slot.entities({ all: [Transform, TransformFunction] }),
             time: slot.singleton(Time.schema, { optional: true }),
             work: slot.work(() => work),
@@ -454,7 +462,7 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
      * removido: os filhos dele viram raízes, com aviso.
      */
     private hierarchyChanged(slotName: string, removed: readonly EntityId[]): void {
-        if (slotName === 'children') {
+        if (slotName === 'children' || slotName === 'ranges') {
             this.hierarchyDirty = true;
             for (const id of removed) this.orphans.delete(id);
             return;
@@ -485,6 +493,9 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
             transforms,
             this.orphans,
             this.fnEntities,
+            ctx.bound.slots.ranges,
+            (range) => this.world.entityIdOfResource(range.options.owner),
+            (range) => this.pools.poolRangeOfResource(range, 'transform'),
         );
         this.parents = byLevel.parents;
         this.levelCounts = byLevel.levels.map((l) => l.length / 2);
@@ -527,6 +538,11 @@ function buildLevels(
     transforms: BoundPool,
     orphans: ReadonlySet<EntityId>,
     withFunction: ReadonlySet<EntityId>,
+    ranges: BoundEntities,
+    ownerOf: (range: InstanceRange) => EntityId | undefined,
+    rangeOf: (
+        range: InstanceRange,
+    ) => { readonly first: number; readonly count: number } | undefined,
 ): { levels: number[][]; parents: Map<EntityId, EntityId> } {
     const parents = new Map<EntityId, EntityId>();
     for (const entry of children.entries) {
@@ -586,6 +602,21 @@ function buildLevels(
             (transforms.slotOf(child)! | flag) >>> 0,
             transforms.slotOf(parent)!,
         );
+    }
+    // As instâncias das peças de grafos (spec 049): cada slot da faixa é filho do dono, um nível abaixo dele.
+    for (const entry of ranges.entries) {
+        const range = entry.get(InstanceRange);
+        const owner = ownerOf(range);
+        const ownerSlot = owner === undefined ? undefined : transforms.slotOf(owner);
+        const own = rangeOf(range);
+        if (owner === undefined || ownerSlot === undefined || own === undefined) {
+            throw new Error(
+                `TransformFlow: as instâncias da entidade ${entry.entityId} precisam do Transform do dono do grafo na cena.`,
+            );
+        }
+        const k = levelOf(owner) + 1;
+        const list = (levels[k - 1] ??= []);
+        for (let i = 0; i < own.count; i++) list.push(own.first + i, ownerSlot);
     }
     return { levels, parents };
 }

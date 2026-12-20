@@ -1,58 +1,57 @@
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
-import { SET_GROUP } from '../../../scene/graph/GraphFlow';
+
+import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import { defineSetNode, type SetNodeDefinition } from '../../../scene/graph/SetNode';
-import { type WgslResource } from '../../../scene/shaders/WgslResource';
-import { InstanceWorldSchema } from '../../geometry/GraphInstances';
+import type { WgslResource } from '../../../scene/shaders/WgslResource';
+import { GraphInstances } from '../../geometry/GraphInstances';
 import { Compaction } from '../../gpu/compute/Compaction';
-import { CountToArgs } from '../../gpu/compute/CountToArgs';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
-import { INSTANCES, SetAcceptedParamsSchema } from './schemas';
-import { setAccepted, setResources as R } from './shaders';
 import {
     InstancesOutputParamsSchema,
     instancesKeepOf,
     instancesList,
     instancesOutputModule,
     instancesOutputParams,
-    instancesWorlds,
+    instancesTransforms,
 } from './ops/shaders';
+import { INSTANCES, SetAcceptedParamsSchema } from './schemas';
+import { setAccepted, setResources as R } from './shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
-// A saída das cópias (spec 049, US3): para cada peça, a lista das matrizes das cópias dela e o registro de desenho com a
-// quantidade, no `GraphInstances` alvo. Nada volta à CPU.
+// A saída das cópias (spec 049, US3): para cada peça, a intenção de `Transform` das cópias dela na faixa de instâncias
+// (`InstanceRange`) da entidade da peça. O estágio de transformação compõe a matriz de mundo de cada uma com a do dono,
+// e daí em diante são instâncias comuns do desenho, da sombra e dos raios. Nada volta à CPU.
 
-const outputs = new Map<string, SetNodeDefinition>();
+const outputs = new Map<number, SetNodeDefinition>();
 
 /**
- * `set.instancesOutput`: as cópias do conjunto `instances` no `GraphInstances` alvo da entidade — por peça, as matrizes
- * (até a capacidade por peça do alvo; o excesso é descartado e avisado) e o registro de desenho. `indexCounts` são os
- * índices de cada peça (`geometry.indexCount`), um por peça: o registro de desenho de cada uma sai com eles e com a
- * quantidade de instâncias decidida na GPU. Sem alvo, não grava nada.
+ * `set.instancesOutput`: as cópias do conjunto `instances` nas peças do `GraphInstances` da entidade dona do grafo:
+ * a cópia de peça `p` vai para a faixa de instâncias de `pieces[p]`, na ordem dos pontos (compactação estável), até a
+ * capacidade da faixa; as instâncias que sobram ficam de escala zero. O excesso é descartado e avisado
+ * (`graphCapacityExceeded`).
  *
+ * @param pieces Quantas peças o `GraphInstances` tem.
  * @throws RangeError sem peças.
  */
-export function instancesOutput(indexCounts: readonly number[]): SetNodeDefinition {
-    if (indexCounts.length === 0) throw new RangeError('instancesOutput: nenhuma peça.');
-    const key = indexCounts.join(',');
-    const known = outputs.get(key);
+export function instancesOutput(pieces: number): SetNodeDefinition {
+    if (!Number.isInteger(pieces) || pieces < 1)
+        throw new RangeError('instancesOutput: nenhuma peça.');
+    const known = outputs.get(pieces);
     if (known !== undefined) return known;
     const node = defineSetNode({
-        name: `set.instancesOutput.${indexCounts.join('.')}`,
+        name: `set.instancesOutput.${pieces}`,
         inputs: { instances: INSTANCES },
         create: (c) => {
             const k = new SetNodeKernels(c, InstancesOutputParamsSchema);
             const iin = c.input('instances', 'instances');
-            const found = c.target('draw');
-            const draw = found?.subkind === 'indirect' ? found : undefined;
-            const target = c.target('worlds');
-            const pieces = indexCounts.length;
-            const ready = draw !== undefined && target !== undefined;
-            const capacity =
-                target === undefined
-                    ? 0
-                    : Math.floor(target.byteSize / InstanceWorldSchema.stride / pieces);
+            const owner = c.resources.find((r): r is GraphInstances => r instanceof GraphInstances);
+            const ranges = owner?.pieces.map((piece) => c.poolRange(piece, 'transform'));
+            const ready =
+                owner?.pieces.length === pieces && ranges?.every((r) => r !== undefined) === true;
+            // As cópias de cada peça: o registro de contagem próprio (uma por peça), lido pelo kernel da escrita.
+            const records = k.records('copies', pieces * SetCountSchema.stride);
             const lanes = ready
-                ? indexCounts.map((_, piece) => {
+                ? ranges.map((range, piece) => {
                       const lists = k.storage(`list_${piece}`, iin.capacity * 4);
                       const counter = k.storage(
                           `accepted_${piece}`,
@@ -77,36 +76,33 @@ export function instancesOutput(indexCounts: readonly number[]): SetNodeDefiniti
                       k.kernel(`accepted_${piece}`, setAccepted, 'set_accepted_main', [
                           [R.acceptedParams, accepted],
                           [R.accepted, counter],
-                          [R.countsWrite, draw],
+                          [R.countsWrite, records],
                       ]);
                       k.kernel(`write_${piece}`, instancesOutputModule, 'instances_output_main', [
                           [instancesOutputParams, own],
-                          [R.countsRead, draw],
+                          [R.countsRead, records],
                           [R.instancesIn, iin.buffer],
                           [instancesList, lists],
-                          [instancesWorlds, target],
+                          [instancesTransforms, range!.buffer],
                       ]);
-                      return { piece, lists, counter, accepted, own, compaction };
+                      return { piece, range: range!, lists, counter, accepted, own, compaction };
                   })
                 : [];
-            const args = new CountToArgs(c.work, { discriminator: `${c.id}:args` });
-            if (ready) args.prepare(draw, pieces);
             return {
                 update: () => {
                     for (const l of lanes) {
                         k.writeTo(l.accepted, SetAcceptedParamsSchema, {
                             slot: l.piece,
-                            capacity,
+                            capacity: l.range.count,
                         });
                         k.writeTo(l.own, InstancesOutputParamsSchema, {
-                            piece: l.piece,
-                            capacity,
-                            draw_slot: l.piece,
+                            count_slot: l.piece,
+                            first: l.range.first,
+                            capacity: l.range.count,
                         });
                     }
                 },
                 record: (frame) => {
-                    if (!ready) return;
                     for (const l of lanes) {
                         l.compaction.record(frame, {
                             count: { counts: c.counts, index: iin.slot },
@@ -114,24 +110,16 @@ export function instancesOutput(indexCounts: readonly number[]): SetNodeDefiniti
                             counter: l.counter,
                         });
                         k.single(frame, 'set.instancesOutput.accepted', `accepted_${l.piece}`);
-                        args.record(frame, {
-                            counts: draw,
-                            index: l.piece,
-                            workgroupSize: SET_GROUP,
-                            perElement: indexCounts[l.piece]!,
-                            instanced: true,
-                        });
-                        k.indirect(frame, 'set.instancesOutput', `write_${l.piece}`, l.piece, draw);
+                        k.direct(frame, 'set.instancesOutput', `write_${l.piece}`, l.range.count);
                     }
                 },
                 dispose: () => {
                     for (const l of lanes) l.compaction.destroy();
-                    args.destroy();
                     k.dispose();
                 },
             };
         },
     });
-    outputs.set(key, node);
+    outputs.set(pieces, node);
     return node;
 }

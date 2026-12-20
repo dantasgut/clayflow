@@ -8,6 +8,7 @@ import type {
 } from '../contracts/gpu';
 import type { WorkContext } from '../flows/FlowWork';
 import type { ExtensionParamValue } from '../contracts/ExtensionParams';
+import type { Resource } from '../contracts/Resource';
 import type { StructSchema } from '../descriptors/StructSchema';
 import type { BindingSource } from '../flows/FlowBinding';
 import type { BindablePoint } from '../shaders/bindPoints';
@@ -142,6 +143,19 @@ export interface SetNodeContext {
     targetPool(
         descId: string,
     ): { readonly buffer: StorageBufferSpec; readonly first: number } | undefined;
+    /** Os Resources da entidade dona do grafo (ex.: as peças das cópias, spec 049). */
+    readonly resources: readonly Resource[];
+    /**
+     * A faixa que o descritor `descId` do `resource` (de outra entidade: a peça das cópias, spec 049) ocupa no pool dele:
+     * o buffer do pool, o primeiro slot e quantos. `undefined` se o pool ou a faixa ainda não existem (o grafo é refeito
+     * quando eles aparecem ou o pool é recriado).
+     */
+    poolRange(
+        resource: Resource,
+        descId: string,
+    ):
+        | { readonly buffer: StorageBufferSpec; readonly first: number; readonly count: number }
+        | undefined;
 }
 
 /** Instância de um nó de conjunto num grafo: grava os passes; reage a valores novos. */

@@ -4,6 +4,7 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
 import { Material } from '../material/Material';
 import { MaterialFunction } from '../extension/MaterialFunction';
 import { GraphGeometry } from '../geometry/GraphGeometry';
+import { InstanceRange } from '../geometry/InstanceRange';
 import { ParametricSurface } from '../geometry/ParametricSurface';
 import { Transform } from './Transform';
 
@@ -52,4 +53,6 @@ export const renderableRecord: EntityRecordDeclaration = {
         diffSlot: [ParametricSurface, 'diff', { optional: true }],
         attributeSlot: [GraphGeometry, 'attributes', { optional: true }],
     },
+    // As instâncias de uma peça de grafo (spec 049): um registro por instância, com a matriz de mundo dela.
+    range: { type: InstanceRange, descId: 'world', field: 'transformSlot' },
 };
