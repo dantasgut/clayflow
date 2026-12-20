@@ -215,3 +215,39 @@ parte (a): igual (0 por canal; GPU 0,530 e 0,537 ms). 3 134 testes passam. Memó
 de reflexo, refração e subsuperfície, nem usa a variante por `MaterialFunction`; o `Transform` da peça tem de ser o da
 entidade dona do grafo; a entidade do grafo leva uma `GraphGeometry` (pode ser a mínima). Sombra (T037) e raios (T038)
 ainda não veem as instâncias.
+
+## 2026-12-20 — Correção do T035: as cópias entram pela arquitetura existente (desenho, sombra e raios)
+
+**O que estava errado.** O T035 (`94b35851`) desenhou as cópias por um pipeline paralelo (`vs_instanced`, molde dos
+sprites): fora do descarte, das variantes por função e dos passes especiais, e com a peça repetindo o `Transform` do dono.
+Eu havia proposto estender as variantes do forward e implementei outro molde sem avisar. Isso é desfeito.
+
+**Desenho certo.** Cada cópia é uma instância de verdade das listas e pools que o motor já lê, em vez de um caminho por
+estágio:
+
+1. A entidade da peça (geometria, material, `Transform`) ganha uma **faixa de C instâncias** (C = capacidade de cópias),
+   das quais só as vivas contam. A faixa é `count: C` em pool (a alocação em lote do pedido 1), em duas partes:
+   - C slots de `WorldTransform` (as matrizes de mundo das cópias, escritas pela GPU a partir do grafo, **compostas com
+     a matriz de mundo do dono do grafo** — o slot dele — com o bloco e a série de duas fatias para o movimento);
+   - C registros `Renderable` (constantes: o `transformSlot` de cada cópia, o material e a função da peça).
+2. As listas de instâncias (`EntityGroups`) ganham o **modo de faixa**: a entidade contribui com C posições
+   consecutivas (`recordSlot + k`) em vez de uma. Daí em diante o descarte, o desenho, a sombra e os raios veem C
+   instâncias comuns — e o descarte por frustum e por oclusão passa a valer **por cópia**.
+3. **Vivas e mortas.** A GPU escreve, em cada slot da faixa, a matriz da cópia viva ou marca o slot como morto
+   (`block.w ≠ 0`, palavra hoje sem uso). O descarte, a sombra e os raios tratam a posição morta como vazia (nada
+   desenhado, caixa vazia). Nada de contagem da GPU lida pela CPU; a capacidade C é da CPU.
+4. A peça deixa de ter o caminho paralelo: sem `vs_instanced`, sem `InstancedPiece` com pipeline próprio.
+
+**Obstáculos conhecidos no código (a tratar na ordem):**
+
+- `ResourceSystem.occupyRange` guarda um slot por entidade por pool (`slotByEntity`): a faixa das cópias, no pool
+  `WorldTransform` de uma entidade que já tem o `Transform` dela, sobrescreveria o slot do `Transform`.
+- `transform_compose` percorre todos os slots do pool de `Transform` sem teste de vida e sobrescreveria as matrizes das
+  cópias; precisa pular as faixas de posse da GPU.
+- `EntityGroups` assume uma posição por entidade (`insert`, `remove` por troca com o último, `DrawGroup.count`).
+- O descarte (`dc_phase1_main`), a sombra (`sp_instances_main`, laços de `sp_groups`) e os raios (`ray_instance_update`)
+  precisam do teste de posição morta.
+
+**Ordem:** (1) faixa por entidade no `ResourceSystem`; (2) `EntityGroups` em modo de faixa; (3) o grafo escreve as
+matrizes e as marcas de vida na faixa, composto com o dono; (4) descarte e desenho; (5) sombra; (6) raios; (7) remover o
+caminho paralelo e conferir contra a referência (imagem, sombra, reflexo).
