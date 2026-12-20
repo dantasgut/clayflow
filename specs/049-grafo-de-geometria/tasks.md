@@ -100,7 +100,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 ## Fase F — O resultado no motor (US5)
 
 - [x] T043 [US5] A `GraphGeometry` nos raios (o que faltar de M1) em `src/elements/raytrace/RaySceneFlow.ts`
-- [ ] T044 [US5] A `GraphGeometry` como colisor de malha, refeito quando o grafo anuncia a gravação, em `src/elements/physics/`
+- [x] T044 [US5] A `GraphGeometry` como colisor de malha, refeito quando o grafo anuncia a gravação, em `src/elements/physics/`
 - [ ] T045 [US5] As consultas espaciais contra a malha de grafo
 - [x] T046 [US5] A capacidade excedida: o registro da contagem pedida, lido com atraso, e o aviso ao autor
 - [ ] T047 [US5] A compilação em segundo plano na edição da estrutura, com o resultado anterior valendo

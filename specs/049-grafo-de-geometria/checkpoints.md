@@ -302,3 +302,25 @@ atributos por cópia até o material (T039).
 **Limite que ficou** (e não é atalho de desenho, é trabalho de outra tarefa): os atributos por cópia até o material
 (T039) ainda não existem; a peça usa o material comum, com a `MaterialFunction` e os passes especiais pelos mesmos
 caminhos das outras entidades (a peça é uma entidade comum do desenho agora).
+
+## 2026-12-20 — T044: a malha de um grafo é colisor (pela arquitetura da 046)
+
+**Feito**: `MeshCollider.fromGraph(geometry, opções)` — o colisor de malha da 046 (um colisor de superfície em modo
+distância, com o campo assado e a faixa de triângulos com a árvore de volumes) lê os triângulos da `GraphGeometry` da
+mesma entidade, na GPU. O estágio dos colisores (`SurfaceColliderFlow`) ganhou a passada que reúne os triângulos
+(vértices da fatia atual da série, índices e a contagem viva do registro indireto) nos vértices do colisor e a marca
+"refazer" quando o grafo reescreve a geometria: o campo e a árvore são refeitos na GPU, sem leitura de volta. Os
+triângulos além da contagem repetem o primeiro; sem nenhum, ficam na origem. O contato é pelos triângulos por padrão.
+
+Ordem do quadro: o colisor roda antes do grafo no quadro (lê a gravação do quadro anterior: uma defasagem de um quadro,
+declarada com `previous`); o solver rígido declara vir depois do grafo (o grafo escreve a intenção das instâncias no pool
+`Transform`) — dependência nova `GraphFlow → LCPFlow` no ledger do teste.
+
+**Conferido**: `meshCollider` `grafo` — a esfera pousa a 28,00 cm sobre o chão de um grafo a 20 cm; com o valor do
+deslocamento editado para 40 cm, o colisor é refeito na GPU e a esfera sobe e pousa a 48,00 cm. O smoke `meshCollider`
+inteiro segue passando. 3 137 testes; lint e ciclos limpos; a métrica "nada na CPU por quadro" não piorou.
+
+**Limites**: o colisor da malha de grafo herda os do `MeshCollider`: campo de até 256³ (o detalhe menor que a célula só
+vale perto, pelo contato dos triângulos), no máximo 16 superfícies e malhas na cena, e o campo é refeito inteiro quando o
+grafo reescreve (não por quadro: só quando o grafo roda). Uma malha deformada pelo grafo não empurra por velocidade
+própria (sem velocidade de superfície no motor).

@@ -238,6 +238,11 @@ export interface LCPSlots extends SlotMap {
      */
     readonly poses: EntitiesSlot;
     /**
+     * O pool `Transform`, escrito pela pose dos corpos (a posse acima): vem depois do grafo de geometria, que escreve nele
+     * a intenção das instâncias das peças (spec 049) — e do colisor de malha de um grafo, que o grafo alimenta.
+     */
+    readonly transforms: PoolSlot<false>;
+    /**
      * O espaço de trabalho do solver (spec 039): parâmetros, contatos, warm start, buffers por corpo, broadphase e grade
      * hash.
      */
@@ -271,6 +276,7 @@ function slotsOf(bodiesPoolKey: string, work: LCPWork): LCPSlots {
             descriptors: ['index'],
         }),
         poses: POSES_SLOT,
+        transforms: slot.pool(Transform.schema.name, { access: 'write', after: ['GraphFlow'] }),
         work: slot.work(() => work),
         warm: slot.channel(LCPWork.schema, WARM_SERIES, {
             select: (r) => r === work,

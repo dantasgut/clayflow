@@ -17,6 +17,9 @@
 //     fora, mais o raio, ± 3 mm) e um cubo de malha também (o corpo de malha contra outro).
 //   - grande (C15, C39): a bacia com 6 300, 25 200 e 100 800 triângulos — a esfera pousa no fundo, e o campo da maior
 //     (16× os triângulos) custa no máximo 3× o da menor, na mesma rodada (a conta antiga, por coluna, dava 5,7×).
+//   - grafo (spec 049, T044): o chão de um grafo de geometria (uma grade deslocada a 20 cm) é o colisor — a malha fica na GPU, o
+//     colisor é refeito na GPU quando o grafo reescreve — e a esfera pousa a 20 cm + o raio; com o valor do deslocamento
+//     editado para 40 cm, o colisor acompanha e a esfera sobe e pousa a 40 cm + o raio (± 1 cm nas duas), sem leitura de volta.
 //   - quina: o lado da malha no contato — uma placa pousa nas pontas de quatro pirâmides (os cantos dela ficam fora
 //     delas) e uma viga atravessada sobre duas cristas (só a aresta de cima de cada uma a toca), as duas a 32 cm ± 3 mm.
 // Para rodar: `npm run smoke -- meshCollider`. Resultado: `MESHCOLLIDER SMOKE PASSED` ou `FAIL: …`.
@@ -24,7 +27,11 @@ import {
     Application,
     createScene,
     FluidBody,
+    GraphGeometry,
     MeshCollider,
+    NodeGraph,
+    nodes,
+    SetGraph,
     PlaneCollider,
     RigidBody,
     SoftBody,
@@ -163,7 +170,68 @@ async function heightOf(app: Application, body: RigidBody): Promise<number> {
     return r.pos[1]!;
 }
 
+/** O chão de um grafo de geometria como colisor (spec 049, T044): a malha na GPU e o colisor refeito na GPU. */
+async function caseGraph(): Promise<void> {
+    const { app, close } = await open(null);
+    const side = 16;
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [side + 1, side + 1], size: [2, 2] }),
+            h: nodes.math.value.with({ value: 1 }),
+            d: nodes.set.displace.with({ scale: 0.2 }),
+            n: nodes.set.recomputeNormals,
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['g.mesh', 'd.mesh'],
+            ['h.value', 'd.height'],
+            ['d.mesh', 'n.mesh'],
+            ['n.mesh', 'out.mesh'],
+        ],
+    });
+    const geometry = new GraphGeometry({
+        vertexCapacity: (side + 1) ** 2,
+        indexCapacity: 2 * side * side * 3,
+    });
+    const set = new SetGraph({ graph });
+    app.world.insert(
+        set
+            .add(geometry)
+            .add(new Transform())
+            .add(MeshCollider.fromGraph(geometry, { resolution: 24 })),
+    );
+    const ball = new RigidBody({
+        shape: 'sphere',
+        radius: 0.08,
+        mass: 1,
+        position: [0.1, 0.9, 0.05],
+    });
+    app.world.insert(ball);
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, 240);
+    const low = await heightOf(app, ball);
+    log(
+        `grafo: a esfera pousou com o centro a ${(low * 100).toFixed(2)} cm (o chão do grafo a 20 cm mais o raio de 8)`,
+    );
+    check(Math.abs(low - 0.28) < 0.01, `grafo: centro a ${(low * 100).toFixed(2)} cm (28 ± 1)`);
+    // O grafo sobe o chão (o valor do deslocamento): o colisor é refeito na GPU e a esfera sobe com ele.
+    set.values.d_scale = 0.4;
+    await steps(app, 240);
+    const high = await heightOf(app, ball);
+    log(
+        `grafo: com o chão a 40 cm a esfera está a ${(high * 100).toFixed(2)} cm (40 mais o raio de 8)`,
+    );
+    check(Math.abs(high - 0.48) < 0.01, `grafo: centro a ${(high * 100).toFixed(2)} cm (48 ± 1)`);
+    close();
+}
+
 async function main(): Promise<void> {
+    if (new URLSearchParams(location.search).get('case') === 'grafo') {
+        await caseGraph();
+        if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
+        else log('MESHCOLLIDER SMOKE PASSED');
+        return;
+    }
     if (new URLSearchParams(location.search).get('case') === 'grande') {
         await caseLarge();
         if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);

@@ -320,6 +320,7 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
             // As instâncias das peças de um grafo de geometria (spec 049): o grafo escreve a intenção delas no pool
             // `Transform` e a composição das matrizes de mundo (a do dono com a local de cada uma) vem depois.
+            'GraphFlow → LCPFlow[LCPSchema]: pool:Transform',
             'GraphFlow → TransformFlow: pool:Transform',
             // O sono dos corpos rígidos pelo mesmo canal (spec 045, T047): a marca lê o pool que o solver rígido escreve.
             'LCPFlow[LCPSchema] → BodySleepFlow: pool:LCPSchema',

@@ -1,6 +1,7 @@
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
+import type { GraphGeometry } from '../../geometry/GraphGeometry';
 import { SurfaceCollider, type SurfaceColliderData } from './SurfaceCollider';
 
 /** Opções do `MeshCollider`. */
@@ -11,6 +12,12 @@ export interface MeshColliderOptions {
      * da frente das faces.
      */
     readonly triangles: ArrayLike<number>;
+    /**
+     * Em vez dos `triangles` da CPU: a malha escrita pela GPU de uma `GraphGeometry` da mesma entidade (spec 049). O
+     * colisor é refeito na GPU toda vez que o grafo reescreve a geometria, na contagem de triângulos que ele decidiu
+     * (a capacidade da geometria dimensiona o colisor). Veja `MeshCollider.fromGraph`.
+     */
+    readonly source?: GraphGeometry;
     /** Resolução do campo de distância `[n, n, n]` (padrão 64³). Um número vale para os três eixos. */
     readonly resolution?: number | readonly number[];
     /** Folga de contato (m), somada ao raio de quem colide. Padrão 0. */
@@ -64,8 +71,31 @@ export class MeshCollider extends SurfaceCollider {
     /** O contato pelos triângulos (a faixa deles no fim do campo) ou só pelo campo. */
     readonly contact: 'field' | 'triangles';
 
+    /**
+     * Colisor da malha que um grafo de geometria escreve na `GraphGeometry` `geometry` (da mesma entidade; spec 049): os
+     * triângulos ficam na GPU — a contagem viva vem do registro indireto da geometria — e o campo e a árvore de volumes
+     * são refeitos na GPU quando o grafo reescreve a malha, sem leitura de volta. O contato é pelos triângulos
+     * (`'triangles'`) por padrão. A malha é aberta por padrão (um terreno): `closed: true` pede o sinal pela paridade.
+     */
+    static fromGraph(
+        geometry: GraphGeometry,
+        options: Omit<MeshColliderOptions, 'triangles' | 'source'> = {},
+    ): MeshCollider {
+        return new MeshCollider({
+            contact: 'triangles',
+            closed: false,
+            ...options,
+            triangles: [],
+            source: geometry,
+        });
+    }
+
+    /** A geometria de grafo de que o colisor lê os triângulos (spec 049), ou `undefined` (triângulos da CPU). */
+    readonly source: GraphGeometry | undefined;
+
     constructor(options: MeshColliderOptions) {
-        const n = options.triangles.length;
+        const source = options.source;
+        const n = source === undefined ? options.triangles.length : source.indexCount * 3;
         if (n < 9 || n % 9 !== 0) {
             throw new RangeError(
                 `MeshCollider: triangles tem ${n} números (9 por triângulo, ao menos um).`,
@@ -81,13 +111,15 @@ export class MeshCollider extends SurfaceCollider {
             // Uma cópia só: a malha não anima por dentro; quando a entidade se move, muda só a transformação.
             steps: 1,
         });
+        this.source = source;
         this.triangleCount = n / 9;
         this.closed = options.closed ?? true;
         this.contact = options.contact ?? 'field';
         if (this.contact !== 'field' && this.contact !== 'triangles')
             throw new RangeError(`MeshCollider: contato '${String(this.contact)}' desconhecido.`);
         const vertices = new Float32Array(this.triangleCount * 12);
-        for (let v = 0; v < this.triangleCount * 3; v++) {
+        // Com a fonte numa geometria de grafo, a GPU escreve os vértices: nada a validar nem a enviar.
+        for (let v = 0; source === undefined && v < this.triangleCount * 3; v++) {
             for (let c = 0; c < 3; c++) {
                 const value = options.triangles[v * 3 + c]!;
                 if (!Number.isFinite(value))
@@ -119,7 +151,8 @@ export class MeshCollider extends SurfaceCollider {
                 role: 'storage-ro',
                 schema: MeshCollider.vertexSchema,
                 count: this.triangleCount * 3,
-                upload: 'initial',
+                // Da CPU, enviados na inserção; de uma geometria de grafo, escritos pela GPU (a passada de reunião).
+                upload: this.source === undefined ? 'initial' : 'never',
             },
         ];
     }

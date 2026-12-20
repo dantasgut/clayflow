@@ -164,8 +164,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     ...Object.values(this.targetPools),
                     ...(options.ranges ?? []).map((x) => x.poolKey),
                 ],
-                // O grafo escreve a intenção das instâncias no pool `Transform` depois da pose dos corpos (outros slots).
-                { access: 'write', after: ['LCPFlow'] },
+                // O grafo escreve a intenção das instâncias no pool `Transform` antes da pose dos corpos (o solver declara).
+                { access: 'write' },
             ),
         };
         this.transitions = {

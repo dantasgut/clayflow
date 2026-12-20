@@ -781,7 +781,7 @@ tempestade.mp4`, 27,2 MB recomprimido de 95,1 MB; conferência 51,66 dB no brilh
       inválido e os erros de criação e de escrita iam ao `uncapturederror` do device, que ninguém ouvia — o Chrome
       os escrevia como aviso e o executor só olhava os erros. Corrigido (`2b78dcb5`): o core ouve
       `uncapturederror` (`EngineCore.onUncapturedError`), a cena o emite como `engineError` (`stage:
-    'uncaptured'`), e o executor dos smokes reprova a página que escreve um erro do WebGPU (o aviso com o
+  'uncaptured'`), e o executor dos smokes reprova a página que escreve um erro do WebGPU (o aviso com o
       contexto do Dawn, `- While …`). Conferido com uma página descartável (cópia fora do tamanho do buffer, sem
       `captureErrors`): 2 `engineError` e o smoke reprovado. Nos casos rodados nesta tarefa, nenhum erro sem
       escopo.
