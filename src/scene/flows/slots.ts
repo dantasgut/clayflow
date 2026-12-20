@@ -95,6 +95,22 @@ export interface EntityRecordDeclaration {
     readonly fields: Readonly<
         Record<string, readonly [ResourceType, string, { readonly optional: true }?]>
     >;
+    /**
+     * Faixa de instâncias (spec 049): a entidade que tem o Resource `type` com o descritor `descId` em pool de
+     * `count: C` (faixa adicional) tem C registros consecutivos em vez de um; neles o campo `field` vale o slot do
+     * descritor + k (as matrizes de mundo das cópias), e os outros campos valem o mesmo em todos.
+     */
+    readonly range?: {
+        readonly type: ResourceType;
+        readonly descId: string;
+        readonly field: string;
+        /**
+         * Outros campos que também andam um slot por instância: campo → descritor em pool (de `count: C`) do mesmo
+         * Resource, com o slot dele + k (ex.: os atributos de cada instância). Sem o descritor no Resource, o campo
+         * vale `RECORD_NONE` em todos os registros. Estes campos não entram em `fields`.
+         */
+        readonly extra?: Readonly<Record<string, string>>;
+    };
 }
 
 /** Valor de um campo opcional de registro de entidade sem o Resource (`0xFFFFFFFF`). */
@@ -114,6 +130,12 @@ export interface EntityGroupsDeclaration {
     readonly key: (entry: EntityEntry) => string;
     /** Valor por instância: o slot do registro do conjunto (`'record'`) ou o slot de pool do descritor nomeado. */
     readonly instance: 'record' | readonly [ResourceType, string];
+    /**
+     * Faixa de instâncias (spec 049): a entidade que tem o Resource `type` contribui com as C posições do descritor
+     * `descId` dele (em pool, `count: C`) — o valor da posição k é o slot do registro (ou do descritor de `instance`) + k
+     * — em vez de uma. Uma entidade com faixa tem grupo próprio (a chave do estágio a distingue).
+     */
+    readonly range?: readonly [ResourceType, string];
     /**
      * Campos que podem mudar a chave, por schema do pool (ex.: `{ Transform: ['scale'] }`): o envio de um pool listado
      * só reavalia as chaves quando um desses campos mudou. Pools fora do mapa reavaliam a cada envio.
@@ -341,6 +363,8 @@ export interface EntityEntry {
      * `record` ou quando algum campo não tem slot (ex.: descritor fora de pool).
      */
     readonly recordSlot: number | undefined;
+    /** Registros da entidade no pool do `record` (1; C com a faixa de instâncias). */
+    readonly recordCount: number;
 }
 
 /** Conjunto de entidades resolvido, em ordem de inserção. */

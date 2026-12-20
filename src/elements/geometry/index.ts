@@ -18,6 +18,15 @@ export type { ParametricFunction } from './ParametricGeometry';
 export { ParametricSurfaceGeometry } from './ParametricSurfaceGeometry';
 export { SurfaceGeometry, type SurfaceGeometryData } from './SurfaceGeometry';
 export { GraphGeometry, type GraphGeometryData, type GraphGeometryOptions } from './GraphGeometry';
+export { InstanceRange, type InstanceRangeOptions } from './InstanceRange';
+export { GraphInstances } from './GraphInstances';
+export {
+    attributeChannels,
+    type AttributeChannel,
+    type AttributeChannels,
+    type ChannelAttribute,
+} from './AttributeChannels';
+export { VertexAttributesSchema, VERTEX_ATTRIBUTE_FLOATS } from './VertexAttributesSchema';
 export { MeshVertexSchema } from './MeshVertexSchema';
 export {
     ParametricSurface,

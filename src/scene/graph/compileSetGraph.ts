@@ -4,6 +4,13 @@ import { StructSchema } from '../descriptors/StructSchema';
 import { POINT_PARAMS } from '../shaders/WgslPoint';
 import { wgslModule, type WgslModule } from '../shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../shaders/WgslResource';
+import {
+    ATTRIBUTE_DOMAINS,
+    AttributeLayout,
+    type AttributeDomain,
+    type AttributeSpec,
+    type AttributeType,
+} from './AttributeLayout';
 import type { NodeGraph } from './NodeGraph';
 import { NodeGraphError } from './NodeGraphError';
 import type { PointTarget, SetNodeDefinition, SetPointInput, SetType } from './SetNode';
@@ -35,6 +42,33 @@ export interface PlannedNode {
     readonly inputs: ReadonlyMap<string, PlannedSet>;
     readonly outputs: ReadonlyMap<string, PlannedSet>;
     readonly points: ReadonlyMap<string, FusedPointPlan>;
+    /** Os atributos já guardados na geometria que sai de cada porta de saída (`domínio.nome`). */
+    readonly available: ReadonlyMap<string, ReadonlySet<string>>;
+    /** Os buffers de atributos das portas de entrada, por `porta.domínio` (spec 049). */
+    readonly attributeInputs: ReadonlyMap<string, PlannedSet>;
+    /** Os buffers de atributos das portas de saída, por `porta.domínio`: próprios, ou os de uma entrada. */
+    readonly attributeOutputs: ReadonlyMap<string, PlannedSet>;
+}
+
+/** Prefixo da marca de um nó de ponto que lê um atributo: `attribute:<domínio>:<nome>:<tipo>` (spec 049). */
+export const ATTRIBUTE_TAG = 'attribute:';
+
+/** A marca do nó de ponto que lê o atributo `name` do domínio `domain`. */
+export function attributeTag(domain: AttributeDomain, name: string, type: AttributeType): string {
+    return `${ATTRIBUTE_TAG}${domain}:${name}:${type}`;
+}
+
+/** Os atributos que um grafo de ponto lê, pelas marcas dos nós dele. */
+function attributeReads(
+    graph: NodeGraph,
+): { domain: AttributeDomain; name: string; type: string }[] {
+    const out: { domain: AttributeDomain; name: string; type: string }[] = [];
+    for (const tag of graph.tags()) {
+        if (!tag.startsWith(ATTRIBUTE_TAG)) continue;
+        const [domain, name, type] = tag.slice(ATTRIBUTE_TAG.length).split(':');
+        out.push({ domain: domain as AttributeDomain, name: name!, type: type! });
+    }
+    return out;
 }
 
 /** Plano de execução de um grafo de conjunto. */
@@ -49,6 +83,10 @@ export interface SetGraphPlan {
     readonly cpuCounts: ReadonlyMap<number, number>;
     /** Algum nó depende do tempo. */
     readonly animated: boolean;
+    /** Os atributos do grafo por domínio (spec 049): a união do que os nós guardam. */
+    readonly attributes: AttributeLayout;
+    /** As marcas dos nós de ponto das regras (spec 049): o que as regras leem fora do grafo (a imagem, a cena). */
+    readonly tags: ReadonlySet<string>;
 }
 
 const isPointInput = (t: SetType | SetPointInput): t is SetPointInput => 'kind' in t;
@@ -147,20 +185,68 @@ export function compileSetGraph(
     const cpuCounts = new Map<number, number>();
     let slots = 0;
     let animated = false;
+    const tags = new Set<string>();
+    // Os atributos de todo o grafo (spec 049): a união do que os nós guardam. O mesmo nome com tipos diferentes no mesmo
+    // domínio é recusado aqui.
+    const stored: AttributeSpec[] = [];
+    for (const id of graph.setOrder()) stored.push(...graph.node(id).set!.attributes.stores);
+    const attributes = AttributeLayout.of(stored);
+    // Os atributos guardados em cada fio (`nó.porta` de saída → `domínio.nome`) e os buffers deles (`nó.porta.@domínio`).
+    const flowing = new Map<string, ReadonlySet<string>>();
+    const producedAttributes = new Map<string, PlannedSet>();
     for (const id of graph.setOrder()) {
         const def = graph.node(id).set!;
         animated ||= def.animated;
         const inputs = new Map<string, PlannedSet>();
         const points = new Map<string, FusedPointPlan>();
+        const arriving = new Set<string>();
+        const attributeInputs = new Map<string, PlannedSet>();
+        const fusedReads: { domain: AttributeDomain; name: string; type: string }[] = [];
         for (const [port, type] of Object.entries(def.inputs)) {
             if (isPointInput(type)) {
                 const sub = graph.pointGraphFor(`${id}.${port}`);
-                if (sub !== undefined) points.set(port, fusePoint(sub, type));
+                if (sub !== undefined) {
+                    points.set(port, fusePoint(sub, type));
+                    for (const tag of sub.tags()) tags.add(tag);
+                    fusedReads.push(...attributeReads(sub));
+                }
                 continue;
             }
             const src = graph.sourceOf(`${id}.${port}`)!;
             for (const set of Object.keys(type.sets))
                 inputs.set(`${port}.${set}`, produced.get(`${src}.${set}`)!);
+            for (const a of flowing.get(src) ?? []) arriving.add(a);
+            for (const domain of ATTRIBUTE_DOMAINS) {
+                const buffer = producedAttributes.get(`${src}.@${domain}`);
+                if (buffer !== undefined) attributeInputs.set(`${port}.${domain}`, buffer);
+            }
+        }
+        // O atributo lido — pelo nó ou por uma regra ligada a ele — tem de ter sido guardado antes, num fio que chega ao nó.
+        const reads: { domain: AttributeDomain; name: string; type?: string }[] = [
+            ...def.attributes.reads,
+            ...fusedReads,
+        ];
+        for (const read of reads) {
+            if (!arriving.has(`${read.domain}.${read.name}`))
+                throw new NodeGraphError(
+                    'unconnected-input',
+                    `SetGraph: '${id}' (${def.name}) lê o atributo '${read.name}' (${read.domain}), que nenhum nó antes dele guarda`,
+                    [id, read.name],
+                );
+            const known = attributes.get(read.name, read.domain)!;
+            if (read.type !== undefined && read.type !== known.type)
+                throw new NodeGraphError(
+                    'type-mismatch',
+                    `SetGraph: '${id}' (${def.name}) lê o atributo '${read.name}' (${read.domain}) como ${read.type}, e ele é guardado como ${known.type}`,
+                    [id, read.name],
+                );
+        }
+        const leaving = new Set(arriving);
+        for (const a of def.attributes.stores) leaving.add(`${a.domain}.${a.name}`);
+        const available = new Map<string, ReadonlySet<string>>();
+        for (const port of Object.keys(def.outputs)) {
+            available.set(port, leaving);
+            flowing.set(`${id}.${port}`, leaving);
         }
         const values = valuesOf(id);
         const capacities = def.capacity({
@@ -178,8 +264,17 @@ export function compileSetGraph(
         });
         const outputs = new Map<string, PlannedSet>();
         for (const [port, type] of Object.entries(def.outputs)) {
+            const from = def.through[port];
             for (const [set, schema] of Object.entries(type.sets)) {
                 const local = `${port}.${set}`;
+                const shared = from !== undefined ? `${from}.${set}` : def.shares[local];
+                if (shared !== undefined) {
+                    // A própria geometria da entrada (ou um conjunto dela): o mesmo conjunto, sem buffer novo.
+                    const same = inputs.get(shared)!;
+                    outputs.set(local, same);
+                    produced.set(`${id}.${local}`, same);
+                    continue;
+                }
                 const capacity = capacities[local];
                 if (capacity === undefined || !Number.isInteger(capacity) || capacity < 1) {
                     throw new NodeGraphError(
@@ -203,7 +298,56 @@ export function compileSetGraph(
                 sets.push(planned);
             }
         }
-        nodes.push({ id, definition: def, inputs, outputs, points });
+        // Os buffers de atributos das saídas: o da entrada quando a geometria só passa (a mesma quantidade de elementos
+        // e nada guardado no domínio); próprio quando o nó guarda no domínio, cria a geometria ou muda a quantidade.
+        const attributeOutputs = new Map<string, PlannedSet>();
+        for (const [port, type] of Object.entries(def.outputs)) {
+            for (const domain of ATTRIBUTE_DOMAINS) {
+                const elements = type.domains[domain];
+                const schema = attributes.schema(domain);
+                if (elements === undefined || schema === undefined) continue;
+                const element = outputs.get(`${port}.${elements}`)!;
+                const rule = def.counts[`${port}.${elements}`];
+                // A contagem igual à de um conjunto da entrada só traz os atributos dela quando esse conjunto é o dos
+                // elementos do mesmo domínio (pontos tirados das faces de uma malha não herdam o buffer dos vértices).
+                const same = typeof rule === 'object' ? rule.same.split('.') : undefined;
+                const sameInput = same === undefined ? undefined : def.inputs[same[0]!];
+                const sameDomain =
+                    sameInput !== undefined
+                    && !isPointInput(sameInput)
+                    && sameInput.domains[domain] === same![1];
+                const source =
+                    def.through[port]
+                    ?? def.shares[`${port}.${elements}`]?.split('.')[0]
+                    ?? (sameDomain ? same![0] : undefined);
+                const arrives =
+                    source === undefined ? undefined : attributeInputs.get(`${source}.${domain}`);
+                const stores = def.attributes.stores.some((a) => a.domain === domain);
+                let planned = arrives;
+                if (planned === undefined || stores) {
+                    planned = {
+                        key: `${id}.${port}.@${domain}`,
+                        schema,
+                        capacity: element.capacity,
+                        slot: element.slot,
+                        count: 'same',
+                    };
+                    sets.push(planned);
+                }
+                attributeOutputs.set(`${port}.${domain}`, planned);
+                producedAttributes.set(`${id}.${port}.@${domain}`, planned);
+            }
+        }
+        nodes.push({
+            id,
+            definition: def,
+            inputs,
+            outputs,
+            points,
+            available,
+            attributeInputs,
+            attributeOutputs,
+        });
     }
-    return { nodes, sets, slots: Math.max(1, slots), cpuCounts, animated };
+    return { nodes, sets, slots: Math.max(1, slots), cpuCounts, animated, attributes, tags };
 }

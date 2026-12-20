@@ -6,6 +6,7 @@ import type {
     UniformBufferSpec,
 } from '../../../scene/contracts/gpu';
 import type { ExtensionParamValue } from '../../../scene/contracts/ExtensionParams';
+import { AttributeLayout } from '../../../scene/graph/AttributeLayout';
 import { compileSetGraph } from '../../../scene/graph/compileSetGraph';
 import { NodeGraph, graphArgument } from '../../../scene/graph/NodeGraph';
 import { setDispatchOffset } from '../../../scene/graph/GraphFlow';
@@ -81,6 +82,9 @@ function context(
         input: (port, set) => memo('inputs', port, set),
         output: (port, set) => memo('outputs', port, set),
         point: (port) => sets.points?.[port],
+        // Sem atributos nestes testes (spec 049: os deles estão em `setAttributes.test.ts`).
+        layout: AttributeLayout.empty,
+        attributes: () => undefined,
         values: () => sets.values ?? {},
         target: (id) => sets.target?.[id],
         // Sem série no teste: o buffer do alvo, como fonte.
@@ -88,6 +92,10 @@ function context(
             const buffer = sets.target?.[id];
             return buffer === undefined ? undefined : { kind: 'buffer' as const, buffer };
         },
+        targetPool: () => undefined,
+        resources: [],
+        poolRange: () => undefined,
+        track: () => undefined,
     };
 }
 

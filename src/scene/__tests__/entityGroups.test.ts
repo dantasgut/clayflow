@@ -38,11 +38,41 @@ class Shape extends Entity implements Resource {
     }
 }
 
+/** Faixa de `n` slots no pool `GroupShape` (secondary): as instâncias de uma entidade (spec 049). */
+class Copies extends Entity implements Resource {
+    state = ResourceState.Uninitialized;
+    constructor(readonly n: number) {
+        super();
+        this.data = { kind: Array.from({ length: n }, () => 0) };
+    }
+    getDescriptors(): readonly GPUDescriptor[] {
+        return [
+            {
+                id: 'copies',
+                role: 'storage-rw',
+                storage: 'pool',
+                schema: ShapeSchema,
+                upload: 'never',
+                count: this.n,
+                secondary: true,
+            },
+        ];
+    }
+    getPipelineDescriptors(): readonly PipelineDescriptor[] {
+        return [];
+    }
+}
+
 const keyOf = vi.fn((entry: EntityEntry) => String((entry.get(Shape).data.kind as number[])[0]));
 const slots = {
     shapes: slot.entities({
         all: [Shape],
-        groups: { schema: InstanceSchema, key: keyOf, instance: [Shape, 'shape'] },
+        groups: {
+            schema: InstanceSchema,
+            key: keyOf,
+            instance: [Shape, 'shape'],
+            range: [Copies, 'copies'],
+        },
     }),
 };
 type Slots = typeof slots;
@@ -212,5 +242,31 @@ describe('grupos de instâncias (C2, spec 007)', () => {
         expect(() => {
             s.rs.acquireInstanceList(new StructSchema('BadInstance', { a: FieldType.f32 }));
         }).toThrow(/único campo u32/);
+    });
+
+    it('faixa de instâncias: a entidade com a faixa contribui com as C posições, em grupo próprio; sai com todas (spec 049)', () => {
+        const s = setup();
+        const plain = [new Shape(0), new Shape(0)];
+        for (const sh of plain) s.scene.world.insert(sh);
+        // Uma entidade com a faixa de 6 posições: a chave dela é própria (a do estágio a distingue).
+        const copies = new Copies(6);
+        const ranged = new Shape(7).add(copies);
+        const id = s.scene.world.insert(ranged);
+        s.frame();
+        const groups = s.bound().groups;
+        const own = groups.find((g) => g.key === '7')!;
+        expect(own.count).toBe(6);
+        const range = s.rs.poolRangeOfResource(copies, 'copies')!;
+        expect(range.count).toBe(6);
+        // Os valores das posições são os slots consecutivos da faixa.
+        const values = s.listWrites.flatMap((w) => w.values);
+        for (let k = 0; k < 6; k++) expect(values).toContain(range.first + k);
+        // O slot principal da entidade no pool segue sendo o do `Shape`, não o da faixa.
+        expect(s.rs.poolSlotOf('GroupShape', id)).not.toBe(range.first);
+        // Os outros grupos seguem normais.
+        expect(groups.find((g) => g.key === '0')!.count).toBe(2);
+        s.scene.world.remove(ranged);
+        s.frame();
+        expect(s.bound().groups.map((g) => g.key)).toEqual(['0']);
     });
 });

@@ -511,7 +511,6 @@ cálculo em estágios que existem. Ao "faço a mudança e meço se fecha os 3 %?
 - **Em aberto**: L13 (3,13 % contra 3 %), os tempos das nuvens (L14), `lights-turning-glass` a conferir, T048b, fases
   9 a 11.
 
-
 ## 2026-12-09 — T048b: as nuvens no referencial do vento em duas partes
 
 Pedido do usuário: "Não quero maos nada em aberto, pare de empurrar com a barriga".
@@ -694,4 +693,3 @@ smoke (T057).
 - **Portões** (T065): tipos, lint (0 erros), formato e os 2629 testes de unidade passam. `PENDENCIAS.md` atualizado
   (L14, L16, a linha da 044). A cópia da partida removida.
 - **Falta**: o pedido de integração no `develop`, a confirmar com o usuário.
-

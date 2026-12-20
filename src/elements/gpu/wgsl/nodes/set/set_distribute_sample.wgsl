@@ -1,13 +1,16 @@
 // Nó `set.distributeOnMesh` (spec 031): o candidato i = t · K + k é o k-ésimo ponto do triângulo t, em coordenadas
 // baricêntricas uniformes na área tiradas do hash (semente, t, 3k) e (semente, t, 3k + 1): s = √r₁,
-// w = (1 − s, s(1 − r₂), s·r₂). Posição, normal (interpolada e normalizada; +y se nula) e uv interpolados. Só depende de
-// (semente, t, k) — nunca da ordem das invocações.
+// w = (1 − s, s(1 − r₂), s·r₂). Posição, normal (interpolada e normalizada; +y se nula) e uv interpolados; os três
+// vértices e os pesos seguem junto (spec 049: a origem do ponto, para os atributos). Só depende de (semente, t, k) —
+// nunca da ordem das invocações.
 // Requer: set_common, noise, distribute, mesh_vertices_in, mesh_triangles_in.
 
 struct DistributeSample {
     position: vec3f,
     normal: vec3f,
     uv: vec2f,
+    corners: vec3u,
+    weights: vec3f,
 }
 
 fn distribute_sample(i: u32) -> DistributeSample {
@@ -26,5 +29,5 @@ fn distribute_sample(i: u32) -> DistributeSample {
     var n = vec3f(0.0, 1.0, 0.0);
     if (len > 0.0) { n = m / len; }
     let uv = w.x * vec2f(a.u, a.v) + w.y * vec2f(b.u, b.v) + w.z * vec2f(c.u, c.v);
-    return DistributeSample(p, n, uv);
+    return DistributeSample(p, n, uv, vec3u(tri.a, tri.b, tri.c), w);
 }

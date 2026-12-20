@@ -308,6 +308,7 @@ export class FlowRuntime {
                             shader: spec.shader,
                             entryPoints: [spec.entryPoint],
                             ...(spec.constants === undefined ? {} : { constants: spec.constants }),
+                            ...(spec.preferAsync === true ? { preferAsync: true } : {}),
                         },
                         false,
                     );
@@ -1580,6 +1581,13 @@ class SetEntry implements GroupMember {
     get recordSlot(): number | undefined {
         const key = this.decl.record?.schema.name;
         return key === undefined ? undefined : this.directory.poolSlotOf(key, this.entityId);
+    }
+
+    get recordCount(): number {
+        const key = this.decl.record?.schema.name;
+        const range =
+            key === undefined ? undefined : this.directory.poolRangeOf(key, this.entityId);
+        return range?.count ?? 1;
     }
 
     /** Recurso do tipo na entidade (poucos por entidade: busca linear, sem cópia por entrada). */

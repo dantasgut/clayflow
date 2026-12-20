@@ -284,6 +284,139 @@ export const scaleMesh = defineSetNode({
 - As primitivas `PrefixSum`, `RadixSort`, `Compaction` e `Reduce` aceitam a contagem da GPU (`{ counts, index }`) —
   é assim que os nós `set.prefixSum`, `set.sort`, `set.compact` e `set.reduce` são feitos.
 
+## Grafo de geometria
+
+O grafo de conjunto também monta **geometria**: a malha do chão, as cópias de uma peça sobre ele e o que uma regra lê
+de outra geometria. Tudo na GPU, sem leitura de volta; o autor escreve o grafo e o material, e nenhum código de
+sombreamento (spec 049).
+
+### Um exemplo inteiro
+
+Um chão por ruído, pedras nas encostas e a cor pela altura. O mesmo código roda no catálogo (`?scene=terreno-grafo`) e
+no caso `terreno` do smoke `geometryGraph`; o grafo tem 13 nós e 12 ligações, o material 4 nós.
+
+```ts
+function terreno(app: Application) {
+    const owner = new Transform();
+    const rocks = new InstanceRange({ capacity: 4096, owner });
+    const relief = new NodeGraph({
+        nodes: {
+            grid: nodes.set.grid.with({ resolution: [129, 129], size: [40, 40] }),
+            at: graphArgument('position'),
+            noise: nodes.noise.fbm3.with({ scale: 0.1, seed: 3, octaves: 4 }),
+            lift: nodes.set.displace.with({ scale: 4 }),
+            normals: nodes.set.recomputeNormals,
+            n: graphArgument('normal'),
+            ny: nodes.math.split3,
+            flat: nodes.math.value.with({ value: 0.85 }),
+            steep: nodes.condition.compare.with({ op: compareOps.less }),
+            scatter: nodes.set.distributeSpaced.with({ per_triangle: 1, distance: 0.8 }),
+            copies: instanceOnPoints(),
+            ground: nodes.set.meshOutput,
+            stones: instancesOutput(1),
+        },
+        links: [
+            ['at.value', 'noise.p'],
+            ['noise.value', 'lift.height'],
+            ['grid.mesh', 'lift.mesh'],
+            ['lift.mesh', 'normals.mesh'],
+            ['normals.mesh', 'ground.mesh'],
+            ['n.value', 'ny.v'],
+            ['ny.y', 'steep.a'],
+            ['flat.value', 'steep.b'],
+            ['normals.mesh', 'scatter.mesh'],
+            ['steep.value', 'scatter.density'],
+            ['scatter.points', 'copies.points'],
+            ['copies.instances', 'stones.instances'],
+        ],
+    });
+    const paint = new NodeGraph({
+        nodes: {
+            s: nodes.input.surfaceSample(),
+            y: nodes.math.split3,
+            c: nodes.color.ramp4.with({
+                stop0: [0.2, 0.4, 0.1, -1],
+                stop1: [0.5, 0.4, 0.2, 0],
+                stop2: [0.5, 0.5, 0.5, 1],
+                stop3: [1, 1, 1, 2],
+            }),
+            out: nodes.output.surfaceParams,
+        },
+        links: [
+            ['s.world_position', 'y.v'],
+            ['y.y', 'c.t'],
+            ['c.color', 'out.base_color'],
+        ],
+        output: 'out.value',
+    });
+    app.world.insert(
+        new SetGraph({ graph: relief })
+            .add(new GraphGeometry({ vertexCapacity: 129 * 129, indexCapacity: 2 * 128 * 128 * 3 }))
+            .add(new GraphInstances([rocks]))
+            .add(new StandardMaterial({ roughness: 0.9 }))
+            .add(new MaterialFunction({ graph: paint }))
+            .add(owner),
+    );
+    app.world.insert(
+        new SphereGeometry({ radius: 0.25 })
+            .add(new StandardMaterial())
+            .add(new Transform())
+            .add(rocks),
+    );
+}
+```
+
+O chão (`set.meshOutput`) e as pedras (`set.instancesOutput`) saem do mesmo grafo. As pedras são **instâncias** de uma
+peça comum (`InstanceRange` na entidade da peça, `GraphInstances` na do grafo): desenhadas, com sombra, nos reflexos e na
+luz rebatida como qualquer instância, e a memória por cópia é só a matriz (cem mil cópias custam o mesmo, no desenho,
+que cem mil instâncias postas à mão: razão medida 1,00). As posições que o grafo não usa ficam de escala zero e não
+aparecem em lugar nenhum.
+
+### Atributos com nome
+
+`storeAttribute(nome, tipo)` guarda o valor de uma regra no elemento (ponto, face ou cópia); `attributeInput(nome, tipo)`
+o lê numa regra adiante; `convertDomain` passa de um domínio a outro. O compilador do grafo infere o layout (a união do que
+os nós guardam) e recusa a leitura de um atributo que nenhum nó antes guardou, ou com outro tipo, dizendo o nó e o nome.
+Os nós que agem sobre elementos aceitam uma entrada `selection` (uma regra: age onde passa de 0,5).
+
+Até o material: `attributeChannels([{ name, type }])` declara até oito números por vértice, o mesmo objeto vai para
+`new GraphGeometry({ attributes })`, para `meshOutputWith(canais)` e (`canais.input(nome)`) para o grafo de material; os
+atributos por cópia (`instanceOnPoints([{ name, type }])`, `InstanceRange({ attributes })`,
+`instancesOutput(peças, canais)`) chegam do mesmo jeito.
+
+### Operações
+
+`set.box`, `set.sphere`, `set.cylinder`, `set.cone`, `set.disc` (primitivas), `set.transform`, `set.joinGeometry`,
+`set.subdivide`, `deleteGeometry('point' | 'face')`, `meshToPoints('vertices' | 'faces')`, `set.setPosition`,
+`set.distributeOnMesh` e `set.distributeSpaced` (distância mínima), `set.realizeCopies` (as cópias de uma peça como malha,
+para quem precisa de uma malha só). Cada nó tem a referência na CPU em `reference/set.ts` e é estável: a mesma semente e as
+mesmas entradas dão o mesmo resultado, bit a bit, em duas execuções e a 10⁶ m da origem.
+
+### Ler outra geometria
+
+```ts
+const aoChao = nodes.query.raycast(chao, canais?); // chao: o GraphGeometry (ou outra geometria) consultada
+const perto = nodes.query.nearest(chao, canais?);
+// raycast: entradas origin, direction, reach; saídas hit, distance, position, normal, uv (+ um atributo por canal)
+// nearest: entradas point, reach; saídas found, distance, position, normal, uv (+ um atributo por canal)
+```
+
+As contas valem no espaço local do dono do grafo. A consulta usa a estrutura de raios da cena (a mesma da luz e dos
+reflexos; a cena precisa de um `RayScene`) como o quadro anterior a deixou — o grafo roda antes de ela ser refeita —, então
+o chão chega ao grafo que o consulta um quadro depois, e o grafo que consulta roda de novo sozinho quando o consultado
+grava. A ordem entre grafos é resolvida pelo motor; grafos que se consultam em ciclo são recusados (`graphCycle`, com o
+caminho) e não rodam. Uma regra também amostra o campo da cena (`nodes.field.sample`) e uma imagem (`nodes.image.virtual`;
+o grafo é relido quando as páginas ficam residentes).
+
+### No motor
+
+- Colisão e consultas: `MeshCollider.fromGraph(geometria)` reúne os triângulos da GPU e refaz o colisor quando o grafo
+  reescreve (com um quadro de atraso).
+- Valores de parâmetro (`graph.values.nó_parâmetro`) reexecutam sem recompilar; a estrutura nova (`setGraph`) compila em
+  segundo plano e o resultado anterior segue valendo até ficar pronto.
+- Um grafo parado não custa: nenhum passe por quadro (razão 1,001 contra a malha pronta).
+- Excesso de capacidade: o que passa do teto de um conjunto é descartado, e o evento `graphCapacityExceeded` diz qual.
+
 ## Sub-grafos
 
 ```ts
@@ -665,6 +798,8 @@ e as saídas (`meshOutput`, `pointsOutput`). Tipos de porta: `mesh` (vértices `
 | `set.reduce` | soma, mínimo ou máximo (`op` 0, 1, 2) a um valor | CPU (1) |
 | `set.meshOutput` | a malha na `GraphGeometry` alvo (vértices, índices, arame, registro indireto) | — |
 | `set.pointsOutput` | os pontos como vértices da `GraphGeometry` alvo, para sprites | — |
+
+Os nós da geometria (primitivas, operações, cópias, atributos e consultas) estão em [Grafo de geometria](#grafo-de-geometria).
 
 ## Erros
 

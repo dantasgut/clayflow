@@ -512,4 +512,3 @@ tetos do `clouds` por frações do quadro foi escrita e desfeita: as frações t
 
 **Passam inteiros**: `refraction`, `clouds`, `globalIllumination`, `antialiasing`, `fog`, `sky`, `orbitals`,
 `particleEffects`. **Aberto**: só o `materials` da C19, que depende do aval do usuário por caso.
-

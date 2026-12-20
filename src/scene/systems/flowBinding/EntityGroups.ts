@@ -11,6 +11,11 @@ export interface InstanceListHost {
     clearInstance(poolKey: string, index: number): void;
     poolKeyOf(resource: Resource, descId: string): string | undefined;
     poolSlotOf(poolKey: string, entityId: EntityId): number | undefined;
+    /** A faixa que o descritor do Resource ocupa no pool dele (spec 049). */
+    poolRangeOfResource(
+        resource: Resource,
+        descId: string,
+    ): { readonly first: number; readonly count: number } | undefined;
 }
 
 /**
@@ -30,8 +35,16 @@ interface Group {
     base: number;
     capacity: number;
     readonly members: GroupMember[];
-    /** Valor gravado na lista por membro (mesma ordem de `members`). */
+    /** Grupo de uma entidade com faixa de instâncias (spec 049): as posições são dela, todas. */
+    ranged: boolean;
+    /** Valor gravado na lista por posição (mesma ordem de `members`). */
     readonly values: number[];
+}
+
+/** O valor de instância de uma entrada: o primeiro e quantas posições (1, ou a faixa de instâncias, spec 049). */
+interface InstanceValue {
+    readonly first: number;
+    readonly count: number;
 }
 
 /** Capacidade do primeiro segmento de um grupo. */
@@ -87,6 +100,17 @@ export class EntityGroups {
         const index = entry.groupIndex;
         entry.groupOf = undefined;
         entry.groupIndex = -1;
+        if (group.ranged) {
+            // A entidade com faixa tem grupo próprio: sai com todas as posições.
+            for (let i = 0; i < group.values.length; i++)
+                this.resources.clearInstance(this.poolKey, group.base + i);
+            group.members.length = 0;
+            group.values.length = 0;
+            this.groups.delete(group.key);
+            this.freeSegment(group.base, group.capacity);
+            this.list = null;
+            return;
+        }
         const last = group.members.length - 1;
         if (index !== last) {
             const moved = group.members[last]!;
@@ -114,7 +138,13 @@ export class EntityGroups {
         }
         const key = this.declaration.key(entry);
         const value = this.valueOf(entry);
-        if (key === group.key && value === group.values[entry.groupIndex]) return;
+        const count = group.ranged ? group.values.length : 1;
+        if (
+            key === group.key
+            && value?.count === count
+            && value.first === group.values[entry.groupIndex]
+        )
+            return;
         this.remove(entry);
         if (value !== undefined) this.insert(entry, key, value);
     }
@@ -132,7 +162,35 @@ export class EntityGroups {
         this.resources.releaseInstanceList(this.declaration.schema);
     }
 
-    private insert(entry: GroupMember, key: string, value: number): void {
+    private insert(entry: GroupMember, key: string, value: InstanceValue): void {
+        if (value.count > 1) {
+            // A faixa de instâncias (spec 049): grupo próprio, um segmento com as C posições (potência de 2 acima).
+            if (this.groups.has(key))
+                throw new Error(
+                    `EntityGroups: a chave '${key}' tem uma entidade com faixa de instâncias e outra no mesmo grupo — `
+                        + 'a chave do estágio tem de distinguir a entidade.',
+                );
+            let capacity = INITIAL_SEGMENT;
+            while (capacity < value.count) capacity *= 2;
+            const group: Group = {
+                key,
+                base: this.allocSegment(capacity),
+                capacity,
+                members: [],
+                ranged: true,
+                values: [],
+            };
+            this.groups.set(key, group);
+            for (let k = 0; k < value.count; k++) {
+                group.members.push(entry);
+                group.values.push(value.first + k);
+                this.resources.setInstance(this.poolKey, group.base + k, value.first + k);
+            }
+            entry.groupOf = group;
+            entry.groupIndex = 0;
+            this.list = null;
+            return;
+        }
         let group = this.groups.get(key);
         if (group === undefined) {
             group = {
@@ -140,18 +198,23 @@ export class EntityGroups {
                 base: this.allocSegment(INITIAL_SEGMENT),
                 capacity: INITIAL_SEGMENT,
                 members: [],
+                ranged: false,
                 values: [],
             };
             this.groups.set(key, group);
+        } else if (group.ranged) {
+            throw new Error(
+                `EntityGroups: a chave '${key}' é de uma entidade com faixa de instâncias e outra entrou no grupo.`,
+            );
         } else if (group.members.length === group.capacity) {
             this.relocate(group);
         }
         const index = group.members.length;
         group.members.push(entry);
-        group.values.push(value);
+        group.values.push(value.first);
         entry.groupOf = group;
         entry.groupIndex = index;
-        this.resources.setInstance(this.poolKey, group.base + index, value);
+        this.resources.setInstance(this.poolKey, group.base + index, value.first);
         this.list = null;
     }
 
@@ -185,15 +248,35 @@ export class EntityGroups {
         list.push(base);
     }
 
-    /** Slot do registro do conjunto, ou o slot de pool do descritor nomeado. */
-    private valueOf(entry: EntityEntry): number | undefined {
+    /**
+     * O valor de instância da entrada: o slot do registro do conjunto, ou o slot de pool do descritor nomeado — e, com a
+     * faixa de instâncias (spec 049) de uma entidade que a tem, as C posições dela a partir daí.
+     */
+    private valueOf(entry: EntityEntry): InstanceValue | undefined {
+        const declared = this.declaration.range;
+        const owner =
+            declared === undefined
+                ? undefined
+                : entry.resources.find((r) => r instanceof declared[0]);
+        const range =
+            owner === undefined
+                ? undefined
+                : this.resources.poolRangeOfResource(owner, declared![1]);
+        // Com a faixa declarada no Resource da entidade e ainda não alocada, a entrada fica de fora até ela existir.
+        if (owner !== undefined && range === undefined) return undefined;
+        const count = range?.count ?? 1;
         const instance = this.declaration.instance;
-        if (instance === 'record') return entry.recordSlot;
+        if (instance === 'record') {
+            const slot = entry.recordSlot;
+            return slot === undefined ? undefined : { first: slot, count };
+        }
+        // Com a faixa, o valor de cada posição é o slot do descritor da faixa (as matrizes das cópias).
+        if (range !== undefined) return { first: range.first, count };
         const [type, descId] = instance;
         const resource = entry.get(type);
         const poolKey = this.resources.poolKeyOf(resource, descId);
-        return poolKey === undefined
-            ? undefined
-            : this.resources.poolSlotOf(poolKey, entry.entityId);
+        const slot =
+            poolKey === undefined ? undefined : this.resources.poolSlotOf(poolKey, entry.entityId);
+        return slot === undefined ? undefined : { first: slot, count: 1 };
     }
 }

@@ -60,6 +60,11 @@ export interface WorkKernel {
     readonly bindings: BindingSources;
     /** Constantes `override` do shader. */
     readonly constants?: Readonly<Record<string, number>>;
+    /**
+     * Compila em segundo plano (o quadro não espera): `compute(id)` devolve `undefined` até ficar pronto, e quem usa o
+     * kernel só o grava depois (spec 049: o grafo editado segue com o resultado anterior até compilar o novo).
+     */
+    readonly preferAsync?: boolean;
 }
 
 /**

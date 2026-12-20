@@ -32,6 +32,12 @@ export function fakeResourceCore(): {
     const copies: FakeCopy[] = [];
     const core = {
         create: vi.fn(<S>(spec: S) => spec),
+        // A compilação em segundo plano, resolvida na hora: o `then` chama o retorno de chamada já (sem microtask), para
+        // os testes que gravam logo depois de criar (o spec é o mesmo de `create`).
+        createAsync: vi.fn(<S>(spec: S) => {
+            (core.create as (s: unknown) => unknown)(spec);
+            return { then: (ok: (value: S) => unknown) => ok(spec) };
+        }),
         write: vi.fn((spec: ResourceSpec, data: ArrayBufferView, offset?: number) => {
             const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
             writes.push({ spec, bytes, offset: offset ?? 0 });

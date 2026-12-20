@@ -386,6 +386,27 @@ export interface EngineReadyPayload {
 }
 
 /**
+ * Payload do evento `graphCapacityExceeded` (spec 049, FR-028): os conjuntos do grafo da entidade que passaram da
+ * capacidade na última execução lida — o excesso foi descartado.
+ */
+export interface GraphCapacityExceededPayload {
+    /** A entidade com o grafo. */
+    readonly entityId: EntityId;
+    /** Por conjunto: a chave (`nó.porta.conjunto`), a capacidade e quantos elementos o grafo pediu. */
+    readonly sets: readonly {
+        readonly key: string;
+        readonly capacity: number;
+        readonly requested: number;
+    }[];
+}
+
+/** Payload de `graphCycle` (spec 049, FR-023): as entidades do ciclo, na ordem em que uma consulta a seguinte. */
+export interface GraphCyclePayload {
+    readonly entities: readonly EntityId[];
+    readonly message: string;
+}
+
+/**
  * Payload do evento `graphTargetMissing` (spec 031, N2): um nó de saída de um grafo de conjunto pediu o alvo da entidade
  * (a geometria que ele escreve) e a entidade não o tem — a saída não grava nada até o alvo entrar (`World.attach`).
  */
@@ -607,6 +628,16 @@ export interface EventMap {
     consumerMissing: ConsumerMissingPayload;
     /** O `GraphFlow` emite quando um nó de saída de um grafo de conjunto fica sem o alvo na entidade (spec 031, N2). */
     graphTargetMissing: GraphTargetMissingPayload;
+    /**
+     * O `GraphFlow` emite quando um conjunto de um grafo de geometria pediu mais elementos do que a capacidade dele
+     * (spec 049, FR-028): o excesso foi descartado na GPU. A contagem é lida com atraso, sem parar o quadro.
+     */
+    graphCapacityExceeded: GraphCapacityExceededPayload;
+    /**
+     * Grafos de geometria que se consultam em ciclo (spec 049, FR-023): cada um lê a geometria que o outro escreve, e
+     * nenhum pode vir primeiro. Os grafos do ciclo não rodam até o ciclo se desfazer.
+     */
+    graphCycle: GraphCyclePayload;
     /** A C2 emite uma vez por quadro medido, quando a leitura de tempo de GPU dele chega (spec 034). */
     gpuFrameTimed: GpuFrameTimedPayload;
     /** O `VirtualTextureFlow` pede à fonte de uma imagem virtual os texels de um retângulo (spec 034, T060c). */
@@ -615,6 +646,11 @@ export interface EventMap {
     virtualTextureDelivery: VirtualTextureDeliveryPayload;
     /** O `VirtualTextureFlow` entrega à fonte um nível reduzido calculado na GPU (spec 034, T060c). */
     virtualTextureLevel: VirtualTextureLevelPayload;
+    /**
+     * Páginas de uma imagem virtual ficaram residentes no atlas (spec 049): quem leu a imagem com as páginas que
+     * faltavam — um grafo de geometria que a amostra numa regra — a lê de novo.
+     */
+    virtualTextureResident: { readonly textures: Resource };
 }
 
 /** União dos nomes de evento conhecidos (chaves do EventMap). */

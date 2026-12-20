@@ -1,5 +1,13 @@
 import type { NodeDefinition } from '../../scene/graph/NodeDefinition';
+import type { AttributeDomain, AttributeType } from '../../scene/graph/AttributeLayout';
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
+import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
+import { instanceOnPoints } from './set/instances';
+import { instancesOutput } from './set/instancesOutput';
+import { nearest, raycast } from './set/query';
+import { meshOutputWith } from './set/output';
+import { attributeChannels } from '../geometry/AttributeChannels';
+import { deleteGeometry, meshToPoints } from './set/meshOps';
 import { condition } from './condition';
 import { field } from './field';
 import { input } from './input';
@@ -18,6 +26,7 @@ import {
     compact,
     displace,
     distributeOnMesh,
+    distributeSpaced,
     grid,
     meshOutput,
     pointsOutput,
@@ -26,7 +35,18 @@ import {
     recomputeNormals,
     reduce,
     sequence,
+    setPointsPosition,
+    setPosition,
     sort,
+    box,
+    sphere,
+    cylinder,
+    cone,
+    disc,
+    transform,
+    joinGeometry,
+    subdivide,
+    realizeCopies,
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
@@ -37,7 +57,40 @@ export { SetNodeKernels } from './set/SetNodeKernels';
  * Os tipos de porta dos nós de conjunto e os registros deles (spec 031, N6): com eles um nó de conjunto escrito fora do
  * motor (`defineSetNode`) liga as portas de malha, de pontos e de inteiros aos nós da biblioteca.
  */
-export { MESH, POINTS, U32S, MeshTriangleSchema, SetPointSchema, SetU32Schema } from './set';
+export {
+    MESH,
+    POINTS,
+    INSTANCES,
+    U32S,
+    MeshTriangleSchema,
+    SetPointSchema,
+    SetInstanceSchema,
+    SetU32Schema,
+} from './set';
+/**
+ * Os atributos com nome na geometria de um grafo (spec 049): `storeAttribute(nome, tipo, domínio)` é o nó de conjunto
+ * que guarda o valor de uma regra; `attributeInput(nome, tipo, domínio)`, o nó de ponto que o lê numa regra;
+ * `convertDomain(nome, tipo, de)` leva um atributo da malha de ponto para face ou de face para ponto.
+ */
+export {
+    storeAttribute,
+    convertDomain,
+    attribute as attributeInput,
+    type AttributeCarrier,
+    type AveragedAttributeType,
+} from './set/attributes';
+/**
+ * Nós de malha com modo (spec 049): `deleteGeometry('point' | 'face')` apaga os elementos selecionados por uma regra;
+ * `meshToPoints('vertices' | 'faces')` devolve a malha como nuvem de pontos.
+ */
+export {
+    deleteGeometry,
+    meshToPoints,
+    instanceOnPoints,
+    meshOutputWith,
+    instancesOutput,
+    type CarriedAttribute,
+} from './set';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';
@@ -48,6 +101,7 @@ const set = {
     displace,
     recomputeNormals,
     distributeOnMesh,
+    distributeSpaced,
     realizeInstances,
     sequence,
     prefixSum,
@@ -56,6 +110,18 @@ const set = {
     reduce,
     meshOutput,
     pointsOutput,
+    setPosition,
+    setPointsPosition,
+    box,
+    sphere,
+    cylinder,
+    cone,
+    disc,
+    transform,
+    joinGeometry,
+    subdivide,
+    instanceOnPoints: instanceOnPoints(),
+    realizeCopies,
 } as const;
 
 /**
@@ -86,6 +152,8 @@ export const nodes = {
     relief,
     height,
     image,
+    /** As consultas a outra geometria nas regras de um grafo de geometria (spec 049). */
+    query: { raycast, nearest },
     set,
 } as const;
 
@@ -117,4 +185,75 @@ export const defaultNodeRegistry = new NodeRegistry([
     ...Object.values(height),
     // O nó da imagem de uma vista é criado por nome de vista (`image.view(nome)`): fora do registro.
     image.virtual,
+    deleteGeometry('point'),
+    deleteGeometry('face'),
+    meshToPoints('vertices'),
+    meshToPoints('faces'),
 ]);
+
+// Os nós de atributo são criados por função, com o nome, o tipo e o domínio do atributo no nome do nó (spec 049): o
+// registro os refaz pelo nome.
+const ATTRIBUTE_TYPES: readonly string[] = ['f32', 'vec3f', 'color', 'i32', 'bool'];
+const ATTRIBUTE_DOMAINS: readonly string[] = ['point', 'face', 'instance'];
+/** As partes de `a.b.c…` quando são exatamente `count`; senão `undefined`. */
+const parts = (rest: string, count: number): string[] | undefined => {
+    const list = rest.split('.');
+    return list.length === count ? list : undefined;
+};
+defaultNodeRegistry.family('input.attribute.', (rest) => {
+    const p = parts(rest, 3);
+    if (p === undefined || !ATTRIBUTE_DOMAINS.includes(p[0]!) || !ATTRIBUTE_TYPES.includes(p[2]!))
+        return undefined;
+    return attribute(p[1]!, p[2] as AttributeType, p[0] as AttributeDomain);
+});
+defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
+    const p = parts(rest, 4);
+    if (p === undefined || !ATTRIBUTE_TYPES.includes(p[3]!)) return undefined;
+    const known = ['mesh.point', 'mesh.face', 'points.point', 'instances.instance'];
+    if (!known.includes(`${p[0]}.${p[1]}`)) return undefined;
+    return storeAttribute(
+        p[2]!,
+        p[3] as AttributeType,
+        p[1] as AttributeDomain,
+        p[0] as AttributeCarrier,
+    );
+});
+defaultNodeRegistry.family('set.instanceOnPoints.carry.', (rest) => {
+    const list = rest.split('.');
+    if (list.length === 0 || list.length % 2 !== 0) return undefined;
+    const carry: { name: string; type: AttributeType }[] = [];
+    for (let k = 0; k < list.length; k += 2) {
+        if (!ATTRIBUTE_TYPES.includes(list[k + 1]!)) return undefined;
+        carry.push({ name: list[k]!, type: list[k + 1] as AttributeType });
+    }
+    return instanceOnPoints(carry);
+});
+defaultNodeRegistry.family('set.meshOutput.attributes.', (rest) => {
+    const list = rest.split('.');
+    if (list.length === 0 || list.length % 2 !== 0) return undefined;
+    const attributes: { name: string; type: AttributeType }[] = [];
+    for (let k = 0; k < list.length; k += 2) {
+        if (!ATTRIBUTE_TYPES.includes(list[k + 1]!)) return undefined;
+        attributes.push({ name: list[k]!, type: list[k + 1] as AttributeType });
+    }
+    return meshOutputWith(attributeChannels(attributes));
+});
+defaultNodeRegistry.family('set.instancesOutput.', (rest) => {
+    const list = rest.split('.');
+    const pieces = Number(list[0]);
+    if (!Number.isInteger(pieces) || pieces < 1) return undefined;
+    if (list.length === 1) return instancesOutput(pieces);
+    if (list[1] !== 'attributes' || list.length % 2 !== 0) return undefined;
+    const attributes: { name: string; type: AttributeType }[] = [];
+    for (let k = 2; k < list.length; k += 2) {
+        if (!ATTRIBUTE_TYPES.includes(list[k + 1]!)) return undefined;
+        attributes.push({ name: list[k]!, type: list[k + 1] as AttributeType });
+    }
+    return instancesOutput(pieces, attributeChannels(attributes));
+});
+defaultNodeRegistry.family('set.convertDomain.', (rest) => {
+    const p = parts(rest, 3);
+    if (p === undefined || (p[0] !== 'point' && p[0] !== 'face')) return undefined;
+    if (p[2] !== 'f32' && p[2] !== 'vec3f' && p[2] !== 'color') return undefined;
+    return convertDomain(p[1]!, p[2], p[0]);
+});

@@ -1,7 +1,7 @@
 {
   "profile": "apple-metal-3",
-  "date": "2026-10-28",
-  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+  "date": "2026-12-18",
+  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
   "adapter": {
     "vendor": "apple",
     "architecture": "metal-3",
@@ -44,6 +44,7 @@
   "features": [
     "atomic-vec2u-min-max",
     "bgra8unorm-storage",
+    "chromium-experimental-sampling-resource-table",
     "chromium-experimental-subgroup-matrix",
     "clip-distances",
     "core-features-and-limits",

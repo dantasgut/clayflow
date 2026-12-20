@@ -12,10 +12,12 @@ import surfaceColliderPointsSource from '../../gpu/wgsl/kernels/surface_collider
 import surfaceColliderMeshSignSource from '../../gpu/wgsl/kernels/surface_collider_mesh_sign.wgsl?raw';
 import surfaceColliderMeshPointsSource from '../../gpu/wgsl/kernels/surface_collider_mesh_points.wgsl?raw';
 import surfaceMeshBuildSource from '../../gpu/wgsl/kernels/surface_mesh_build.wgsl?raw';
+import surfaceColliderMeshGatherSource from '../../gpu/wgsl/kernels/surface_collider_mesh_gather.wgsl?raw';
 import surfaceMeshBoxesSource from '../../gpu/wgsl/kernels/surface_mesh_boxes.wgsl?raw';
 import { lbvhResources, rayCommon, rayReduce } from '../../gpu/shaders/lbvh';
 import { collisionTreeResources } from './collision';
 import { MeshCollider } from '../colliders/MeshCollider';
+import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
 import { surfaceAt, surfaceResources } from '../../geometry/shaders';
 import { SurfaceParamsSchema } from '../../geometry/SurfaceSchemas';
 import { transformsResource } from '../../scene/resources';
@@ -128,6 +130,35 @@ export const surfaceColliderPoints = wgslModule({
 export const meshColliderVertices = bakeBuffer('mesh_vertices', 'read', {
     schema: MeshCollider.vertexSchema,
     array: true,
+});
+
+/** A geometria de grafo (a fonte do colisor de malha, spec 049): os vértices, os índices e o registro indireto dela. */
+export const meshSourceResources = Object.freeze({
+    vertices: bakeBuffer('mesh_src_vertices', 'read', { schema: MeshVertexSchema, array: true }),
+    indices: bakeBuffer('mesh_src_indices', 'read', { wgsl: 'u32', array: true }),
+    indirect: bakeBuffer('mesh_src_indirect', 'read', { wgsl: 'u32', array: true }),
+    out: bakeBuffer('mesh_vertices_out', 'read_write', {
+        schema: MeshCollider.vertexSchema,
+        array: true,
+    }),
+});
+
+/**
+ * Passada 0 da construção de um colisor de malha com fonte numa geometria de grafo (spec 049): os triângulos dela, na
+ * contagem viva da GPU, como os vértices do colisor.
+ */
+export const surfaceColliderMeshGather = wgslModule({
+    name: 'surface_collider_mesh_gather',
+    source: surfaceColliderMeshGatherSource,
+    requires: [
+        surfaceColliderCommon,
+        WORKGROUP_SIZE.module,
+        meshSourceResources.vertices,
+        meshSourceResources.indices,
+        meshSourceResources.indirect,
+        meshSourceResources.out,
+    ],
+    structs: [SurfaceBakeParamsSchema, MeshVertexSchema, MeshCollider.vertexSchema],
 });
 
 /** Passada 1 da construção de um colisor de malha (P2): os vértices dos triângulos como amostras, com a caixa. */

@@ -28,17 +28,17 @@ por páginas, traçado em meia resolução com acúmulo, e nível de detalhe de 
 
 ## 2. Onde o tempo vai hoje (M4, medido)
 
-| O quê | Custo de GPU por quadro | Observação |
-|---|---|---|
-| Cena de tempestade inteira (041), 1280 × 720 | ~20 ms | ~50 quadros por segundo |
-| Nuvens sozinhas, paradas | 2,3 ms | teto 3 ms |
-| Nuvens com o sol no ritmo real | 2,78 ms | era 4,19 antes da rodada de otimização |
-| Galeria de materiais, a maioria das famílias, 1440 × 960 | 7–14 ms | com céu e luz rebatida |
-| Quadro com vidro (refração traçada) | ~36 ms | |
-| Reflexo nítido dos opacos lisos | +4,5 a 5,5 ms | onde não havia traçado |
-| Luz de área, três painéis | +7 a 11 ms | integrada por pixel, sem ruído |
-| SSS | 0,2–4,3 ms | cresce com a área de tela coberta |
-| Deslocamento de perto (triângulos de ~1 px) | 35–95 ms | 3 a 6 esferas grandes |
+| O quê                                                    | Custo de GPU por quadro | Observação                             |
+| -------------------------------------------------------- | ----------------------- | -------------------------------------- |
+| Cena de tempestade inteira (041), 1280 × 720             | ~20 ms                  | ~50 quadros por segundo                |
+| Nuvens sozinhas, paradas                                 | 2,3 ms                  | teto 3 ms                              |
+| Nuvens com o sol no ritmo real                           | 2,78 ms                 | era 4,19 antes da rodada de otimização |
+| Galeria de materiais, a maioria das famílias, 1440 × 960 | 7–14 ms                 | com céu e luz rebatida                 |
+| Quadro com vidro (refração traçada)                      | ~36 ms                  |                                        |
+| Reflexo nítido dos opacos lisos                          | +4,5 a 5,5 ms           | onde não havia traçado                 |
+| Luz de área, três painéis                                | +7 a 11 ms              | integrada por pixel, sem ruído         |
+| SSS                                                      | 0,2–4,3 ms              | cresce com a área de tela coberta      |
+| Deslocamento de perto (triângulos de ~1 px)              | 35–95 ms                | 3 a 6 esferas grandes                  |
 
 Leitura: cada recurso, sozinho, cabe ou quase cabe. O problema é a **soma**: uma cena com vidro, reflexo, luz de área,
 SSS, deslocamento e luz rebatida passa de 100 ms no M4.
@@ -59,20 +59,20 @@ Três documentos vieram de uma sessão de outro projeto. A v1 e a v2 são gerais
 
 ### O que procede (conferido)
 
-| Afirmação da v3 | Conferido em | Resultado |
-|---|---|---|
-| As medidas são todas do M4 | `specs/039-tracado-em-ondas/baseline.md` | Procede |
-| A física dá até 4 passos por quadro | `src/scene/time/Time.ts`, `maxStepsPerFrame: 4` | Procede |
-| `inFlight` soma a cada envio, não a cada quadro | `GpuEngineCore.submit()` | Procede |
-| Cada leitura de volta faz um envio próprio, com buffer de staging novo | `ResourceSystem`, `read:${readBatch++}` + `core.submit()` | Procede |
-| O limite padrão é 2 quadros em voo, e o laço pára o quadro quando estoura | `Engine.ts` (`?? 2`), `GameLoop.tick` | Procede |
-| A refração lê a fila de volta todo quadro | `RefractionFlow.measureQueue` | Procede, e **piorou na 011**: agora são duas leituras (`queueCount` e `roundCount`) |
-| 256 bytes sem uso no registro custam +6 ms | `baseline.md`: 21,6 → 27,6 ms | Procede |
-| O despacho indireto custa ~10× o direto no Chrome | `baseline.md`: 11,58 µs contra 1,12 µs | Procede |
-| `f16` não é usado em nenhum shader | busca por `enable f16` | Procede |
-| Não há reconstrução para resolução maior | busca por escala de resolução | Procede |
-| Os vizinhos das partículas são lidos por índice (`particles[j]`) | `pbf_density_lambda.wgsl` | Procede. Não conferi se há reordenação periódica dos dados |
-| Tanque de água: 43,7 ms; com 3 quadros em voo, 39,7 ms | `baseline.md` | Procede |
+| Afirmação da v3                                                           | Conferido em                                              | Resultado                                                                           |
+| ------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| As medidas são todas do M4                                                | `specs/039-tracado-em-ondas/baseline.md`                  | Procede                                                                             |
+| A física dá até 4 passos por quadro                                       | `src/scene/time/Time.ts`, `maxStepsPerFrame: 4`           | Procede                                                                             |
+| `inFlight` soma a cada envio, não a cada quadro                           | `GpuEngineCore.submit()`                                  | Procede                                                                             |
+| Cada leitura de volta faz um envio próprio, com buffer de staging novo    | `ResourceSystem`, `read:${readBatch++}` + `core.submit()` | Procede                                                                             |
+| O limite padrão é 2 quadros em voo, e o laço pára o quadro quando estoura | `Engine.ts` (`?? 2`), `GameLoop.tick`                     | Procede                                                                             |
+| A refração lê a fila de volta todo quadro                                 | `RefractionFlow.measureQueue`                             | Procede, e **piorou na 011**: agora são duas leituras (`queueCount` e `roundCount`) |
+| 256 bytes sem uso no registro custam +6 ms                                | `baseline.md`: 21,6 → 27,6 ms                             | Procede                                                                             |
+| O despacho indireto custa ~10× o direto no Chrome                         | `baseline.md`: 11,58 µs contra 1,12 µs                    | Procede                                                                             |
+| `f16` não é usado em nenhum shader                                        | busca por `enable f16`                                    | Procede                                                                             |
+| Não há reconstrução para resolução maior                                  | busca por escala de resolução                             | Procede                                                                             |
+| Os vizinhos das partículas são lidos por índice (`particles[j]`)          | `pbf_density_lambda.wgsl`                                 | Procede. Não conferi se há reordenação periódica dos dados                          |
+| Tanque de água: 43,7 ms; com 3 quadros em voo, 39,7 ms                    | `baseline.md`                                             | Procede                                                                             |
 
 Não conferi: os 26 kernels de argumento, as 1001 chamadas de desenho da cena de 1k objetos, o custo de ~20 ms do
 timestamp por passe, e a reconstrução do nível de cima da hierarquia a cada 8 quadros.

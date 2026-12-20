@@ -42,30 +42,30 @@ A memória do `Transform`: 48 bytes por objeto (`position`, `rotation`, `scale`)
 
 `npm run smoke -- farOrigin --headless --timeout 600` sobre a partida mais o smoke novo:
 
-| Caso                       | Na partida                                                                                     | Critério          |
-| -------------------------- | ---------------------------------------------------------------------------------------------- | ----------------- |
-| imagem a 10^6 m            | 4195 pixels além da tolerância (7308 diferentes, máx. 100)                                     | ≤ 245 (0,5 %)     |
-| imagem a 10^7 m            | 30518 pixels além da tolerância (a imagem quase toda)                                          | ≤ 245             |
-| tremor a 10^7 m            | a caixa não aparece                                                                            | ≤ 0,1 px          |
-| travessia a 10^7 m         | 5785 pixels além da tolerância já no primeiro quadro                                           | ≤ 245             |
-| profundidade, na origem    | 10 m: a placa da frente inteira; 1 km e 10 km: a placa de trás inteira (2116 de 2116 pixels)   | 0 da de trás      |
-| profundidade, a 10^7 m     | nenhuma placa aparece a 10 m, 1 km nem 10 km                                                   | 0 da de trás      |
-| trajetória a 10^6 m        | 3,5 cm da origem depois de 1,5 s                                                               | ≤ 1 mm            |
-| trajetória a 10^7 m        | 45 cm da origem                                                                                | ≤ 1 mm            |
-| trajetória, duas na origem | 0 (a simulação é determinística)                                                               | —                 |
+| Caso                       | Na partida                                                                                   | Critério      |
+| -------------------------- | -------------------------------------------------------------------------------------------- | ------------- |
+| imagem a 10^6 m            | 4195 pixels além da tolerância (7308 diferentes, máx. 100)                                   | ≤ 245 (0,5 %) |
+| imagem a 10^7 m            | 30518 pixels além da tolerância (a imagem quase toda)                                        | ≤ 245         |
+| tremor a 10^7 m            | a caixa não aparece                                                                          | ≤ 0,1 px      |
+| travessia a 10^7 m         | 5785 pixels além da tolerância já no primeiro quadro                                         | ≤ 245         |
+| profundidade, na origem    | 10 m: a placa da frente inteira; 1 km e 10 km: a placa de trás inteira (2116 de 2116 pixels) | 0 da de trás  |
+| profundidade, a 10^7 m     | nenhuma placa aparece a 10 m, 1 km nem 10 km                                                 | 0 da de trás  |
+| trajetória a 10^6 m        | 3,5 cm da origem depois de 1,5 s                                                             | ≤ 1 mm        |
+| trajetória a 10^7 m        | 45 cm da origem                                                                              | ≤ 1 mm        |
+| trajetória, duas na origem | 0 (a simulação é determinística)                                                             | —             |
 
 ## Fase 8 — o `farOrigin` inteiro (2026-12-07)
 
-| Caso | Partida | Agora |
-|---|---|---|
-| `imagem` 10^6 / 10^7 m (SC-001) | 14–30 mil pixels além da tolerância | 0 / 1 pixel (101 e 93 diferentes, até 9 níveis) |
-| `tremor` 10^7 m (SC-002) | a caixa nem aparecia | 0,000 px |
-| `trajetoria` LCP 10^6 / 10^7 m (SC-003) | 3,5 cm / 45 cm | 1,7·10⁻⁵ m |
-| `travessia` 10^7 m (SC-004) | errada já no 1º quadro | até 7 pixels (limite 245) |
-| `profundidade` 10 m, 1 km, 10 km na origem e a 10^7 m (SC-005) | a placa de trás aparecia a 1 km | 0 pixels da placa de trás |
-| `viagem` 6 km a 10^7 m (sombra e luz rebatida) | — | até 112 pixels (limite 245) |
-| `ruido` fBm 10^6 / 10^7 m | — | 0 pixels (idêntico) |
-| `fluido` SPH e PBF ~10^7 m | — | 9,3·10⁻¹⁰ m |
+| Caso                                                           | Partida                             | Agora                                           |
+| -------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------- |
+| `imagem` 10^6 / 10^7 m (SC-001)                                | 14–30 mil pixels além da tolerância | 0 / 1 pixel (101 e 93 diferentes, até 9 níveis) |
+| `tremor` 10^7 m (SC-002)                                       | a caixa nem aparecia                | 0,000 px                                        |
+| `trajetoria` LCP 10^6 / 10^7 m (SC-003)                        | 3,5 cm / 45 cm                      | 1,7·10⁻⁵ m                                      |
+| `travessia` 10^7 m (SC-004)                                    | errada já no 1º quadro              | até 7 pixels (limite 245)                       |
+| `profundidade` 10 m, 1 km, 10 km na origem e a 10^7 m (SC-005) | a placa de trás aparecia a 1 km     | 0 pixels da placa de trás                       |
+| `viagem` 6 km a 10^7 m (sombra e luz rebatida)                 | —                                   | até 112 pixels (limite 245)                     |
+| `ruido` fBm 10^6 / 10^7 m                                      | —                                   | 0 pixels (idêntico)                             |
+| `fluido` SPH e PBF ~10^7 m                                     | —                                   | 9,3·10⁻¹⁰ m                                     |
 
 ## Fechamento — a bateria completa de smokes (T063, 2026-12-10)
 
@@ -74,13 +74,13 @@ bateria. As 12 falhas, conferidas contra a tabela de fechamento da 043 e contra 
 
 ### Falhas causadas pela 044, corrigidas
 
-| Smoke           | O que se via                                               | Causa                                                                                                                              | Depois              |
-| --------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `time`          | "os corpos não caíram"                                     | o smoke lia o registro dos corpos rígidos com tamanho fixo (40 números); o registro ganhou o bloco da posição (44)                 | passa               |
-| `softEnergy`    | energias fora da referência em todos os corpos             | o mesmo: tamanhos fixos (12 e 32) nos registros dos corpos moles, que ganharam o bloco (16 e 36)                                   | passa               |
-| `fluidBehavior` | o hash do estado final diferente em todos os casos         | o hash cobre todos os bytes do registro das partículas, que ganhou o bloco; as medidas físicas passam e o `trajectories` é idêntico | referência regravada |
-| `pointCloud`    | 4 pixels diferentes, 1 nível                               | a matriz de mundo composta relativa à câmera (arredondamento)                                                                       | referência regravada |
-| `wetting`       | o motor não ficou pronto no prazo (compilando), aos 31 s   | a máquina carregada depois de duas horas de bateria                                                                                 | passa isolado       |
+| Smoke           | O que se via                                             | Causa                                                                                                                               | Depois               |
+| --------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `time`          | "os corpos não caíram"                                   | o smoke lia o registro dos corpos rígidos com tamanho fixo (40 números); o registro ganhou o bloco da posição (44)                  | passa                |
+| `softEnergy`    | energias fora da referência em todos os corpos           | o mesmo: tamanhos fixos (12 e 32) nos registros dos corpos moles, que ganharam o bloco (16 e 36)                                    | passa                |
+| `fluidBehavior` | o hash do estado final diferente em todos os casos       | o hash cobre todos os bytes do registro das partículas, que ganhou o bloco; as medidas físicas passam e o `trajectories` é idêntico | referência regravada |
+| `pointCloud`    | 4 pixels diferentes, 1 nível                             | a matriz de mundo composta relativa à câmera (arredondamento)                                                                       | referência regravada |
+| `wetting`       | o motor não ficou pronto no prazo (compilando), aos 31 s | a máquina carregada depois de duas horas de bateria                                                                                 | passa isolado        |
 
 Os dois smokes passam a ler o tamanho do próprio registro (`LCPSchema.stride`, `XPBDSoftSchema.stride`,
 `MPMSoftSchema.stride`).
@@ -90,9 +90,9 @@ Os dois smokes passam a ler o tamanho do próprio registro (`LCPSchema.stride`, 
 No dia da bateria a máquina estava num estado lento que não esfria (12 minutos parada não mudaram a medida). Medidos
 em par, ramo e cópia da partida, um logo depois do outro:
 
-| Caso                       | Na bateria | Ramo, isolado | Partida, isolada | Teto    |
-| -------------------------- | ---------- | ------------- | ---------------- | ------- |
-| `fog` `timing`             | 1,26 ms    | 1,91–1,93 ms  | 2,13 ms          | 1,05 ms |
+| Caso                       | Na bateria | Ramo, isolado                             | Partida, isolada                | Teto    |
+| -------------------------- | ---------- | ----------------------------------------- | ------------------------------- | ------- |
+| `fog` `timing`             | 1,26 ms    | 1,91–1,93 ms                              | 2,13 ms                         | 1,05 ms |
 | `clouds` `interior-timing` | 1,08 ms    | 1,16 ms (a diferença de quadros: 2,19 ms) | a diferença de quadros: 2,14 ms | 0,75 ms |
 
 O ramo não custa mais que a partida em nenhum dos dois. Com a máquina no estado normal (2026-12-09) davam 1,01 ms e
@@ -100,18 +100,18 @@ O ramo não custa mais que a partida em nenhum dos dois. Com a máquina no estad
 
 ### Falhas que já existiam antes da 044
 
-| Smoke, caso                                     | Agora                                                             | Onde está                          |
-| ----------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------- |
-| `gpuTiming` `distinct`                          | 39 quadros medidos (≥ 90)                                         | `PENDENCIAS.md` H7                 |
-| `globalIllumination` `cornell4k`                | o buffer de 4,7 GB acima do máximo; a luz rebatida some           | `PENDENCIAS.md` L15                |
-| `globalIllumination` `emitter-cost`             | 2,66 ms na bateria; isolado 2,09 ms no ramo e 2,60 ms na partida   | depende da máquina                 |
-| `globalIllumination` `living`                   | 94,0 % da mudança em 0,25 s (≥ 95 %); isolado, 4 rodadas: ramo 93,8–98,4 %, partida 95,8–99,2 % | medida instável em volta do limite; `PENDENCIAS.md` L16 |
-| `globalIllumination` `lights-walking`           | 4,2 % na bateria (na execução do erro do `cornell4k`); isolado 1,3 % (≤ 3 %) | passa isolado           |
-| `materials` `gallery` (e `library-compose` em seguida) | o motor não fica pronto no prazo (compilando)              | `PENDENCIAS.md` L9; igual na 043   |
-| `refraction` `gems-still`                       | 0,15 % (< 0,1 %)                                                  | 042                                |
-| `refraction` `lights-turning`                   | 3,19 % (≤ 3 %)                                                    | 042                                |
-| `refraction` `lights-turning-glass`             | 4,19 % (≤ 3 %)                                                    | 042                                |
-| `videoScenes`                                   | pede o nome da cena; não é caso de bateria                        | —                                  |
+| Smoke, caso                                            | Agora                                                                                           | Onde está                                               |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `gpuTiming` `distinct`                                 | 39 quadros medidos (≥ 90)                                                                       | `PENDENCIAS.md` H7                                      |
+| `globalIllumination` `cornell4k`                       | o buffer de 4,7 GB acima do máximo; a luz rebatida some                                         | `PENDENCIAS.md` L15                                     |
+| `globalIllumination` `emitter-cost`                    | 2,66 ms na bateria; isolado 2,09 ms no ramo e 2,60 ms na partida                                | depende da máquina                                      |
+| `globalIllumination` `living`                          | 94,0 % da mudança em 0,25 s (≥ 95 %); isolado, 4 rodadas: ramo 93,8–98,4 %, partida 95,8–99,2 % | medida instável em volta do limite; `PENDENCIAS.md` L16 |
+| `globalIllumination` `lights-walking`                  | 4,2 % na bateria (na execução do erro do `cornell4k`); isolado 1,3 % (≤ 3 %)                    | passa isolado                                           |
+| `materials` `gallery` (e `library-compose` em seguida) | o motor não fica pronto no prazo (compilando)                                                   | `PENDENCIAS.md` L9; igual na 043                        |
+| `refraction` `gems-still`                              | 0,15 % (< 0,1 %)                                                                                | 042                                                     |
+| `refraction` `lights-turning`                          | 3,19 % (≤ 3 %)                                                                                  | 042                                                     |
+| `refraction` `lights-turning-glass`                    | 4,19 % (≤ 3 %)                                                                                  | 042                                                     |
+| `videoScenes`                                          | pede o nome da cena; não é caso de bateria                                                      | —                                                       |
 
 ## Fechamento — o bench contra a partida (T064, SC-009, 2026-12-10)
 

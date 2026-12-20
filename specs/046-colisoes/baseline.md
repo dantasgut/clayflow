@@ -47,10 +47,10 @@ estágios é só a conferência da revisão da cena (marca os parâmetros para r
 
 ### Grades espaciais — uma implementação
 
-| Implementação                     | Onde é montada                                                                         |
-| --------------------------------- | -------------------------------------------------------------------------------------- |
-| `SpatialHashGrid` (tabela)        | `SPHFlow`, `PBFFlow`, `DiffuseFlow` (a vizinhança dos fluidos)                         |
-| `SpatialHashGrid` (espalhamento)  | `CollisionIndexFlow` (a grade das formas), `FluidFieldFlow`, `ParticleContactFlow`, o autocontato do `XPBDFlow` e do `FEMFlow`, o `LCPFlow` (a grade dos pares) |
+| Implementação                    | Onde é montada                                                                                                                                                  |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SpatialHashGrid` (tabela)       | `SPHFlow`, `PBFFlow`, `DiffuseFlow` (a vizinhança dos fluidos)                                                                                                  |
+| `SpatialHashGrid` (espalhamento) | `CollisionIndexFlow` (a grade das formas), `FluidFieldFlow`, `ParticleContactFlow`, o autocontato do `XPBDFlow` e do `FEMFlow`, o `LCPFlow` (a grade dos pares) |
 
 `NeighborSearchPipeline` e a lista ligada do `ParticleContactFlow` saíram. `NeighborSearchGrid` continua como dado
 público de descrição de uma grade uniforme (não é implementação); `EulerianGrid` é a grade de campos do MPM, não de
@@ -64,14 +64,14 @@ mesmas funções de forma que as partículas e as consultas usam (`collision_sha
 
 ### Laços sem orçamento total — nenhum dos da partida
 
-| Da partida                                         | Como ficou                                                                    |
-| -------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `ns_sort_cells.wgsl`, a ordenação dentro da célula | `grid_sort.wgsl`: até `GRID_SORT_MAX` itens; o excesso contado e avisado      |
-| `ns_find.wgsl`, os candidatos por partícula        | `grid_neighbors.wgsl`: até `GRID_NEIGHBOR_CANDIDATES`; o corte contado e avisado |
+| Da partida                                         | Como ficou                                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `ns_sort_cells.wgsl`, a ordenação dentro da célula | `grid_sort.wgsl`: até `GRID_SORT_MAX` itens; o excesso contado e avisado                          |
+| `ns_find.wgsl`, os candidatos por partícula        | `grid_neighbors.wgsl`: até `GRID_NEIGHBOR_CANDIDATES`; o corte contado e avisado                  |
 | `rb_broadphase.wgsl`                               | saiu; a árvore e a grade das formas têm orçamento por consulta e pilha com teto (estouro contado) |
-| a troca atômica da partida a quente                | sondagem com `RB_WARM_PROBES` e até `RB_WARM_RETRIES` repetições por entrada  |
-| os laços sobre `collider_set_count()`              | saíram; a consulta "formas perto do ponto" tem orçamento (`COLLISION_NEAR_BUDGET`) |
-| `RayQuery`: 192 passos por todos os colisores      | trechos pela grade das formas, até 64 avanços por forma                       |
+| a troca atômica da partida a quente                | sondagem com `RB_WARM_PROBES` e até `RB_WARM_RETRIES` repetições por entrada                      |
+| os laços sobre `collider_set_count()`              | saíram; a consulta "formas perto do ponto" tem orçamento (`COLLISION_NEAR_BUDGET`)                |
+| `RayQuery`: 192 passos por todos os colisores      | trechos pela grade das formas, até 64 avanços por forma                                           |
 
 ## Referência de comportamento
 

@@ -1320,11 +1320,11 @@ binomial 3 × 3 × 3 a 100 m, como o filtro), com os mesmos caminhos (as mesmas 
 sonda é o pior canal de `|q(θ+δ) − q(θ−δ)|/(2δ·q)`; a do conjunto, a média pela luminância:
 
 | sol | em unidades do sol no topo (antes) | ÷ a transmitância até a sonda | em partes (sol ÷ a luz que chega, céu ÷ a irradiância) | câmera |
-| --- | --- | --- | --- | --- |
-| 2° | 41,4 %/° | 65,9 | 4,35 | 4,23 |
-| 4° | 27,8 | 19,2 | 2,52 | 3,71 |
-| 6° | 19,5 | 9,6 | 3,64 | 4,84 |
-| 8° | 15,1 | 8,1 | 6,01 | 8,15 |
+| --- | ---------------------------------- | ----------------------------- | ------------------------------------------------------ | ------ |
+| 2°  | 41,4 %/°                           | 65,9                          | 4,35                                                   | 4,23   |
+| 4°  | 27,8                               | 19,2                          | 2,52                                                   | 3,71   |
+| 6°  | 19,5                               | 9,6                           | 3,64                                                   | 4,84   |
+| 8°  | 15,1                               | 8,1                           | 6,01                                                   | 8,15   |
 
 Dividir tudo pela transmitância só não basta: a parte do céu não segue a luz do sol que chega à sonda (com o sol a 2° ela
 piora). Em partes, o que sobra é a geometria (a sombra das nuvens que anda com o sol, a fase para a câmera): 4,1 %/° de
@@ -1505,19 +1505,19 @@ físico (um nível a cada ~24 quadros no contraste pleno) e a filtragem cruza p�
 aparece com 0,33–0,42 ms com a camada e 0,16 sem, e tirado não muda o quadro: custo real zero). Cada parte foi tirada e o
 quadro medido (`high-sun`, 3,54 ms de partida, a GPU fria — depois de ~5 execuções seguidas o M4 esquenta e tudo sobe 20–40 %).
 
-| parte tirada                                                             | ganho no quadro |
-| ------------------------------------------------------------------------ | --------------- |
-| a sombra das nuvens na tabela aérea (a variante sem sombra)              | 0,24 ms         |
-| — só as leituras do disco do sol nela                                    | 0,16            |
-| — só o resto do déficit além de 32 km                                    | 0,07            |
-| a sombra das nuvens na injeção dos froxels                               | 0,14            |
-| os despachos dos caminhos e do filtro do cache (parado)                  | 0,09            |
-| o `FroxelReachFlow`                                                      | 0,00            |
-| a luz da marcha inteira (fica a densidade: 0,53 de 1,38)                 | 0,83            |
-| — o resto até o sol (`cloud_sun_rest`) na marcha                         | 0,42            |
-| — só o pedaço marchado dele                                              | 0,24            |
-| a integral aérea além da tabela na composição da marcha                  | 0,08            |
-| — só a sombra nela                                                       | 0,04            |
+| parte tirada                                                | ganho no quadro |
+| ----------------------------------------------------------- | --------------- |
+| a sombra das nuvens na tabela aérea (a variante sem sombra) | 0,24 ms         |
+| — só as leituras do disco do sol nela                       | 0,16            |
+| — só o resto do déficit além de 32 km                       | 0,07            |
+| a sombra das nuvens na injeção dos froxels                  | 0,14            |
+| os despachos dos caminhos e do filtro do cache (parado)     | 0,09            |
+| o `FroxelReachFlow`                                         | 0,00            |
+| a luz da marcha inteira (fica a densidade: 0,53 de 1,38)    | 0,83            |
+| — o resto até o sol (`cloud_sun_rest`) na marcha            | 0,42            |
+| — só o pedaço marchado dele                                 | 0,24            |
+| a integral aérea além da tabela na composição da marcha     | 0,08            |
+| — só a sombra nela                                          | 0,04            |
 
 **O que mudou (a mesma conta na imagem).** (1) Os froxels integram a atmosfera até o alcance da tabela (32 km): quem lê a
 tabela (`scene_fog` do `Sky`, a marcha) soma `tabela(d) − tabela(alcance)` e o fundo usa só o déficit além da tabela — a
@@ -1578,22 +1578,23 @@ ponto `cloud_sample_light`).
 
 **Medidas (M4, 1280 × 720, a GPU fria, mediana de 5).**
 
-| passe                       | antes | depois |
-| --------------------------- | ----- | ------ |
-| `CloudFlow.march`           | 1,370 | 0,47   |
-| `CloudFlow.light`           | —     | 0,26   |
-| `CloudFlow.compose`         | —     | 0,14   |
-| soma                        | 1,370 | 0,87   |
-| `high-sun` (com − sem)      | 3,245 | 2,78 e 2,73 (duas execuções) |
-| `high-sun-fast`             | 3,90  | 3,36   |
-| `high-wind`                 | 2,95  | 2,42   |
+| passe                  | antes | depois                       |
+| ---------------------- | ----- | ---------------------------- |
+| `CloudFlow.march`      | 1,370 | 0,47                         |
+| `CloudFlow.light`      | —     | 0,26                         |
+| `CloudFlow.compose`    | —     | 0,14                         |
+| soma                   | 1,370 | 0,87                         |
+| `high-sun` (com − sem) | 3,245 | 2,78 e 2,73 (duas execuções) |
+| `high-sun-fast`        | 3,90  | 3,36                         |
+| `high-wind`            | 2,95  | 2,42                         |
 
 A estimativa da rodada (i) era 0,83 → 0,50 na luz (−0,2 a −0,25 líquidos); saiu −0,50: fora do laço a marcha só com a
 densidade também ficou mais barata do que a medida dela com a luz tirada (0,53 → 0,47, com as gravações da lista).
 `inside-timing` 1,32. O `timing` do perfil médio oscila hoje entre repetições nas duas versões (novo −1,06 a 1,72; o de
 partida, medido em seguida, 1,29 a 2,05): a diferença com − sem de um quadro leve; por passe, a marcha dele 1,00 → 0,30–0,36
-+ 0,14–0,16 + 0,11–0,13. Os casos de imagem com os valores de antes: `sunset` 3,6 %, `dusk-blocks` 1,025 e 0,0491,
-`sun-below`, `ground-shadow` 0,010, `far-cloud` 2,7 %, `fog-in-front` 0,29 %, `scatter-cache`.
+
+- 0,14–0,16 + 0,11–0,13. Os casos de imagem com os valores de antes: `sunset` 3,6 %, `dusk-blocks` 1,025 e 0,0491,
+  `sun-below`, `ground-shadow` 0,010, `far-cloud` 2,7 %, `fog-in-front` 0,29 %, `scatter-cache`.
 
 **Não feito.** As escolhas de páginas repartidas entre invocações (0,04 ms cada): o teto fechou sem elas.
 
@@ -1637,18 +1638,19 @@ pixels (1/16 dos pixels) e a lista tem 16 lugares por raio na média — 16 × 1
 
 **O custo, e o que foi tentado.** O vetor das amostras juntadas é zerado a cada raio, e isso pesa na marcha:
 
-| vetor (amostras)      | `march` | `light` | `compose` | soma  | `high-sun`          |
-| --------------------- | ------- | ------- | --------- | ----- | ------------------- |
-| a partida (rodada j)  | 0,467   | 0,262   | 0,146     | 0,875 | 2,712 (2,662–2,903) |
-| 128 (o raio inteiro)  | 0,719   | 0,213   | 0,165     | 1,097 | 2,936 (2,874–3,096) |
-| 32, em trechos        | 0,562   | 0,207   | 0,163     | 0,932 | 2,780 (2,752–2,890) |
-| 16, em trechos        | 0,541   | 0,213   | 0,160     | 0,914 | 2,806 (2,743–2,834) |
+| vetor (amostras)     | `march` | `light` | `compose` | soma  | `high-sun`          |
+| -------------------- | ------- | ------- | --------- | ----- | ------------------- |
+| a partida (rodada j) | 0,467   | 0,262   | 0,146     | 0,875 | 2,712 (2,662–2,903) |
+| 128 (o raio inteiro) | 0,719   | 0,213   | 0,165     | 1,097 | 2,936 (2,874–3,096) |
+| 32, em trechos       | 0,562   | 0,207   | 0,163     | 0,932 | 2,780 (2,752–2,890) |
+| 16, em trechos       | 0,541   | 0,213   | 0,160     | 0,914 | 2,806 (2,743–2,834) |
 
 (M4, 1280 × 720, a GPU fria, mediana de 5, tudo na mesma sessão.) 32 e 16 dão o mesmo dentro do ruído; ficou 32 (menos
 trechos por raio). O passe da luz ficou mais barato (um alvo em vez de três); a marcha, mais cara (+0,09) — o líquido é
 +0,06 ms sobre a rodada (j). A medida final do `high-sun`, noutra execução: 2,792 (2,756–2,883) — abaixo do teto de 3.
 
 **Não feito.**
+
 - O teto pela ocupação medida (o `high-sun` usa 411 mil de 921 mil lugares): metade do teto daria 7,4 MB e 66 MB, mas a
   cena mais densa passaria a pagar a luz na marcha (o caminho do trecho que não cabe é correto e caro). Sem a ocupação
   das cenas densas medida, o teto ficou.

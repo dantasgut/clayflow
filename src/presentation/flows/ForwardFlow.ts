@@ -52,7 +52,9 @@ import {
 import { TemporalAntialiasing } from '../../elements/scene/TemporalAntialiasing';
 import type { World } from '../../scene/world/World';
 import { Geometry } from '../../elements/geometry/Geometry';
+import { InstanceRange } from '../../elements/geometry/InstanceRange';
 import { SurfaceDiffSchema } from '../../elements/geometry/SurfaceSchemas';
+import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { Material } from '../../elements/material/Material';
 import { ForwardFrameParamsSchema } from '../../elements/material/forwardSchemas';
 import {
@@ -61,6 +63,7 @@ import {
     pointVerticesResource,
     pointPreviousVerticesResource,
     surfaceDiffReadResource,
+    vertexAttributesReadResource,
     wireEdgesResource,
     wireVerticesResource,
 } from '../../elements/material/renderResources';
@@ -159,6 +162,8 @@ export interface ForwardSlots extends SlotMap {
     readonly renderables: EntitiesSlot;
     /** Pool da geometria diferencial das superfícies (spec 010; opcional). */
     readonly diffs: PoolSlot<true>;
+    /** Os atributos por vértice das geometrias de grafo (spec 049). */
+    readonly vertexAttributes: PoolSlot<true>;
     /** Cor dos `FrameTargets` (com pós) ou o canvas; profundidade dos `FrameTargets`. */
     readonly target: TargetSlot;
     /** Câmeras com `CameraFunction` (projeção de ponto da câmera ativa, spec 009). */
@@ -203,6 +208,8 @@ export interface ForwardSlots extends SlotMap {
 const FRAME_PARAMS = 'forward_frame_params';
 /** Id do substituto do pool `SurfaceDiff` no trabalho. */
 const DUMMY_DIFF = 'forward_surface_diff_dummy';
+/** Id do substituto do pool `VertexAttributes` no trabalho. */
+const DUMMY_ATTRIBUTES = 'forward_vertex_attributes_dummy';
 
 /**
  * Resource de trabalho do `ForwardFlow` (spec 039): `ForwardFrameParams` e o substituto do pool `SurfaceDiff` (nenhuma
@@ -223,6 +230,12 @@ class ForwardWork extends FlowWork {
                     upload: 'never',
                 },
                 { id: DUMMY_DIFF, role: 'storage-rw', schema: SurfaceDiffSchema, upload: 'never' },
+                {
+                    id: DUMMY_ATTRIBUTES,
+                    role: 'storage-rw',
+                    schema: VertexAttributesSchema,
+                    upload: 'never',
+                },
             ],
         });
     }
@@ -242,7 +255,11 @@ export function forwardGroupKey(entry: EntityEntry): string {
     // Função `material` (spec 009): outro pipeline — outro grupo, por código.
     const fn = materialFunctionOf(entry);
     const program = fn === undefined ? '' : `|${fn.module.name}`;
-    return `${geometry}|${shader}|${topology}|${face}${program}`;
+    // Uma entidade com faixa de instâncias (spec 049) tem grupo próprio: as posições do grupo são só dela.
+    const range = entry.resources.some((r) => r instanceof InstanceRange)
+        ? `|range:${entry.entityId}`
+        : '';
+    return `${geometry}|${shader}|${topology}|${face}${program}${range}`;
 }
 
 /**
@@ -331,11 +348,16 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
                 schema: RenderInstanceSchema,
                 key: forwardGroupKey,
                 instance: 'record',
+                range: [InstanceRange, 'world'],
                 // Do Transform, só a escala muda a chave (orientação das faces).
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
         diffs: slot.pool(SurfaceDiffSchema.name, { optional: true, access: 'read' }),
+        vertexAttributes: slot.pool(VertexAttributesSchema.name, {
+            optional: true,
+            access: 'read',
+        }),
         target: slot.target(
             output === 'scene'
                 ? { color: { schema: FrameTargets.schema, descId: 'color' }, depth, samples }
@@ -488,10 +510,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         ...SUBSURFACE_TARGETS.map((id) =>
             use.descriptor(Subsurface.schema, id, { access: 'write' }),
         ),
-        // Os pedidos de páginas das texturas virtuais: o desenho preenche a fatia que o estágio delas zerou.
+        // Os pedidos de páginas das texturas virtuais: o desenho preenche a fatia que o estágio delas zerou, depois dos
+        // grafos de geometria que amostram uma imagem numa regra (spec 049).
         use.descriptor(VirtualTextures.schema, 'requests', {
             access: 'readWrite',
-            after: ['VirtualTextureFlow'],
+            after: ['VirtualTextureFlow', 'GraphFlow'],
         }),
     ];
     readonly slots: ForwardSlots;
@@ -523,6 +546,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     private readonly work: ForwardWork;
     /** Pool `SurfaceDiff` ligado (o real ou o substituto). */
     private boundDiff: StorageBufferSpec | undefined;
+    private boundAttributes: StorageBufferSpec | undefined;
     /** Conteúdo escrito em `ForwardFrameParams` (comparado para escrever só quando muda). */
     private writtenFrame = '';
     /** Pipelines (por orientação) do shader de cada material, preparados quando o material aparece. */
@@ -1984,9 +2008,18 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         const buffer =
             ctx.bound.slots.diffs?.buffer
             ?? (this.resources.bufferOf(this.work, DUMMY_DIFF) as StorageBufferSpec);
-        if (buffer === this.boundDiff) return;
-        this.boundDiff = buffer;
-        ctx.bind(new Map([[surfaceDiffReadResource, buffer]]));
+        if (buffer !== this.boundDiff) {
+            this.boundDiff = buffer;
+            ctx.bind(new Map([[surfaceDiffReadResource, buffer]]));
+        }
+        // Os atributos por vértice das geometrias de grafo (spec 049), pelo mesmo caminho.
+        const attributes =
+            ctx.bound.slots.vertexAttributes?.buffer
+            ?? (this.resources.bufferOf(this.work, DUMMY_ATTRIBUTES) as StorageBufferSpec);
+        if (attributes !== this.boundAttributes) {
+            this.boundAttributes = attributes;
+            ctx.bind(new Map([[vertexAttributesReadResource, attributes]]));
+        }
     }
 
     /**

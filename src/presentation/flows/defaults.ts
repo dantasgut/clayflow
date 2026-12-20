@@ -10,6 +10,8 @@ import { RefractionCompositeFlow } from './RefractionCompositeFlow';
 import { RefractionDenoiseFlow } from './RefractionDenoiseFlow';
 import { RefractionMotionFlow } from './RefractionMotionFlow';
 import { RayScene } from '../../elements/raytrace/RayScene';
+import { RayBvhSchema, RayGeometrySchema } from '../../elements/raytrace/schemas';
+import { renderableRecord } from '../../elements/scene/Renderable';
 import { MaterialFunction } from '../../elements/extension/MaterialFunction';
 import { LOBES, TRANSMISSIVE_LOBES } from '../../elements/material/pbr/lobes';
 import { Subsurface } from '../../elements/lighting/subsurface/Subsurface';
@@ -50,6 +52,9 @@ import { VolumeFieldFlow } from '../../elements/physics/forcefields/VolumeFieldF
 import { DiffuseFlow } from '../../elements/particles/DiffuseFlow';
 import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
 import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
+import { Transform } from '../../elements/scene/Transform';
+import { InstanceRange } from '../../elements/geometry/InstanceRange';
+import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { GraphFlow } from '../../scene/graph/GraphFlow';
 import { RaySceneFlow } from '../../elements/raytrace/RaySceneFlow';
 import { FluidField } from '../../elements/fields/FluidField';
@@ -76,8 +81,12 @@ import { SkyCompositeFlow } from './SkyCompositeFlow';
 import { SkyReactiveFlow } from './SkyReactiveFlow';
 import { FroxelReachFlow } from './FroxelReachFlow';
 import { SkyOverflowFlow } from './SkyOverflowFlow';
+import { Camera } from '../../elements/scene/Camera';
 import { SkyAmbientFlow } from '../../elements/scene/sky/SkyAmbientFlow';
 import { EnvironmentFlow } from '../../elements/scene/environment/EnvironmentFlow';
+import { VIRTUAL_IMAGE_TAG } from '../../elements/nodes/image';
+import { VirtualTextures } from '../../elements/material/virtual/VirtualTextures';
+import { use } from '../../scene/flows/frameAccess';
 import { VirtualTextureFlow } from '../../elements/material/virtual/VirtualTextureFlow';
 import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
 import { ShadowMap } from '../../elements/scene/ShadowMap';
@@ -558,7 +567,37 @@ function createPresentationDefaults(flows: FlowRegistry): {
         (ctx) =>
             new GraphFlow(ctx, {
                 target: GraphGeometry,
-                owns: ['vertices', 'indices', 'wireEdges', 'indirect'],
+                owns: ['vertices', 'indices', 'wireEdges', 'indirect', 'attributes'],
+                pools: { attributes: VertexAttributesSchema.name },
+                ranges: [
+                    { type: InstanceRange, descId: 'transform', poolKey: Transform.schema.name },
+                    {
+                        type: InstanceRange,
+                        descId: 'attributes',
+                        poolKey: VertexAttributesSchema.name,
+                    },
+                ],
+                // A imagem virtual amostrada numa regra pede páginas como o desenho (spec 049): o estágio delas zera a
+                // fatia, e o grafo preenche por cima.
+                // A consulta de outra geometria (spec 049): o dono do grafo dá a matriz de mundo e os registros de desenho dizem
+                // onde a outra está; a estrutura de raios é lida como o quadro anterior a deixou (o grafo roda antes de ela ser
+                // refeita), e a matriz de mundo do dono também.
+                query: {
+                    owner: { type: Transform, descId: 'world' },
+                    records: renderableRecord.schema.name,
+                },
+                refreshOn: [{ event: 'virtualTextureResident', tag: VIRTUAL_IMAGE_TAG }],
+                uses: [
+                    use.pool(RayGeometrySchema.name, { previous: true }),
+                    use.pool(RayBvhSchema.name, { previous: true }),
+                    use.descriptor(RayScene.schema, 'info', { previous: true }),
+                    use.pool(Transform.worldSchema.name, { previous: true }),
+                    use.pool(Camera.matricesSchema.name, { previous: true }),
+                    use.descriptor(VirtualTextures.schema, 'requests', {
+                        access: 'readWrite',
+                        after: ['VirtualTextureFlow'],
+                    }),
+                ],
             }),
         { type: 'setGraph', phase: 'transform' },
     );

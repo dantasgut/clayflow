@@ -18,6 +18,18 @@ export type {
 export { NodeGraphError } from './NodeGraphError';
 export type { NodeGraphErrorKind } from './NodeGraphError';
 export { NodeRegistry } from './NodeRegistry';
+export {
+    AttributeLayout,
+    ATTRIBUTE_DOMAINS,
+    RESERVED_ATTRIBUTES,
+    attributeFieldType,
+} from './AttributeLayout';
+export type {
+    AttributeType,
+    AttributeDomain,
+    AttributeSpec,
+    AttributeRead,
+} from './AttributeLayout';
 export { defineSetNode, setType, setPointInput } from './SetNode';
 export type {
     SetType,
@@ -30,6 +42,7 @@ export type {
     CapacityContext,
     SetCountRule,
     SetNodeDefinitionOptions,
+    SetNodeAttributes,
     SetNodeDefinition,
     SetNodeUse,
 } from './SetNode';
@@ -37,7 +50,7 @@ export { SetGraph } from './SetGraph';
 export type { SetGraphData, SetGraphOptions } from './SetGraph';
 export { GraphFlow, SET_GROUP, setDispatchOffset } from './GraphFlow';
 export type { GraphFlowOptions, GraphFlowSlots } from './GraphFlow';
-export { compileSetGraph } from './compileSetGraph';
+export { compileSetGraph, attributeTag, ATTRIBUTE_TAG } from './compileSetGraph';
 export type { PlannedSet, PlannedNode, FusedPointPlan, SetGraphPlan } from './compileSetGraph';
 export { SetCountSchema, SET_COUNT_DISPATCH_OFFSET, SET_COUNT_DRAW_OFFSET } from './SetCountSchema';
 export { Subgraph, subgraphOrigin } from './Subgraph';

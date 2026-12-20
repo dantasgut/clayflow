@@ -374,13 +374,13 @@ partículas, sobre as formas vindas da fase larga com a caixa do movimento.
   explícito e ganhava energia: a prancha girando fora do eixo principal (600 rad/s) crescia até NaN em voo livre. Passou
   ao implícito, um passo de Newton (Catto, GDC 2015; o `computeGyroscopicImpulseImplicit_Body` do Bullet).
 
-| Caso (`fastBodies`) | Resultado |
-| --- | --- |
-| esfera e caixa a 20, 100 e 400 m/s contra parede de 1 cm | param na parede (voltam com a restituição) |
-| esfera a 400 m/s 2 cm acima da parede | segue a 398 m/s |
-| prancha de 1 m a 80 e 600 rad/s, andando para a parede ou parada com a ponta varrendo | nenhum canto passa; o giro muda |
-| jatos de 64 partículas de PBF, SPH e MPM a 60 m/s contra placa de 1 cm | nenhuma passa |
-| cubos de XPBD e FEM sob 1 500 m/s² (55 m/s) sobre placa de 1 cm | nenhuma partícula passa |
+| Caso (`fastBodies`)                                                                   | Resultado                                  |
+| ------------------------------------------------------------------------------------- | ------------------------------------------ |
+| esfera e caixa a 20, 100 e 400 m/s contra parede de 1 cm                              | param na parede (voltam com a restituição) |
+| esfera a 400 m/s 2 cm acima da parede                                                 | segue a 398 m/s                            |
+| prancha de 1 m a 80 e 600 rad/s, andando para a parede ou parada com a ponta varrendo | nenhum canto passa; o giro muda            |
+| jatos de 64 partículas de PBF, SPH e MPM a 60 m/s contra placa de 1 cm                | nenhuma passa                              |
+| cubos de XPBD e FEM sob 1 500 m/s² (55 m/s) sobre placa de 1 cm                       | nenhuma partícula passa                    |
 
 ### R10 — Correção de penetração sem criar energia
 

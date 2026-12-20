@@ -616,8 +616,7 @@ tempestade.mp4`, 27,2 MB recomprimido de 95,1 MB; conferência 51,66 dB no brilh
       os níveis (o fator texel/pegada não reduz nada) e, pelo disco do sol, a luz muda até 0,04 nível por quadro no
       contraste pleno (um nível a cada ~24 quadros, ~85 páginas por quadro), com a marcha no sol pontual; (c) o mapa
       pré-filtrado pelo disco tem o mesmo limite físico. Com 1 nível de 8 bits nenhum dos três chega às ~25 páginas por
-      quadro do teto. Medidas (M4, 1280 × 720, rodados em seguida): `high-sun` 4,19 → **3,49 ms** ✗ (o mapa: escolha 0,09
-      + desenho 0,92 + fim do registro 0,09 = 1,10 ms, eram 0,09 + 1,60; a marcha 1,38, froxels 0,56, `FroxelReachFlow`
+      quadro do teto. Medidas (M4, 1280 × 720, rodados em seguida): `high-sun` 4,19 → **3,49 ms** ✗ (o mapa: escolha 0,09 + desenho 0,92 + fim do registro 0,09 = 1,10 ms, eram 0,09 + 1,60; a marcha 1,38, froxels 0,56, `FroxelReachFlow`
       0,42, tabela aérea 0,26), `high-sun-fast` 4,76 → **4,10** (o desenho 0,73), `high-wind` 3,21 → **3,22**, `timing`
       médio **0,97** ✓. Casos de imagem (os mesmos valores de antes): `sunset` 3,6 %, `dusk-blocks` degrau 1,025, matiz
       0,0491, `sun-below`, `shadow-map` 0,020, `ground-shadow` 0,010; vitest de media/clouds passa. **Em aberto na T074:
@@ -782,7 +781,7 @@ tempestade.mp4`, 27,2 MB recomprimido de 95,1 MB; conferência 51,66 dB no brilh
       inválido e os erros de criação e de escrita iam ao `uncapturederror` do device, que ninguém ouvia — o Chrome
       os escrevia como aviso e o executor só olhava os erros. Corrigido (`2b78dcb5`): o core ouve
       `uncapturederror` (`EngineCore.onUncapturedError`), a cena o emite como `engineError` (`stage:
-      'uncaptured'`), e o executor dos smokes reprova a página que escreve um erro do WebGPU (o aviso com o
+'uncaptured'`), e o executor dos smokes reprova a página que escreve um erro do WebGPU (o aviso com o
       contexto do Dawn, `- While …`). Conferido com uma página descartável (cópia fora do tamanho do buffer, sem
       `captureErrors`): 2 `engineError` e o smoke reprovado. Nos casos rodados nesta tarefa, nenhum erro sem
       escopo.

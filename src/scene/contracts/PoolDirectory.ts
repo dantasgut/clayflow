@@ -74,6 +74,14 @@ export interface PoolDirectory {
           }
         | undefined;
     /**
+     * A faixa que o descritor `descId` do `resource` ocupa no pool dele (`count` slots a partir de `first`), inclusive a
+     * faixa adicional (`secondary`, spec 049); `undefined` fora da cena ou sem o descritor.
+     */
+    poolRangeOfResource(
+        resource: Resource,
+        descId: string,
+    ): { readonly first: number; readonly count: number } | undefined;
+    /**
      * Bitset de slots ocupados do pool na GPU (`array<u32>`, um bit por slot; spec 008), criado no primeiro pedido e
      * mantido pela C2. `undefined` se o pool não existe.
      */

@@ -26,11 +26,41 @@ export const SetPointSchema = new StructSchema('SetPoint', {
 /** Elemento de um conjunto u32 (4 B — o layout de `array<u32>` das primitivas). */
 export const SetU32Schema = new StructSchema('SetU32', { value: FieldType.u32 });
 
-/** Porta de malha: vértices `MeshVertex` e triângulos `MeshTriangle`. */
-export const MESH = setType('mesh', { vertices: MeshVertexSchema, triangles: MeshTriangleSchema });
+/** Porta de malha: vértices `MeshVertex` e triângulos `MeshTriangle`; atributos por ponto (vértice) e por face. */
+export const MESH = setType(
+    'mesh',
+    { vertices: MeshVertexSchema, triangles: MeshTriangleSchema },
+    { point: 'vertices', face: 'triangles' },
+);
 
-/** Porta de pontos: `SetPoint` (posição e normal). */
-export const POINTS = setType('points', { points: SetPointSchema });
+/** Porta de pontos: `SetPoint` (posição e normal); atributos por ponto. */
+export const POINTS = setType('points', { points: SetPointSchema }, { point: 'points' });
+
+/**
+ * Registro de uma cópia (spec 049): a posição (no referencial do grafo), a peça, a rotação (quatérnio unitário x, y, z,
+ * w), a escala por eixo e o ponto de origem.
+ */
+export const SetInstanceSchema = new StructSchema('SetInstance', {
+    px: FieldType.f32,
+    py: FieldType.f32,
+    pz: FieldType.f32,
+    piece: FieldType.u32,
+    rx: FieldType.f32,
+    ry: FieldType.f32,
+    rz: FieldType.f32,
+    rw: FieldType.f32,
+    sx: FieldType.f32,
+    sy: FieldType.f32,
+    sz: FieldType.f32,
+    source: FieldType.u32,
+});
+
+/** Porta de cópias: `SetInstance`; atributos por cópia. */
+export const INSTANCES = setType(
+    'instances',
+    { instances: SetInstanceSchema },
+    { instance: 'instances' },
+);
 
 /** Porta de conjunto u32 (entrada e saída das primitivas: soma de prefixos, ordenação, compactação, redução). */
 export const U32S = setType('u32s', { values: SetU32Schema });
@@ -75,6 +105,13 @@ export const DistributeParamsSchema = new StructSchema(
         seed: FieldType.u32,
         triangle_capacity: FieldType.u32,
     },
+    uniform,
+);
+
+/** Parâmetros da distância mínima de `set.distributeSpaced`: a distância, a semente e a capacidade de candidatos. */
+export const SpacedParamsSchema = new StructSchema(
+    'SpacedParams',
+    { distance: FieldType.f32, seed: FieldType.u32, capacity: FieldType.u32 },
     uniform,
 );
 

@@ -44,6 +44,14 @@ export class SetNodeKernels implements WorkPart {
     ) {
         ctx.work.work.use(this);
         this.params = this.uniform('params', schema);
+        ctx.track(this);
+    }
+
+    /** Todos os kernels desta instância compilaram (a compilação é em segundo plano). */
+    ready(): boolean {
+        for (const id of this.kernels.values())
+            if (this.ctx.work.work.pipelines.compute(id) === undefined) return false;
+        return true;
     }
 
     descriptors(): readonly GPUDescriptor[] {
@@ -121,14 +129,24 @@ export class SetNodeKernels implements WorkPart {
                 shader,
                 entryPoint: entry,
                 bindings: new Map(bindings),
+                preferAsync: true,
             }),
         );
     }
 
-    /** Despacho pelo argumento indireto do registro `slot` dos contadores do grafo (contagem lida no kernel). */
-    indirect(frame: Frame, label: string, name: string, slot: number): void {
+    /**
+     * Despacho pelo argumento indireto do registro `slot` dos contadores do grafo (contagem lida no kernel), ou de
+     * outros registros `counts` (o do alvo das cópias).
+     */
+    indirect(
+        frame: Frame,
+        label: string,
+        name: string,
+        slot: number,
+        counts: IndirectBufferSpec = this.ctx.counts,
+    ): void {
         this.run(frame, label, name, (pass) =>
-            pass.dispatch.workgroupsIndirect(this.ctx.counts, setDispatchOffset(slot)),
+            pass.dispatch.workgroupsIndirect(counts, setDispatchOffset(slot)),
         );
     }
 

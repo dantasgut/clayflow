@@ -157,46 +157,46 @@ explicada).
 
 ---
 
-- [X] T048b [GPU] [US5] As nuvens no referencial do vento em duas partes: a leitura do mapa de cobertura, do volume de τ até o sol, da grade do cache de espalhamento e do pivô do mapa visto do sol ainda soma a posição da câmera no referencial do vento em f32 (`clouds.coverageMap.xy`): a 10^7 m as bordas das nuvens andam em passos de até 0,5 m (≈ 0,3 pixel a 1,5 km; o `far-origin` passa). Por grade: a página da câmera inteira e o resto dentro dela pela conta inteira (`wi_cell`, como `eyeCell`/`eyeRest` e a `originPage` da sombra), e o ruído da cobertura e do tipo pela célula exata — **feito em 2026-12-09**: a câmera no referencial do vento vai em duas partes por grade (`windCell`/`windRest`: o texel do mapa de cobertura e a célula do volume de τ; `fieldCell`/`fieldRest`: as células dos campos da cobertura e do tipo; `eyeCell.zw`: o centro do cache de espalhamento; o pivô pela mesma conta), e os leitores somam o ponto pequeno ao resto. Junto, o quadrado do tempo (`weatherCenter`): desde a T033 o centro dele saía da câmera do referencial das nuvens (sempre 0), e com a câmera fora da origem o padrão de pressão andava com ela — corrigido, com a rodada `pressure-wind 45° longe da origem` (vento a 0,06 % da referência)
+- [x] T048b [GPU] [US5] As nuvens no referencial do vento em duas partes: a leitura do mapa de cobertura, do volume de τ até o sol, da grade do cache de espalhamento e do pivô do mapa visto do sol ainda soma a posição da câmera no referencial do vento em f32 (`clouds.coverageMap.xy`): a 10^7 m as bordas das nuvens andam em passos de até 0,5 m (≈ 0,3 pixel a 1,5 km; o `far-origin` passa). Por grade: a página da câmera inteira e o resto dentro dela pela conta inteira (`wi_cell`, como `eyeCell`/`eyeRest` e a `originPage` da sombra), e o ruído da cobertura e do tipo pela célula exata — **feito em 2026-12-09**: a câmera no referencial do vento vai em duas partes por grade (`windCell`/`windRest`: o texel do mapa de cobertura e a célula do volume de τ; `fieldCell`/`fieldRest`: as células dos campos da cobertura e do tipo; `eyeCell.zw`: o centro do cache de espalhamento; o pivô pela mesma conta), e os leitores somam o ponto pequeno ao resto. Junto, o quadrado do tempo (`weatherCenter`): desde a T033 o centro dele saía da câmera do referencial das nuvens (sempre 0), e com a câmera fora da origem o padrão de pressão andava com ela — corrigido, com a rodada `pressure-wind 45° longe da origem` (vento a 0,06 % da referência)
 
 ## Phase 9: US6 — as várias vistas (Priority: P3)
 
-- [X] T049 [US6] Ponto de controle antes de construir: conferir o desenho do R8 contra o código e registrar em
+- [x] T049 [US6] Ponto de controle antes de construir: conferir o desenho do R8 contra o código e registrar em
       `checkpoints.md`
-- [X] T050 [US6] O Resource `View` (câmera e alvo) e a vista principal criada pelo motor (`src/elements/scene/View.ts`);
+- [x] T050 [US6] O Resource `View` (câmera e alvo) e a vista principal criada pelo motor (`src/elements/scene/View.ts`);
       teste de unidade
-- [X] T051 [US6] A instanciação por vista dos estágios que dependem dela no grafo da 043 (`src/scene/flows/FlowRegistry.ts`,
+- [x] T051 [US6] A instanciação por vista dos estágios que dependem dela no grafo da 043 (`src/scene/flows/FlowRegistry.ts`,
       `src/scene/systems/flowBinding/FlowBinder.ts`); a ordem entre vistas pelos dados; teste de unidade
-- [X] T052 [US6] Os recursos com estado entre quadros por vista (névoa, refração, sondas de tela, sombra de área, marcha
+- [x] T052 [US6] Os recursos com estado entre quadros por vista (névoa, refração, sondas de tela, sombra de área, marcha
       das nuvens, pirâmide, histórico do antisserrilhado)
-- [X] T053 [US6] A matriz de vista de cada vista pela diferença exata entre as câmeras (uma composição de transformações
+- [x] T053 [US6] A matriz de vista de cada vista pela diferença exata entre as câmeras (uma composição de transformações
       por quadro)
-- [X] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
+- [x] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
       por vista — **feito em 2026-12-09**: cada luz com sombra tem um referencial por vista do quadro (slots seguidos no pool `ShadowMatrix`); a direcional, também uma faixa do atlas por vista, com os níveis em volta da câmera daquela vista; as luzes locais usam as mesmas faixas em todas as vistas. A câmera leva o índice da vista (`Camera.view`, em `shift.w`). `views` `far-views` (câmeras a 300 m): 0,001/255 contra a cena só com a segunda câmera (antes 0,22; 0,63 % além de 8), agora por padrão
-- [X] T055 [US6] A malha adaptativa refinada pelo maior detalhe pedido por vista
-- [X] T056 [US6] O `OffscreenRenderTarget` consumido como alvo de vista e lido como textura por material — **feito em 2026-12-09**: o nó `nodes.image.view(nome)` lê a textura do que a vista apresentou (o fornecedor `view:<nome>`, registrado quando a vista entra); a vista lida roda antes de quem a lê, e a que enxerga o próprio monitor lê a imagem do quadro anterior (`views` `monitor`: correlação 0,999)
-- [X] T057 [US6] O smoke `src/__smokes__/views.ts`: duas câmeras, a segunda numa textura; cada vista contra a cena só com
+- [x] T055 [US6] A malha adaptativa refinada pelo maior detalhe pedido por vista
+- [x] T056 [US6] O `OffscreenRenderTarget` consumido como alvo de vista e lido como textura por material — **feito em 2026-12-09**: o nó `nodes.image.view(nome)` lê a textura do que a vista apresentou (o fornecedor `view:<nome>`, registrado quando a vista entra); a vista lida roda antes de quem a lê, e a que enxerga o próprio monitor lê a imagem do quadro anterior (`views` `monitor`: correlação 0,999)
+- [x] T057 [US6] O smoke `src/__smokes__/views.ts`: duas câmeras, a segunda numa textura; cada vista contra a cena só com
       ela; a remoção libera a memória
-- [X] T058 [GPU] [US6] Rodar `views` e o `render`
-- [X] T059 Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
+- [x] T058 [GPU] [US6] Rodar `views` e o `render`
+- [x] T059 Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
 
 ---
 
 ## Phase 10: US7 — o grafo com as vistas (Priority: P3)
 
-- [X] T060 [US7] O grafo exportado (`Application.frameGraph()`) com `nome@vista`; teste de unidade
-- [X] T061 Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
+- [x] T060 [US7] O grafo exportado (`Application.frameGraph()`) com `nome@vista`; teste de unidade
+- [x] T061 Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
 
 ---
 
 ## Phase 11: Polish (o fechamento)
 
-- [X] T062 A documentação: o guia do `Transform`, da câmera, das vistas e da profundidade em `clay-engine-doc/docs/guides/`;
+- [x] T062 A documentação: o guia do `Transform`, da câmera, das vistas e da profundidade em `clay-engine-doc/docs/guides/`;
       o JSDoc das peças novas; o ROADMAP (item 2 feito)
-- [X] T063 [GPU] A bateria completa de smokes, um por vez
-- [X] T064 [GPU] O bench contra a partida (SC-009), registrado em `baseline.md`
-- [X] T065 Os portões (tipos, lint, formato, testes); `PENDENCIAS.md` atualizado; a cópia da partida removida
-- [X] T066 Ponto de controle de fechamento em `checkpoints.md`; registro e envio
+- [x] T063 [GPU] A bateria completa de smokes, um por vez
+- [x] T064 [GPU] O bench contra a partida (SC-009), registrado em `baseline.md`
+- [x] T065 Os portões (tipos, lint, formato, testes); `PENDENCIAS.md` atualizado; a cópia da partida removida
+- [x] T066 Ponto de controle de fechamento em `checkpoints.md`; registro e envio
 
 ---
 

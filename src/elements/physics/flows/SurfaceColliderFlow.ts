@@ -54,8 +54,12 @@ import {
     surfaceColliderPoints,
     surfaceBakeResources as B,
     surfaceMeshBoxes,
+    surfaceColliderMeshGather,
     surfaceMeshBuild,
+    meshSourceResources,
 } from '../shaders/surfaceCollider';
+import { sourceOfDescriptor } from '../../../scene/consumers/strategies/sourceOfDescriptor';
+import { GraphGeometry } from '../../geometry/GraphGeometry';
 import { PairTree } from '../collision/PairTree';
 import { collisionTreeResources } from '../shaders/collision';
 
@@ -157,6 +161,8 @@ interface ColliderState {
     triangles: boolean;
     /** O contato do colisor: o campo, ou os triângulos (o colisor de malha que pede). */
     contact: 'field' | 'triangles';
+    /** A geometria de grafo de que o colisor de malha lê os triângulos (spec 049), ou `undefined`. */
+    source: GraphGeometry | undefined;
 }
 
 /** Os programas da faixa dos triângulos (uma malha por vez): os vértices, as caixas, os nós, os vizinhos e o cabeçalho. */
@@ -188,6 +194,12 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
         use.pool(Transform.schema.name, { previous: true }),
         // Os triângulos de um colisor de malha (P2), enviados na inserção.
         use.resource(MeshCollider, 'triangles'),
+        // A malha que um grafo de geometria escreve (spec 049): o colisor é refeito na GPU, no quadro seguinte à gravação
+        // do grafo (o estágio roda antes do grafo no quadro: lê a fatia que o quadro anterior gravou). Os índices e o
+        // registro indireto saem da mesma gravação.
+        use.resource(GraphGeometry, 'vertices', { previous: true }),
+        use.resource(GraphGeometry, 'indices', { previous: true }),
+        use.resource(GraphGeometry, 'indirect', { previous: true }),
     ];
     readonly slots: SurfaceColliderSlots;
     /**
@@ -311,6 +323,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.sync(c);
+                        this.graphProduced();
                         this.plan(c);
                         if (this.meshDirty) this.selectMesh(c);
                     },
@@ -332,6 +345,11 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             };
             const entries = BUILD_ENTRIES[st.shape.build].map(build);
             if (entries.some((p) => p === undefined)) continue;
+            // A malha de uma geometria de grafo (spec 049): sem a passada que reúne os triângulos pronta, espera.
+            const gather =
+                st.source === undefined ? undefined : bound.pipelines.get(gatherId(st.id));
+            const gatherReady = gather?.role === 'compute' && gather.ready ? gather : undefined;
+            if (st.source !== undefined && gatherReady === undefined) continue;
             const s = st.shape;
             const run = (p: PreparedCompute, region: number, count: number): void => {
                 frame.compute('SurfaceColliderFlow', (pass) => {
@@ -348,6 +366,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 st.moved = false;
                 continue;
             }
+            if (gatherReady !== undefined) run(gatherReady, 0, s.tris);
             run(clear!, 0, Math.max(s.cells, 8));
             run(points, 0, s.samples);
             run(header!, 0, 1);
@@ -507,6 +526,8 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             }
             st.stale = true;
             st.contact = mesh?.contact ?? 'field';
+            st.source = mesh?.source;
+            if (mesh?.source !== undefined) this.prepareGather(ctx, st, mesh);
             const fn = mesh === undefined ? functions.entry(id)?.get(SurfaceFunction) : undefined;
             const key = mesh !== undefined ? 'mesh' : (fn?.module.name ?? 'preset');
             const next: PipelineVariant = { key, id: `scb_points:${id}:${key}` };
@@ -790,12 +811,60 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             animated: false,
             triangles: false,
             contact: 'field',
+            source: undefined,
         };
+    }
+
+    /**
+     * Liga e prepara a passada que reúne os triângulos da geometria de grafo do colisor de malha (spec 049): os vértices
+     * (a fatia atual da série), os índices e o registro indireto da geometria, e os vértices do colisor como saída. Sem
+     * os buffers ainda alocados, tenta de novo no próximo quadro.
+     */
+    private prepareGather(ctx: Ctx, st: ColliderState, mesh: MeshCollider): void {
+        const geometry = mesh.source!;
+        const out = this.pools.bufferOf(mesh, 'triangles');
+        const vertices = sourceOfDescriptor(this.pools, geometry, 'vertices');
+        const indices = this.pools.bufferOf(geometry, 'indices');
+        const indirect = this.pools.bufferOf(geometry, 'indirect');
+        if (
+            out === undefined
+            || vertices === undefined
+            || indices === undefined
+            || indirect === undefined
+        ) {
+            this.dirty = true;
+            return;
+        }
+        const pid = gatherId(st.id);
+        ctx.bind(
+            prefixed(pid, [
+                [B.bake, st.bake.source()],
+                [meshSourceResources.out, out as StorageBufferSpec],
+                [meshSourceResources.vertices, vertices as BindingSource],
+                [meshSourceResources.indices, indices as BindingSource],
+                [meshSourceResources.indirect, indirect as BindingSource],
+            ]),
+        );
+        ctx.prepare({
+            id: pid,
+            role: 'compute',
+            shader: surfaceColliderMeshGather,
+            entryPoints: ['scb_mesh_gather_main'],
+        });
+    }
+
+    /**
+     * A geometria de grafo de um colisor de malha foi reescrita (spec 049): o colisor — o campo e a árvore dos triângulos
+     * — é refeito na GPU, sem leitura de volta.
+     */
+    private graphProduced(): void {
+        markGraphMeshesStale(this.states, this.pools);
     }
 
     /** Libera as passadas da construção do colisor (a amostragem é de `pointPipelines`). */
     private releaseBuild(ctx: Ctx, st: ColliderState): void {
         for (const entry of BUILD_ENTRIES[st.shape.build]) ctx.release(buildId(st.id, entry));
+        if (st.source !== undefined) ctx.release(gatherId(st.id));
     }
 
     /** Tira o rascunho e os parâmetros do colisor do trabalho (a C2 os libera). */
@@ -807,6 +876,11 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
 
 function buildId(id: EntityId, entry: string): string {
     return `${entry}:${id}`;
+}
+
+/** O programa que reúne os triângulos da geometria de grafo de um colisor de malha (spec 049). */
+function gatherId(id: EntityId): string {
+    return `scb_mesh_gather:${id}`;
 }
 
 /** As fontes ligadas só no pipeline `pid`. */
@@ -844,4 +918,13 @@ function shapeOf(c: SurfaceCollider): Shape {
         copies: c.data.copies,
         jfa,
     };
+}
+
+/** Marca para refazer o colisor de cada malha cuja geometria de grafo foi reescrita (spec 049). */
+function markGraphMeshesStale(
+    states: ReadonlyMap<EntityId, ColliderState>,
+    pools: ResourceDirectory,
+): void {
+    for (const st of states.values())
+        if (st.source !== undefined && pools.isProduced(st.source, 'vertices')) st.stale = true;
 }

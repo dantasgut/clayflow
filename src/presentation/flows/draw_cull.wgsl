@@ -170,6 +170,14 @@ fn dc_phase1_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgr
         dc_flags_b[s] = 0u;
         return;
     }
+    // A instância nula (escala zero nos três eixos, como as que sobram da faixa de cópias de um grafo, spec 049) não
+    // desenha em nenhuma das listas.
+    let own = worlds[renderables[instances[s].renderable].transformSlot].world;
+    if (dot(own[0].xyz, own[0].xyz) + dot(own[1].xyz, own[1].xyz) + dot(own[2].xyz, own[2].xyz) == 0.0) {
+        dc_flags_a[s] = 0u;
+        dc_flags_b[s] = 0u;
+        return;
+    }
     var first = 1u;
     var later = 0u;
     if ((dc_flags() & DC_ENABLED) != 0u) {

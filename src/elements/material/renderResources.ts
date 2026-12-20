@@ -1,6 +1,7 @@
 import { poolArenaReader, type ArenaReader } from '../../scene/shaders/poolArena';
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
+import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
 import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
@@ -42,6 +43,15 @@ export const surfaceDiffReadResource = wgslResource({
     name: 'surface_diff',
     binding: { storage: 'read' },
     type: { schema: SurfaceDiffSchema, array: true },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+/** Os atributos por vértice das geometrias de grafo (spec 049; o estágio liga o pool ou um substituto). */
+export const vertexAttributesReadResource = wgslResource({
+    name: 'vertex_attributes',
+    binding: { storage: 'read' },
+    type: { schema: VertexAttributesSchema, array: true },
     frequency: 'stage',
     provider: 'private',
 });

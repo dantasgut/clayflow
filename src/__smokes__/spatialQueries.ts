@@ -22,10 +22,14 @@ import {
     COLLISION_SHAPE,
     createScene,
     FluidBody,
+    GraphGeometry,
     MeshCollider,
+    NodeGraph,
+    nodes,
     NONE,
     RayQuery,
     RigidBody,
+    SetGraph,
     Transform,
     type CharacterControllerState,
     type RayQueryHit,
@@ -607,7 +611,82 @@ async function characterWater(): Promise<void> {
     close();
 }
 
+/** O chão de um grafo de geometria (spec 049, T045): o raio e a esfera lançada o acham, e acompanham o grafo. */
+async function graphGround(): Promise<void> {
+    const { app, close } = await open();
+    const side = 16;
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [side + 1, side + 1], size: [4, 4] }),
+            h: nodes.math.value.with({ value: 1 }),
+            d: nodes.set.displace.with({ scale: 0.3 }),
+            n: nodes.set.recomputeNormals,
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['g.mesh', 'd.mesh'],
+            ['h.value', 'd.height'],
+            ['d.mesh', 'n.mesh'],
+            ['n.mesh', 'out.mesh'],
+        ],
+    });
+    const geometry = new GraphGeometry({
+        vertexCapacity: (side + 1) ** 2,
+        indexCapacity: 2 * side * side * 3,
+    });
+    const set = new SetGraph({ graph });
+    const floor = set
+        .add(geometry)
+        .add(new Transform())
+        .add(MeshCollider.fromGraph(geometry, { resolution: 24 }));
+    app.world.insert(floor);
+    const ray = new RayQuery({ origin: [0.3, 5, -0.2], direction: [0, -1, 0], maxDistance: 20 });
+    const cast = new RayQuery({
+        origin: [-0.5, 5, 0.4],
+        direction: [0, -1, 0],
+        maxDistance: 20,
+        radius: 0.2,
+    });
+    app.world.insert(ray);
+    app.world.insert(cast);
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 120);
+    const low = await hitOf(app, ray);
+    const lowCast = await hitOf(app, cast);
+    log(
+        `grafo: raio no chão a ${low.point[1]!.toFixed(4)} m (0,3000), esfera lançada de raio 0,2 com o centro a ${lowCast.point[1]!.toFixed(4)} m (0,5000)`,
+    );
+    check(
+        Math.abs(low.point[1]! - 0.3) < 4e-3,
+        `grafo: raio no chão a ${low.point[1]!.toFixed(4)} m (0,3)`,
+    );
+    check(
+        Math.abs(low.normal[1]! - 1) < 2e-2,
+        `grafo: normal em y ${low.normal[1]!.toFixed(3)} (1)`,
+    );
+    check(
+        Math.abs(lowCast.point[1]! - 0.5) < 4e-3,
+        `grafo: esfera lançada para com o centro a ${lowCast.point[1]!.toFixed(4)} m (0,3 do chão mais o raio, 0,5)`,
+    );
+    // O grafo sobe o chão: as consultas acompanham, sem leitura de volta.
+    set.values.d_scale = 0.6;
+    await steps(app, 120);
+    const high = await hitOf(app, ray);
+    log(`grafo: com o chão a 0,6 m o raio acerta a ${high.point[1]!.toFixed(4)} m`);
+    check(
+        Math.abs(high.point[1]! - 0.6) < 4e-3,
+        `grafo: raio no chão editado a ${high.point[1]!.toFixed(4)} m (0,6)`,
+    );
+    close();
+}
+
 async function main(): Promise<void> {
+    if (new URLSearchParams(location.search).get('case') === 'grafo') {
+        await graphGround();
+        if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
+        else log('SPATIALQUERIES SMOKE PASSED');
+        return;
+    }
     await rays();
     await shapes();
     await filters();

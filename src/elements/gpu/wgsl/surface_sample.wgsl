@@ -41,4 +41,8 @@ struct SurfaceSample {
     // A posição de mundo em duas partes (spec 044): o bloco e a parte local da câmera mais a posição no quadro — a
     // entrada `world_position` dos grafos (`WorldPoint`): os nós de rede tiram dela a célula exata.
     world: WorldPoint,
+    // Os atributos por vértice da geometria de um grafo, interpolados (spec 049): oito números, nos canais que a
+    // geometria declara (`attributeChannels`). Zero nas outras geometrias e nos acertos dos raios.
+    attributes0: vec4f,
+    attributes1: vec4f,
 }

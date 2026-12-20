@@ -278,6 +278,12 @@ fn ray_reference() -> RayReference {
 }`,
 });
 
+/** O referencial da estrutura de raios, para quem a consulta de fora dela (spec 049): com a câmera ativa ou sem câmera. */
+export const rayReferences = Object.freeze({
+    camera: rayCameraReference,
+    origin: rayOriginReference,
+});
+
 /** As instâncias da hierarquia de cima, com a câmera ativa (`camera`) ou sem câmera (`origin`). */
 export const rayInstances = Object.freeze({
     camera: rayInstancesWith(rayCameraReference),

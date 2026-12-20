@@ -275,6 +275,8 @@ interface RecordSet {
     readonly all: readonly ResourceType[];
     readonly entry: PoolEntry;
     users: number;
+    /** Os registros de cada entidade com faixa de instâncias (spec 049); as outras têm um. */
+    readonly spans: Map<EntityId, number>;
 }
 
 /** Uma vista além da principal (spec 044): a declaração, as cópias dos Resources e o diretório no escopo dela. */
@@ -798,13 +800,17 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 { id: key, role: 'storage-ro', storage: 'pool', schema: declaration.schema },
                 declaration.schema,
             );
-        const fields = Object.keys(declaration.fields);
+        // Os campos extras por instância da faixa (spec 049) também são do registro.
+        const fields = [
+            ...Object.keys(declaration.fields),
+            ...Object.keys(declaration.range?.extra ?? {}),
+        ];
         entry.records ??= {
             fields,
             data: new Uint32Array(entry.capacity * fields.length),
             scratch: {},
         };
-        const set: RecordSet = { declaration, all, entry, users: 1 };
+        const set: RecordSet = { declaration, all, entry, users: 1, spans: new Map() };
         this.recordSets.set(key, set);
         for (const record of this.world.allRecords()) this.addRecord(set, record.id);
         for (const created of this.createdPools.splice(0)) {
@@ -1625,11 +1631,30 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const first = entry?.slotByEntity.get(entityId);
         if (entry === undefined || first === undefined) return undefined;
         const occupant = entry.occupants[first];
+        if (occupant === RECORD_OCCUPANT) {
+            // O registro de entidade: um slot, ou a faixa de instâncias (spec 049).
+            const span = [...this.recordSets.values()]
+                .find((s) => s.entry === entry)
+                ?.spans.get(entityId);
+            return { first, count: span ?? 1 };
+        }
         const tracked =
-            occupant === undefined || typeof occupant === 'number' || occupant === RECORD_OCCUPANT
+            occupant === undefined || typeof occupant === 'number'
                 ? undefined
                 : trackedOf(occupant);
         return { first, count: tracked === undefined ? 1 : spanIn(tracked, entry) };
+    }
+
+    /**
+     * A faixa que o descritor `descId` do `resource` ocupa no pool dele (`count` slots a partir de `first`), inclusive a
+     * faixa adicional (`secondary`, spec 049) que `poolRangeOf` não enxerga; `undefined` fora da cena ou sem o descritor.
+     */
+    poolRangeOfResource(
+        resource: Resource,
+        descId: string,
+    ): { readonly first: number; readonly count: number } | undefined {
+        const located = this.poolSlotOfDescriptor(resource, descId);
+        return located === undefined ? undefined : { first: located.slot, count: located.span };
     }
 
     /** O slot do pool é de posse da GPU (`acquireOwnership`)? */
@@ -3200,9 +3225,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             } else {
                 tracked.ranges ??= new Map();
             }
+            // Faixa adicional (`secondary`): ocupa o pool sem tomar o slot da entidade nele.
+            const register = !group.every((g) => g.desc.secondary === true);
             for (const { entry } of group) {
                 if (tracked.ranges !== undefined) tracked.ranges.set(entry, { first, span });
-                this.occupyRange(entry, first, span, resource, entityId);
+                this.occupyRange(entry, first, span, resource, entityId, register);
             }
         }
         // Com contagens diferentes, o primário também entra no mapa (cada pool consulta a sua faixa).
@@ -3236,6 +3263,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         span: number,
         occupant: Occupant,
         entityId: EntityId | undefined,
+        register = true,
     ): void {
         const end = first + span;
         while (end > entry.capacity) this.growPool(entry);
@@ -3253,7 +3281,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             if (entityId !== undefined) entry.entityBySlot[slot] = entityId;
         }
         this.markLive(entry, first, end);
-        if (entityId !== undefined) entry.slotByEntity.set(entityId, first);
+        if (entityId !== undefined && register) entry.slotByEntity.set(entityId, first);
         // Entidade nova no pool de uma série: o slot pode ter sido de outra (spec 037).
         entry.channel?.invalidate();
     }
@@ -3610,27 +3638,80 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         if (entry.slotByEntity.has(id)) return;
         const values = this.recordValues(set, id);
         if (values === undefined) return;
-        const slot = this.chooseRange([entry], 1);
-        this.occupyRange(entry, slot, 1, RECORD_OCCUPANT, id);
+        // A faixa de instâncias (spec 049): C registros, o campo da faixa valendo o slot dela + k.
+        const range = this.recordRange(set, id);
+        if (range === 'pending') return;
+        const span = range?.count ?? 1;
+        const slot = this.chooseRange([entry], span);
+        this.occupyRange(entry, slot, span, RECORD_OCCUPANT, id);
+        if (span > 1) set.spans.set(id, span);
         const store = entry.records!;
-        store.fields.forEach((field, i) => {
-            store.data[slot * store.fields.length + i] = values[field]!;
-        });
-        this.markSlot(entry, slot);
+        const extras = this.recordExtras(set, id);
+        for (let k = 0; k < span; k++) {
+            store.fields.forEach((field, i) => {
+                let own = values[field] ?? RECORD_NONE;
+                if (range !== undefined && field === set.declaration.range!.field)
+                    own = range.first + k;
+                else if (extras.has(field)) {
+                    const first = extras.get(field);
+                    own = first === undefined ? RECORD_NONE : first + k;
+                }
+                store.data[(slot + k) * store.fields.length + i] = own;
+            });
+            this.markSlot(entry, slot + k);
+        }
+    }
+
+    /**
+     * A faixa de instâncias da entidade para o registro (spec 049): `undefined` sem a declaração ou sem o Resource;
+     * `'pending'` com o Resource ainda sem a faixa alocada (o registro entra quando ela existir).
+     */
+    private recordRange(
+        set: RecordSet,
+        id: EntityId,
+    ): { readonly first: number; readonly count: number } | 'pending' | undefined {
+        const declared = set.declaration.range;
+        if (declared === undefined) return undefined;
+        const resource = this.world.resourcesOf(id).find((r) => r instanceof declared.type);
+        if (resource === undefined) return undefined;
+        return this.poolRangeOfResource(resource, declared.descId) ?? 'pending';
+    }
+
+    /**
+     * Os campos extras da faixa de instâncias (spec 049): o primeiro slot da faixa de cada descritor extra, ou
+     * `undefined` quando o Resource da entidade não tem o descritor.
+     */
+    private recordExtras(set: RecordSet, id: EntityId): Map<string, number | undefined> {
+        const out = new Map<string, number | undefined>();
+        const declared = set.declaration.range;
+        if (declared?.extra === undefined) return out;
+        const resource = this.world.resourcesOf(id).find((r) => r instanceof declared.type);
+        for (const [field, descId] of Object.entries(declared.extra))
+            out.set(
+                field,
+                resource === undefined
+                    ? undefined
+                    : this.poolRangeOfResource(resource, descId)?.first,
+            );
+        return out;
     }
 
     private removeRecord(set: RecordSet, id: EntityId): void {
         const entry = set.entry;
         const slot = entry.slotByEntity.get(id);
         if (slot === undefined) return;
+        const span = set.spans.get(id) ?? 1;
+        set.spans.delete(id);
         entry.slotByEntity.delete(id);
-        entry.entityBySlot[slot] = -1;
-        entry.occupants[slot] = undefined;
-        entry.free.release(slot, 1);
-        clearBit(entry.liveBits, slot);
-        this.markLive(entry, slot, slot + 1);
-        this.clearSlot(entry, slot);
-        clearBit(entry.writtenBits, slot);
+        for (let s = slot; s < slot + span; s++) {
+            entry.entityBySlot[s] = -1;
+            entry.occupants[s] = undefined;
+            clearBit(entry.liveBits, s);
+            this.clearSlot(entry, s);
+            clearBit(entry.writtenBits, s);
+        }
+        entry.free.release(slot, span);
+        this.markLive(entry, slot, slot + span);
     }
 
     /**
@@ -3720,7 +3801,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             if (entry.occupants[first] !== resource) continue;
             const span = spanIn(tracked, entry);
             const eid = entry.entityBySlot[first]!;
-            if (eid >= 0) entry.slotByEntity.delete(asEntityId(eid));
+            if (eid >= 0 && desc.secondary !== true) entry.slotByEntity.delete(asEntityId(eid));
             for (let slot = first; slot < first + span; slot++) {
                 entry.occupants[slot] = undefined;
                 entry.initial.delete(slot);

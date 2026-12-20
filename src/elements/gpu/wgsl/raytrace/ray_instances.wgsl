@@ -57,7 +57,11 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
     let root = ray_node_words(ray_bvh_out[rw].word, ray_bvh_out[rw + 1u].word);
     var lo = vec3f(RAY_MISS);
     var hi = vec3f(-RAY_MISS);
-    if (root.lo.x <= root.hi.x) {
+    // A instância nula (escala zero nos três eixos, como as que sobram da faixa de cópias de um grafo, spec 049) tem a
+    // caixa vazia: nenhum raio a acerta.
+    let null_instance = dot(world[0].xyz, world[0].xyz) + dot(world[1].xyz, world[1].xyz)
+        + dot(world[2].xyz, world[2].xyz) == 0.0;
+    if (root.lo.x <= root.hi.x && !null_instance) {
         for (var k = 0u; k < 8u; k++) {
             let corner = vec3f(
                 select(root.lo.x, root.hi.x, (k & 1u) != 0u),
