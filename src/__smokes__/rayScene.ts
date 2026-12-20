@@ -23,6 +23,11 @@ import {
     Flow,
     FluidBody,
     GraphGeometry,
+    GraphInstances,
+    InstanceRange,
+    instanceOnPoints,
+    instancesOutput,
+    meshToPoints,
     NodeGraph,
     nodes,
     ParametricSurface,
@@ -934,6 +939,74 @@ async function caseContract(): Promise<void> {
     dispose(app, canvas);
 }
 
+/**
+ * Instâncias de uma peça de grafo (spec 049): 36 caixas (meia aresta 0,1) nos pontos de uma grade de 6 × 6 de lado 2 (passo
+ * 0,4), numa faixa de 48 posições (12 nulas), com o dono do grafo deslocado em x. Um raio de cima para baixo sobre cada
+ * cópia acerta o topo dela; entre as cópias e sobre a posição de uma instância nula, nada.
+ */
+async function caseCopies(): Promise<void> {
+    const { app, canvas, query } = await rayApp(256);
+    const side = 6;
+    const ownerX = 3;
+    const owner = new Transform({ position: [ownerX, 0, 0, 1] });
+    const piece = new InstanceRange({ capacity: side * side + 12, owner });
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [side, side], size: [2, 2] }),
+            pts: meshToPoints('vertices'),
+            rocks: instanceOnPoints(),
+            out: instancesOutput(1),
+        },
+        links: [
+            ['g.mesh', 'pts.mesh'],
+            ['pts.points', 'rocks.points'],
+            ['rocks.instances', 'out.instances'],
+        ],
+    });
+    app.world.insert(
+        new SetGraph({ graph })
+            .add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 }))
+            .add(new GraphInstances([piece]))
+            .add(owner),
+    );
+    app.world.insert(
+        new BoxGeometry({ size: [0.2, 0.2, 0.2] })
+            .add(new StandardMaterial())
+            .add(new Transform())
+            .add(piece),
+    );
+    await settle(app, 600);
+    for (let k = 0; k < 6; k++) app.step(1 / 60);
+    // Os pontos da grade: (v, 0, u) com u e v em −1 + 0,4 k.
+    const coords = Array.from({ length: side }, (_, k) => -1 + (2 * k) / (side - 1));
+    const onCopies: Probe[] = [];
+    for (const x of coords)
+        for (const z of coords) onCopies.push({ origin: [ownerX + x, 5, z], dir: [0, -1, 0] });
+    const hits = await query(onCopies);
+    let worst = 0;
+    let missed = 0;
+    for (const h of hits) {
+        if (h.instance < 0) missed++;
+        else worst = Math.max(worst, Math.abs(h.position[1] - 0.1));
+    }
+    log(
+        `copies: ${hits.length - missed} de ${hits.length} cópias acertadas; maior desvio do topo ${worst.toExponential(2)}`,
+    );
+    check(missed === 0, `copies: ${missed} cópias sem acerto`);
+    check(worst < 1e-4, `copies: o topo das caixas em y = 0,1 (desvio ${worst})`);
+    // Entre as cópias (os pontos da grade são ±0,2, ±0,6 e ±1: o 0 e o 0,4 ficam entre elas): nada. E sobre a origem do dono, onde as instâncias nulas (escala zero na
+    // origem local) estariam: nada.
+    const between = await query([
+        { origin: [ownerX + 0.4, 5, 0.0], dir: [0, -1, 0] },
+        { origin: [ownerX + 0.2, 5, 0.0], dir: [0, -1, 0] },
+        { origin: [ownerX, 5, 0], dir: [0, -1, 0] },
+    ]);
+    const stray = between.filter((h) => h.instance >= 0).length;
+    log(`copies: ${stray} acertos entre as cópias e sobre as instâncias nulas (esperado 0)`);
+    check(stray === 0, `copies: ${stray} acertos onde não há cópia`);
+    dispose(app, canvas);
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     structure: caseStructure,
     analytic: caseAnalytic,
@@ -942,6 +1015,7 @@ const CASES: Record<string, () => Promise<void>> = {
     scale: caseScale,
     tlas: caseTlas,
     contract: caseContract,
+    copies: caseCopies,
 };
 
 async function main(): Promise<void> {

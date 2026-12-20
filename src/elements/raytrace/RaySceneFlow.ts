@@ -40,6 +40,7 @@ import { PerStepUniforms } from '../gpu/compute/PerStepUniforms';
 import { RadixSort } from '../gpu/compute/RadixSort';
 import { GpuWordSchema, wordBuffer } from '../gpu/compute/schemas';
 import { Geometry } from '../geometry/Geometry';
+import { expandRange, instanceRangeOfEntity, instanceTotal, rangeExtraOf } from './instanceRanges';
 import { Material } from '../material/Material';
 import { PointSpriteMaterial } from '../material/PointSpriteMaterial';
 import { ParticleBody } from '../physics/bodies/ParticleBody';
@@ -1033,7 +1034,17 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
 
     /** Instâncias comportadas: as entidades desenhadas e os corpos de sprites. */
     private get instanceCount(): number {
-        return this.blasOf.size + this.sphereOf.size;
+        return instanceTotal(this.blasOf.size, this.sphereOf.size, this.rangeExtra);
+    }
+
+    /** As instâncias além de uma por entidade (spec 049: a faixa de cada peça de grafo), refeito a cada layout. */
+    private rangeExtra = 0;
+
+    /** A faixa de matrizes de mundo das instâncias da entidade (spec 049), ou `undefined` sem `InstanceRange`. */
+    private instanceRangeOf(
+        id: EntityId,
+    ): { readonly first: number; readonly count: number } | undefined {
+        return instanceRangeOfEntity(this.world, this.resources, id);
     }
 
     /** Antes da gravação: capacidades, faixas, registros, temporários, kernels e parâmetros. */
@@ -1111,6 +1122,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.layoutDirty = false;
         this.paramsDirty = true;
         this.order = [...this.blas.values()];
+        // A faixa de instâncias de uma peça de grafo (spec 049): uma instância por posição, não uma por entidade.
+        this.rangeExtra = rangeExtraOf(this.blasOf, (id) => this.instanceRangeOf(id));
         let vertices = 0;
         let triangles = 0;
         let spheres = 0;
@@ -1133,6 +1146,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             if (!b.built && b.action !== 'build') continue;
             const renderable = this.recordSlotOf(id);
             if (renderable === undefined) continue;
+            const instances = this.instanceRangeOf(id);
             const world = this.resources.poolSlotOf(Transform.worldSchema.name, id) ?? NONE.value;
             const m = this.materialOf.get(id);
             const composite = m?.fn?.composite?.module;
@@ -1142,13 +1156,19 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     ? m.emitterMarks
                     : undefined;
             const material = (emitting ?? m?.marks ?? 0) | (index + 1);
-            (emitting === undefined ? others : emitters).push({
-                blas: b,
-                renderable,
-                world,
-                material: material >>> 0,
-                color: [0, 0, 0],
-            });
+            // Uma instância por posição da faixa (spec 049): o registro e a matriz de cada uma; as demais, uma só.
+            (emitting === undefined ? others : emitters).push(
+                ...expandRange(
+                    {
+                        blas: b,
+                        renderable,
+                        world,
+                        material: material >>> 0,
+                        color: [0, 0, 0],
+                    } satisfies Instance,
+                    instances,
+                ),
+            );
         }
         // As esferas dos corpos cujas partículas emitem luz (spec 047, T068) também, entre as emissoras.
         const plain: Instance[] = [];

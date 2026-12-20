@@ -278,3 +278,27 @@ como malha: diferença média 0,263 % (limite 1 %), 0,42 % dos pixels acima de 1
 **Falta da correção**: a instância de escala zero ainda é desenhada como triângulos degenerados — o descarte, a sombra e
 os raios precisam tratá-la como vazia (etapas 4 final, 5 e 6); a sombra e os raios ainda não veem as instâncias;
 atributos por cópia até o material (T039).
+
+## 2026-12-20 — Correção do T035 concluída: sombra e raios veem as instâncias; a instância nula some de tudo
+
+**Feito**
+
+- Sombra virtual: o `ShadowFlow` declara a faixa (`range: [InstanceRange, 'world']`) e dá grupo próprio à entidade com
+  faixa; o kernel dos retângulos ignora a instância nula (escala zero).
+- Raios: o `RaySceneFlow` monta uma instância por posição da faixa (o registro `Renderable` e a matriz de mundo de cada
+  uma, `instanceRanges.ts`); a instância nula tem a caixa vazia (nenhum raio a acerta, e a inversa singular não importa).
+- Descarte do desenho: a instância nula não entra em nenhuma lista (`dc_phase1_main`).
+- O T038 (as cópias nos raios) e o T043 (a malha do grafo nos raios, que já funcionava) estão feitos.
+
+**Conferido**
+
+- `geometryGraph` `sombras`: a sombra no chão de 36 caixas como instâncias tem os mesmos 268 pixels da das mesmas caixas
+  como malha (cada forma contra ela mesma sem sombra); a imagem confere a 0,2 %.
+- `rayScene` `copies`: um raio de cima para baixo sobre cada uma das 36 cópias acerta o topo (desvio 9,5·10⁻⁸); entre as
+  cópias e sobre as instâncias nulas, 0 acertos. `analytic`, `moving` e `tlas` seguem passando.
+- 3 136 testes de unidade; tipos, lint e ciclos limpos; a métrica "nada na CPU por quadro" não piorou (a lógica das
+  faixas ficou fora do estágio dos raios).
+
+**Limite que ficou** (e não é atalho de desenho, é trabalho de outra tarefa): os atributos por cópia até o material
+(T039) ainda não existem; a peça usa o material comum, com a `MaterialFunction` e os passes especiais pelos mesmos
+caminhos das outras entidades (a peça é uma entidade comum do desenho agora).

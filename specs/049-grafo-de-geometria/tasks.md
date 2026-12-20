@@ -88,8 +88,8 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [x] T034 [US3] O Resource `src/elements/geometry/GraphInstances.ts` e a saída `set.instancesOutput`
 - [x] T035 [US3] As cópias no desenho: o grupo por peça com a contagem vinda da GPU em `src/presentation/flows/DrawCulling.ts` e `ForwardFlow.ts`
 - [ ] T036 [US3] Caso `copias` (SC-003) em `src/__smokes__/geometryGraph.ts`
-- [ ] T037 [US3] As cópias na sombra (`src/presentation/flows/ShadowFlow.ts`)
-- [ ] T038 [US3] As cópias nos raios (`src/elements/raytrace/RaySceneFlow.ts`)
+- [x] T037 [US3] As cópias na sombra (`src/presentation/flows/ShadowFlow.ts`)
+- [x] T038 [US3] As cópias nos raios (`src/elements/raytrace/RaySceneFlow.ts`)
 - [ ] T039 [US3] Os atributos por cópia até o material
 - [x] T040 [US3] `set.realizeInstances` para qualquer peça, pelo mapa de origem (a versão de esferas fica como caso particular)
       Feito como `set.realizeCopies` (as cópias de uma peça como malha; um nó por peça, `set.joinGeometry` junta); o
@@ -99,7 +99,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 ## Fase F — O resultado no motor (US5)
 
-- [ ] T043 [US5] A `GraphGeometry` nos raios (o que faltar de M1) em `src/elements/raytrace/RaySceneFlow.ts`
+- [x] T043 [US5] A `GraphGeometry` nos raios (o que faltar de M1) em `src/elements/raytrace/RaySceneFlow.ts`
 - [ ] T044 [US5] A `GraphGeometry` como colisor de malha, refeito quando o grafo anuncia a gravação, em `src/elements/physics/`
 - [ ] T045 [US5] As consultas espaciais contra a malha de grafo
 - [x] T046 [US5] A capacidade excedida: o registro da contagem pedida, lido com atraso, e o aviso ao autor
