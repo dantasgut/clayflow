@@ -90,7 +90,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [ ] T036 [US3] Caso `copias` (SC-003) em `src/__smokes__/geometryGraph.ts`
 - [x] T037 [US3] As cópias na sombra (`src/presentation/flows/ShadowFlow.ts`)
 - [x] T038 [US3] As cópias nos raios (`src/elements/raytrace/RaySceneFlow.ts`)
-- [ ] T039 [US3] Os atributos por cópia até o material
+- [x] T039 [US3] Os atributos por cópia até o material
 - [x] T040 [US3] `set.realizeInstances` para qualquer peça, pelo mapa de origem (a versão de esferas fica como caso particular)
       Feito como `set.realizeCopies` (as cópias de uma peça como malha; um nó por peça, `set.joinGeometry` junta); o
       `set.realizeInstances` de esferas segue como estava. A normal sob escala vale também com escala zero num eixo.

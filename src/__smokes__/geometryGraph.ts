@@ -1531,6 +1531,114 @@ async function caseDrawnInstances(shadow = false, withFunction = false): Promise
     }
 }
 
+async function caseInstanceAttributes(): Promise<void> {
+    log('caso atributosCopia');
+    // As cópias levam um atributo por instância (a posição x de cada uma, de 0 a 1) até o material, que o emite como
+    // vermelho: as cópias da direita são mais vermelhas que as da esquerda. O controle: o mesmo material com o valor
+    // constante — as duas metades iguais.
+    const side = 6;
+    const channels = attributeChannels([{ name: 'tone', type: 'f32' }]);
+    const shot = async (varying: boolean): Promise<{ left: number; right: number }> => {
+        const app = await createApp();
+        const owner = new Transform();
+        const piece = new InstanceRange({
+            capacity: side * side,
+            owner,
+            ...(varying ? { attributes: channels } : {}),
+        });
+        const graph = new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [side, side], size: [2, 2] }),
+                p: graphArgument('position'),
+                xyz: nodes.math.split3,
+                half: nodes.math.value.with({ value: 0.5 }),
+                one: nodes.math.value.with({ value: 1 }),
+                scaled: nodes.math.mul,
+                shifted: nodes.math.add,
+                tone: storeAttribute('tone', 'f32'),
+                pts: meshToPoints('vertices'),
+                rocks: instanceOnPoints([{ name: 'tone', type: 'f32' }]),
+                out: instancesOutput(1, varying ? channels : undefined),
+            },
+            links: [
+                ['p.value', 'xyz.v'],
+                ['xyz.x', 'scaled.a'],
+                ['half.value', 'scaled.b'],
+                ['scaled.value', 'shifted.a'],
+                ['half.value', 'shifted.b'],
+                ['shifted.value', 'tone.value'],
+                ['g.mesh', 'tone.mesh'],
+                ['tone.mesh', 'pts.mesh'],
+                ['pts.points', 'rocks.points'],
+                ['rocks.instances', 'out.instances'],
+            ],
+        });
+        app.world.insert(
+            new SetGraph({ graph })
+                .add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 }))
+                .add(new GraphInstances([piece]))
+                .add(owner),
+        );
+        const look = new MaterialFunction({
+            graph: new NodeGraph({
+                nodes: varying
+                    ? {
+                          t: channels.input('tone'),
+                          zero: nodes.math.value.with({ value: 0 }),
+                          rgb: nodes.math.combine3,
+                          out: nodes.output.surfaceParams,
+                      }
+                    : {
+                          t: nodes.math.value.with({ value: 0.5 }),
+                          zero: nodes.math.value.with({ value: 0 }),
+                          rgb: nodes.math.combine3,
+                          out: nodes.output.surfaceParams,
+                      },
+                links: [
+                    [varying ? 't.tone' : 't.value', 'rgb.x'],
+                    ['zero.value', 'rgb.y'],
+                    ['zero.value', 'rgb.z'],
+                    ['rgb.value', 'out.emissive'],
+                ],
+                output: 'out.value',
+            }),
+        });
+        app.world.insert(
+            new BoxGeometry({ size: [0.2, 0.2, 0.2] })
+                .add(new StandardMaterial({ albedo: [0, 0, 0, 1] }))
+                .add(new Transform())
+                .add(piece)
+                .add(look),
+        );
+        await settle(app, 600);
+        for (let k = 0; k < 30; k++) app.step(1 / 60);
+        const image = capture(app.canvas);
+        app.dispose();
+        let left = 0;
+        let right = 0;
+        for (let y = 0; y < image.height; y++)
+            for (let x = 0; x < image.width; x++) {
+                const red = image.data[(y * image.width + x) * 4]!;
+                if (x < image.width / 2) left += red;
+                else right += red;
+            }
+        return { left, right };
+    };
+    const varying = await shot(true);
+    const flat = await shot(false);
+    log(
+        `  atributo por instância: vermelho à esquerda ${varying.left}, à direita ${varying.right}; controle constante ${flat.left} e ${flat.right}`,
+    );
+    check(
+        varying.right > 1.3 * varying.left,
+        `atributosCopia: as cópias da direita são mais vermelhas (${varying.right} contra ${varying.left})`,
+    );
+    check(
+        Math.abs(flat.right - flat.left) < 0.15 * (flat.right + flat.left),
+        `atributosCopia: com o valor constante as metades se igualam (${flat.left} e ${flat.right})`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -1544,6 +1652,7 @@ const CASES: Record<string, () => Promise<void>> = {
     instanciadas: () => caseDrawnInstances(false),
     sombras: () => caseDrawnInstances(true),
     funcao: () => caseDrawnInstances(false, true),
+    atributosCopia: caseInstanceAttributes,
 };
 
 async function main(): Promise<void> {

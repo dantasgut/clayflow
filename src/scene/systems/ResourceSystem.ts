@@ -800,7 +800,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 { id: key, role: 'storage-ro', storage: 'pool', schema: declaration.schema },
                 declaration.schema,
             );
-        const fields = Object.keys(declaration.fields);
+        // Os campos extras por instância da faixa (spec 049) também são do registro.
+        const fields = [
+            ...Object.keys(declaration.fields),
+            ...Object.keys(declaration.range?.extra ?? {}),
+        ];
         entry.records ??= {
             fields,
             data: new Uint32Array(entry.capacity * fields.length),
@@ -3642,12 +3646,16 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         this.occupyRange(entry, slot, span, RECORD_OCCUPANT, id);
         if (span > 1) set.spans.set(id, span);
         const store = entry.records!;
+        const extras = this.recordExtras(set, id);
         for (let k = 0; k < span; k++) {
             store.fields.forEach((field, i) => {
-                const own =
-                    range !== undefined && field === set.declaration.range!.field
-                        ? range.first + k
-                        : values[field]!;
+                let own = values[field] ?? RECORD_NONE;
+                if (range !== undefined && field === set.declaration.range!.field)
+                    own = range.first + k;
+                else if (extras.has(field)) {
+                    const first = extras.get(field);
+                    own = first === undefined ? RECORD_NONE : first + k;
+                }
                 store.data[(slot + k) * store.fields.length + i] = own;
             });
             this.markSlot(entry, slot + k);
@@ -3667,6 +3675,25 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const resource = this.world.resourcesOf(id).find((r) => r instanceof declared.type);
         if (resource === undefined) return undefined;
         return this.poolRangeOfResource(resource, declared.descId) ?? 'pending';
+    }
+
+    /**
+     * Os campos extras da faixa de instâncias (spec 049): o primeiro slot da faixa de cada descritor extra, ou
+     * `undefined` quando o Resource da entidade não tem o descritor.
+     */
+    private recordExtras(set: RecordSet, id: EntityId): Map<string, number | undefined> {
+        const out = new Map<string, number | undefined>();
+        const declared = set.declaration.range;
+        if (declared?.extra === undefined) return out;
+        const resource = this.world.resourcesOf(id).find((r) => r instanceof declared.type);
+        for (const [field, descId] of Object.entries(declared.extra))
+            out.set(
+                field,
+                resource === undefined
+                    ? undefined
+                    : this.poolRangeOfResource(resource, descId)?.first,
+            );
+        return out;
     }
 
     private removeRecord(set: RecordSet, id: EntityId): void {

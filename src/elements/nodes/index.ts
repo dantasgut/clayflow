@@ -3,6 +3,7 @@ import type { AttributeDomain, AttributeType } from '../../scene/graph/Attribute
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
 import { instanceOnPoints } from './set/instances';
+import { instancesOutput } from './set/instancesOutput';
 import { meshOutputWith } from './set/output';
 import { attributeChannels } from '../geometry/AttributeChannels';
 import { deleteGeometry, meshToPoints } from './set/meshOps';
@@ -233,6 +234,19 @@ defaultNodeRegistry.family('set.meshOutput.attributes.', (rest) => {
         attributes.push({ name: list[k]!, type: list[k + 1] as AttributeType });
     }
     return meshOutputWith(attributeChannels(attributes));
+});
+defaultNodeRegistry.family('set.instancesOutput.', (rest) => {
+    const list = rest.split('.');
+    const pieces = Number(list[0]);
+    if (!Number.isInteger(pieces) || pieces < 1) return undefined;
+    if (list.length === 1) return instancesOutput(pieces);
+    if (list[1] !== 'attributes' || list.length % 2 !== 0) return undefined;
+    const attributes: { name: string; type: AttributeType }[] = [];
+    for (let k = 2; k < list.length; k += 2) {
+        if (!ATTRIBUTE_TYPES.includes(list[k + 1]!)) return undefined;
+        attributes.push({ name: list[k]!, type: list[k + 1] as AttributeType });
+    }
+    return instancesOutput(pieces, attributeChannels(attributes));
 });
 defaultNodeRegistry.family('set.convertDomain.', (rest) => {
     const p = parts(rest, 3);

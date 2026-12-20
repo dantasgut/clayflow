@@ -77,6 +77,12 @@ fn vs_main(
         out.attributes0 = a.a;
         out.attributes1 = a.b;
     }
+    // Os atributos desta instância (as cópias de um grafo, spec 049): os mesmos canais, o mesmo valor em todo o desenho.
+    if (r.instanceAttributeSlot != NONE) {
+        let a = vertex_attributes[r.instanceAttributeSlot];
+        out.attributes0 = a.a;
+        out.attributes1 = a.b;
+    }
     return out;
 }
 

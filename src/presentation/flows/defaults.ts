@@ -565,6 +565,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
                 pools: { attributes: VertexAttributesSchema.name },
                 ranges: [
                     { type: InstanceRange, descId: 'transform', poolKey: Transform.schema.name },
+                    {
+                        type: InstanceRange,
+                        descId: 'attributes',
+                        poolKey: VertexAttributesSchema.name,
+                    },
                 ],
             }),
         { type: 'setGraph', phase: 'transform' },

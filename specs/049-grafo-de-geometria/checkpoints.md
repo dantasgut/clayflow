@@ -332,3 +332,15 @@ lançada de raio 0,2 para com o centro a 0,5000 m (0,3 do chão mais o raio), e 
 acerta a 0,6000 m — nenhuma mudança no `SpatialQueryFlow` nem no `RayQuery`: a malha de grafo entra como qualquer
 colisor de malha da 046 (as consultas e o controle de personagem passam pelo mesmo `collider_set_contact`). As consultas
 dão o ponto, a normal, a entidade e o tipo da forma, não o triângulo acertado (como já era com `MeshCollider`).
+
+## 2026-12-20 — T039: atributos por cópia até o material
+
+`InstanceRange({ attributes: canais })` declara, na faixa da peça, um registro de atributos por instância (o pool
+`VertexAttributes`, oito números); `set.instancesOutput(peças, canais)` os escreve a partir dos atributos por cópia do
+grafo (`instanceOnPoints` leva os dos pontos), zeros nas posições sem cópia; o registro de desenho de cada instância
+leva o slot dos atributos dela (`Renderable.instanceAttributeSlot`, um campo extra da faixa) e o vértice do desenho os
+passa pelos mesmos canais do material (`canais.input(nome)`). Conferido: `geometryGraph` `atributosCopia` — as cópias da
+direita mais vermelhas que as da esquerda (833 260 contra 636 451 de vermelho somado), e com o valor constante as duas
+metades se igualam (794 825 e 794 658). Os casos `instancias`, `instanciadas`, `sombras`, `funcao`, `material`,
+`nodeGraphs` (a) e `rayScene` `copies` seguem passando (o `funcao` varia de 0,2 a 1,2 % entre rodadas, dentro do limite;
+a primeira rodada depois de editar um shader é a fria). 3 137 testes.

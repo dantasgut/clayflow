@@ -28,6 +28,11 @@ export const RenderableSchema = new StructSchema('Renderable', {
      * lê `attributeSlot + i`); `RECORD_NONE` sem eles.
      */
     attributeSlot: FieldType.u32,
+    /**
+     * O slot dos atributos desta instância (pool `VertexAttributes`, spec 049: as cópias de um grafo levam um registro de
+     * atributos por instância); `RECORD_NONE` sem eles.
+     */
+    instanceAttributeSlot: FieldType.u32,
 });
 
 /**
@@ -54,5 +59,10 @@ export const renderableRecord: EntityRecordDeclaration = {
         attributeSlot: [GraphGeometry, 'attributes', { optional: true }],
     },
     // As instâncias de uma peça de grafo (spec 049): um registro por instância, com a matriz de mundo dela.
-    range: { type: InstanceRange, descId: 'world', field: 'transformSlot' },
+    range: {
+        type: InstanceRange,
+        descId: 'world',
+        field: 'transformSlot',
+        extra: { instanceAttributeSlot: 'attributes' },
+    },
 };

@@ -544,7 +544,12 @@ export const setRealizeCopies = wgslModule({
  */
 export const InstancesOutputParamsSchema = new StructSchema(
     'InstancesOutputParams',
-    { count_slot: FieldType.u32, first: FieldType.u32, capacity: FieldType.u32 },
+    {
+        count_slot: FieldType.u32,
+        first: FieldType.u32,
+        capacity: FieldType.u32,
+        attr_first: FieldType.u32,
+    },
     { addressSpace: 'uniform' },
 );
 

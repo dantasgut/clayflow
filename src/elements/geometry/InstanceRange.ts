@@ -4,6 +4,8 @@ import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { Transform } from '../scene/Transform';
+import type { AttributeChannels } from './AttributeChannels';
+import { VertexAttributesSchema } from './VertexAttributesSchema';
 
 /** Opções de `InstanceRange`. */
 export interface InstanceRangeOptions {
@@ -14,6 +16,12 @@ export interface InstanceRangeOptions {
      * composta com a local dela (a hierarquia de `Transform`, por níveis), então o dono pode se mover, girar e escalar.
      */
     readonly owner: Transform;
+    /**
+     * Os atributos por instância que chegam ao material (spec 049): os canais de `attributeChannels(...)`, os mesmos dados
+     * ao nó de saída (`instancesOutput(peças, canais)`) e ao material (`canais.input(nome)`). Sem eles, a peça não tem
+     * atributos por instância.
+     */
+    readonly attributes?: AttributeChannels;
 }
 
 /**
@@ -80,6 +88,18 @@ export class InstanceRange
                 history: { depth: 2 },
                 ...range,
             },
+            // Os atributos de cada instância (oito números), escritos pelo grafo, lidos pelo vértice do desenho.
+            ...(this.options.attributes === undefined
+                ? []
+                : [
+                      {
+                          id: 'attributes',
+                          role: 'storage-rw' as const,
+                          schema: VertexAttributesSchema,
+                          upload: 'never' as const,
+                          ...range,
+                      },
+                  ]),
             {
                 id: 'worldInverse',
                 role: 'storage-rw',

@@ -104,6 +104,12 @@ export interface EntityRecordDeclaration {
         readonly type: ResourceType;
         readonly descId: string;
         readonly field: string;
+        /**
+         * Outros campos que também andam um slot por instância: campo → descritor em pool (de `count: C`) do mesmo
+         * Resource, com o slot dele + k (ex.: os atributos de cada instância). Sem o descritor no Resource, o campo
+         * vale `RECORD_NONE` em todos os registros. Estes campos não entram em `fields`.
+         */
+        readonly extra?: Readonly<Record<string, string>>;
     };
 }
 
