@@ -53,6 +53,7 @@ import {
     storeAttribute,
     Transform,
 } from 'clayflow/web';
+import { closestOnMesh } from '../elements/nodes/reference/query';
 import { fieldBuiltin } from '../elements/nodes/reference/field';
 import { FIELD_WIND } from '../elements/gpu/shaders/constants';
 import * as reference from '../elements/nodes/reference/set';
@@ -75,6 +76,9 @@ function check(ok: boolean, message: string): void {
     else failures.push(message);
 }
 
+/** O `Transform` da câmera da última aplicação criada (os casos que a movem). */
+let eyeOf: Transform;
+
 async function createApp(
     shadow = false,
     profiling = false,
@@ -92,18 +96,15 @@ async function createApp(
         ...(profiling ? { profiling: 'passes' as const, profilingCapacity: 1024 } : {}),
     });
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
-    app.world.insert(
-        new Camera({ fov: Math.PI / 3, near: 0.05, far: 50 }).add(
-            new Transform({
-                position: [...(view?.eye ?? [0, 2, 2]), 1],
-                rotation: Transform.lookRotation(
-                    view?.eye ?? [0, 2, 2],
-                    view?.target ?? [0, 0, 0],
-                    [0, 1, 0],
-                ),
-            }),
+    eyeOf = new Transform({
+        position: [...(view?.eye ?? [0, 2, 2]), 1],
+        rotation: Transform.lookRotation(
+            view?.eye ?? [0, 2, 2],
+            view?.target ?? [0, 0, 0],
+            [0, 1, 0],
         ),
-    );
+    });
+    app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.05, far: 50 }).add(eyeOf));
     app.world.insert(
         new DirectionalLight({
             direction: [-0.3, -1, -0.4, 0],
@@ -2321,6 +2322,495 @@ async function caseImage(): Promise<void> {
     check(worst <= 1e-3, `imagem: confere com a leitura direta da referência (erro ${worst})`);
 }
 
+async function queryScene(eye: [number, number, number]): Promise<void> {
+    log(`  câmera em ${eye.join(', ')}`);
+    // US6: pontos soltos no ar são levados à superfície de outra malha — uma grade ondulada de outro grafo — pela
+    // vertical (`query.raycast` para baixo); e a distância de cada ponto de uma grade a essa malha (`query.nearest`).
+    const N = 12;
+    const app = await createApp(false, false, { eye, target: [eye[0], 0, eye[2] - 3] });
+    app.world.insert(new RayScene());
+    // A malha consultada: uma grade ondulada num grafo (o chão), a y = 0,3 · x.
+    const floorGraph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [4, 4] }),
+            p: graphArgument('position'),
+            xyz: nodes.math.split3,
+            d: nodes.set.displace.with({ scale: 0.3 }),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['p.value', 'xyz.v'],
+            ['xyz.x', 'd.height'],
+            ['g.mesh', 'd.mesh'],
+            ['d.mesh', 'out.mesh'],
+        ],
+    });
+    const floorGeometry = new GraphGeometry({
+        vertexCapacity: N * N,
+        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
+    });
+    app.world.insert(
+        new SetGraph({ graph: floorGraph })
+            .add(floorGeometry)
+            .add(new StandardMaterial({ albedo: [0.5, 0.5, 0.5, 1] }))
+            .add(new Transform()),
+    );
+    // O grafo que pergunta: a mesma grade, cada vértice levado ao chão pela vertical.
+    const M = 9;
+    const askGraph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [M, M], size: [2, 2] }),
+            p: graphArgument('position'),
+            xyz: nodes.math.split3,
+            up: nodes.math.value.with({ value: 5 }),
+            from: nodes.math.combine3,
+            down: nodes.math.combine3,
+            zero: nodes.math.value.with({ value: 0 }),
+            minus: nodes.math.value.with({ value: -1 }),
+            hit: nodes.query.raycast(floorGeometry),
+            hxyz: nodes.math.split3,
+            d: nodes.set.displace.with({ scale: 1 }),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['p.value', 'xyz.v'],
+            ['xyz.x', 'from.x'],
+            ['up.value', 'from.y'],
+            ['xyz.z', 'from.z'],
+            ['zero.value', 'down.x'],
+            ['minus.value', 'down.y'],
+            ['zero.value', 'down.z'],
+            ['from.value', 'hit.origin'],
+            ['down.value', 'hit.direction'],
+            ['hit.position', 'hxyz.v'],
+            ['hxyz.y', 'd.height'],
+            ['g.mesh', 'd.mesh'],
+            ['d.mesh', 'out.mesh'],
+        ],
+    });
+    const ask = new SetGraph({ graph: askGraph });
+    const entity = app.world.insert(
+        ask
+            .add(
+                new GraphGeometry({
+                    vertexCapacity: M * M,
+                    indexCapacity: 2 * (M - 1) * (M - 1) * 3,
+                }),
+            )
+            .add(new StandardMaterial({ albedo: [0.8, 0.3, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 600);
+    for (let k = 0; k < 20; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    const v = await readBuffer(
+        app,
+        graphBuffer(app, entity, 'd.mesh.vertices') as never,
+        'geometry_graph_query',
+    );
+    let worst = 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < M * M; k++) {
+        const x = v[k * 8]!;
+        const y = v[k * 8 + 1]!;
+        // O chão a 0,3 · x (a grade do chão tem 12 × 12 pontos: o plano inclinado é exato nos triângulos).
+        worst = Math.max(worst, Math.abs(y - 0.3 * x));
+        lo = Math.min(lo, y);
+        hi = Math.max(hi, y);
+    }
+    log(
+        `  pontos levados ao chão: erro máximo ${worst.toExponential(2)}; alturas de ${lo.toFixed(3)} a ${hi.toFixed(3)}`,
+    );
+    check(hi - lo > 0.3, `consulta: as alturas variam com a posição (${(hi - lo).toFixed(3)})`);
+    check(
+        worst < 1e-3,
+        `consulta: cada ponto está na superfície do chão (erro ${worst.toExponential(2)})`,
+    );
+    // (b) O dono do grafo fora da origem: o espaço local é o dele — o chão visto de (0,5; 0,2; 0,5) pela vertical.
+    const shifted = new SetGraph({ graph: askGraph });
+    const shiftedEntity = app.world.insert(
+        shifted
+            .add(
+                new GraphGeometry({
+                    vertexCapacity: M * M,
+                    indexCapacity: 2 * (M - 1) * (M - 1) * 3,
+                }),
+            )
+            .add(new StandardMaterial({ albedo: [0.3, 0.8, 0.3, 1] }))
+            .add(new Transform({ position: [0.5, 0.2, 0.5, 1] })),
+    );
+    // (c) A câmera anda: a estrutura é a do quadro anterior, no referencial dela.
+    const checkAll = async (label: string): Promise<void> => {
+        for (let k = 0; k < 6; k++) {
+            app.step(1 / 60);
+            await new Promise((r) => setTimeout(r, 0));
+        }
+        const read = async (id: number): Promise<Float32Array> =>
+            readBuffer(
+                app,
+                graphBuffer(app, id, 'd.mesh.vertices') as never,
+                `geometry_graph_query_${label}`,
+            );
+        const origin = await read(entity);
+        const offset = await read(shiftedEntity);
+        let e0 = 0;
+        let e1 = 0;
+        for (let k = 0; k < M * M; k++) {
+            e0 = Math.max(e0, Math.abs(origin[k * 8 + 1]! - 0.3 * origin[k * 8]!));
+            // Local (x, z) → mundo (x + 0,5, z + 0,5): o chão a 0,3 · (x + 0,5); o y local é o do mundo menos 0,2.
+            e1 = Math.max(e1, Math.abs(offset[k * 8 + 1]! - (0.3 * (offset[k * 8]! + 0.5) - 0.2)));
+        }
+        log(
+            `  ${label}: dono na origem ${e0.toExponential(2)}, dono deslocado ${e1.toExponential(2)}`,
+        );
+        check(
+            e0 < 1e-3,
+            `consulta (${label}): dono na origem a menos de 1e-3 (${e0.toExponential(2)})`,
+        );
+        check(
+            e1 < 1e-3,
+            `consulta (${label}): dono deslocado a menos de 1e-3 (${e1.toExponential(2)})`,
+        );
+    };
+    await checkAll('consultas');
+    app.dispose();
+}
+
+/** A distância de cada ponto de uma grade a outra malha (irregular, de outro grafo) confere com a referência (T053). */
+async function queryNearest(): Promise<void> {
+    const N = 16;
+    const M = 10;
+    const app = await createApp();
+    app.world.insert(new RayScene());
+    const floorGraph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [4, 4] }),
+            p: graphArgument('position'),
+            h: nodes.noise.fbm3.with({ scale: 1.1, seed: 5, octaves: 3 }),
+            d: nodes.set.displace.with({ scale: 0.6 }),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['p.value', 'h.p'],
+            ['g.mesh', 'd.mesh'],
+            ['h.value', 'd.height'],
+            ['d.mesh', 'out.mesh'],
+        ],
+    });
+    const floorGeometry = new GraphGeometry({
+        vertexCapacity: N * N,
+        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
+    });
+    const floorSet = new SetGraph({ graph: floorGraph });
+    const floor = app.world.insert(
+        floorSet
+            .add(floorGeometry)
+            .add(new StandardMaterial({ albedo: [0.5, 0.5, 0.5, 1] }))
+            .add(new Transform()),
+    );
+    const askGraph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [M, M], size: [3, 3] }),
+            p: graphArgument('position'),
+            xyz: nodes.math.split3,
+            height: nodes.math.value.with({ value: 1.5 }),
+            at: nodes.math.combine3,
+            near: nodes.query.nearest(floorGeometry),
+            d: nodes.set.displace.with({ scale: 1 }),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['p.value', 'xyz.v'],
+            ['xyz.x', 'at.x'],
+            ['height.value', 'at.y'],
+            ['xyz.z', 'at.z'],
+            ['at.value', 'near.point'],
+            ['g.mesh', 'd.mesh'],
+            ['near.distance', 'd.height'],
+            ['d.mesh', 'out.mesh'],
+        ],
+    });
+    const ask = app.world.insert(
+        new SetGraph({ graph: askGraph })
+            .add(
+                new GraphGeometry({
+                    vertexCapacity: M * M,
+                    indexCapacity: 2 * (M - 1) * (M - 1) * 3,
+                }),
+            )
+            .add(new StandardMaterial({ albedo: [0.8, 0.3, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 600);
+    for (let k = 0; k < 20; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    const floorVertices = await readBuffer(
+        app,
+        graphBuffer(app, floor, 'd.mesh.vertices') as never,
+        'geometry_graph_nearest_v',
+    );
+    const floorTriangles = await readBuffer(
+        app,
+        graphBuffer(app, floor, 'd.mesh.triangles') as never,
+        'geometry_graph_nearest_t',
+    );
+    const triangles = Array.from(
+        new Uint32Array(
+            floorTriangles.buffer,
+            floorTriangles.byteOffset,
+            3 * 2 * (N - 1) * (N - 1),
+        ),
+    );
+    const got = await readBuffer(
+        app,
+        graphBuffer(app, ask, 'd.mesh.vertices') as never,
+        'geometry_graph_nearest_a',
+    );
+    let worst = 0;
+    let spread = 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < M * M; k++) {
+        const expected = closestOnMesh(floorVertices, triangles, [
+            got[k * 8]!,
+            1.5,
+            got[k * 8 + 2]!,
+        ]).distance;
+        worst = Math.max(worst, Math.abs(got[k * 8 + 1]! - expected));
+        lo = Math.min(lo, got[k * 8 + 1]!);
+        hi = Math.max(hi, got[k * 8 + 1]!);
+        spread = hi - lo;
+    }
+    log(
+        `  distâncias: erro máximo ${worst.toExponential(2)} contra a referência; de ${lo.toFixed(3)} a ${hi.toFixed(3)}`,
+    );
+    check(spread > 0.05, `consulta: as distâncias variam com a posição (${spread.toFixed(3)})`);
+    check(
+        worst < 1e-4,
+        `consulta: a distância confere com a referência (erro ${worst.toExponential(2)})`,
+    );
+    // O chão muda (o valor do deslocamento dobra): o grafo que o consulta roda de novo sozinho (a ordem entre grafos).
+    floorSet.values.d_scale = 1.2;
+    for (let k = 0; k < 12; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    const changedVertices = await readBuffer(
+        app,
+        graphBuffer(app, floor, 'd.mesh.vertices') as never,
+        'geometry_graph_nearest_v2',
+    );
+    const changed = await readBuffer(
+        app,
+        graphBuffer(app, ask, 'd.mesh.vertices') as never,
+        'geometry_graph_nearest_a2',
+    );
+    let follow = 0;
+    for (let k = 0; k < M * M; k++) {
+        const expected = closestOnMesh(changedVertices, triangles, [
+            changed[k * 8]!,
+            1.5,
+            changed[k * 8 + 2]!,
+        ]).distance;
+        follow = Math.max(follow, Math.abs(changed[k * 8 + 1]! - expected));
+    }
+    log(`  chão mudado: o consulente acompanha, erro máximo ${follow.toExponential(2)}`);
+    check(
+        follow < 1e-4,
+        `consulta: o grafo que consulta acompanha o chão que mudou (erro ${follow.toExponential(2)})`,
+    );
+    app.dispose();
+}
+
+/** Os atributos da geometria consultada no ponto achado (FR-021): o raio e o ponto mais perto os devolvem. */
+async function queryAttributesCase(): Promise<void> {
+    const N = 12;
+    const M = 8;
+    const channels = attributeChannels([{ name: 'tone', type: 'f32' }]);
+    const app = await createApp();
+    app.world.insert(new RayScene());
+    // O chão plano em y = 0 com `tone` = 0,5 · x + z por vértice (linear: a interpolação é exata).
+    const floorGraph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [4, 4] }),
+            p: graphArgument('position'),
+            xyz: nodes.math.split3,
+            half: nodes.math.value.with({ value: 0.5 }),
+            scaled: nodes.math.mul,
+            tone: nodes.math.add,
+            store: storeAttribute('tone', 'f32'),
+            out: meshOutputWith(channels),
+        },
+        links: [
+            ['p.value', 'xyz.v'],
+            ['xyz.x', 'scaled.a'],
+            ['half.value', 'scaled.b'],
+            ['scaled.value', 'tone.a'],
+            ['xyz.z', 'tone.b'],
+            ['tone.value', 'store.value'],
+            ['g.mesh', 'store.mesh'],
+            ['store.mesh', 'out.mesh'],
+        ],
+    });
+    const floorGeometry = new GraphGeometry({
+        vertexCapacity: N * N,
+        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
+        attributes: channels,
+    });
+    app.world.insert(
+        new SetGraph({ graph: floorGraph })
+            .add(floorGeometry)
+            .add(new StandardMaterial({ albedo: [0.5, 0.5, 0.5, 1] }))
+            .add(new Transform()),
+    );
+    const asker = (kind: 'raycast' | 'nearest'): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [M, M], size: [2, 2] }),
+                p: graphArgument('position'),
+                xyz: nodes.math.split3,
+                high: nodes.math.value.with({ value: 3 }),
+                down: nodes.math.value.with({ value: -1 }),
+                zero: nodes.math.value.with({ value: 0 }),
+                from: nodes.math.combine3,
+                aim: nodes.math.combine3,
+                query:
+                    kind === 'raycast'
+                        ? nodes.query.raycast(floorGeometry, channels)
+                        : nodes.query.nearest(floorGeometry, channels),
+                d: nodes.set.displace.with({ scale: 1 }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['p.value', 'xyz.v'],
+                ['xyz.x', 'from.x'],
+                ['high.value', 'from.y'],
+                ['xyz.z', 'from.z'],
+                ['zero.value', 'aim.x'],
+                ['down.value', 'aim.y'],
+                ['zero.value', 'aim.z'],
+                ...(kind === 'raycast'
+                    ? ([
+                          ['from.value', 'query.origin'],
+                          ['aim.value', 'query.direction'],
+                      ] as [string, string][])
+                    : ([['from.value', 'query.point']] as [string, string][])),
+                ['g.mesh', 'd.mesh'],
+                ['query.tone', 'd.height'],
+                ['d.mesh', 'out.mesh'],
+            ],
+        });
+    const entities = (['raycast', 'nearest'] as const).map((kind) =>
+        app.world.insert(
+            new SetGraph({ graph: asker(kind) })
+                .add(
+                    new GraphGeometry({
+                        vertexCapacity: M * M,
+                        indexCapacity: 2 * (M - 1) * (M - 1) * 3,
+                    }),
+                )
+                .add(new StandardMaterial({ albedo: [0.8, 0.3, 0.3, 1] }))
+                .add(new Transform()),
+        ),
+    );
+    await settle(app, 600);
+    for (let k = 0; k < 20; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    for (const [k, kind] of (['raycast', 'nearest'] as const).entries()) {
+        const v = await readBuffer(
+            app,
+            graphBuffer(app, entities[k]!, 'd.mesh.vertices') as never,
+            `geometry_graph_qa_${kind}`,
+        );
+        let worst = 0;
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let q = 0; q < M * M; q++) {
+            const expected = 0.5 * v[q * 8]! + v[q * 8 + 2]!;
+            worst = Math.max(worst, Math.abs(v[q * 8 + 1]! - expected));
+            lo = Math.min(lo, v[q * 8 + 1]!);
+            hi = Math.max(hi, v[q * 8 + 1]!);
+        }
+        log(
+            `  atributo no ${kind}: erro máximo ${worst.toExponential(2)}; de ${lo.toFixed(3)} a ${hi.toFixed(3)}`,
+        );
+        check(
+            hi - lo > 0.5,
+            `consulta (${kind}): o atributo varia com o lugar (${(hi - lo).toFixed(3)})`,
+        );
+        check(
+            worst < 1e-4,
+            `consulta (${kind}): o atributo no ponto achado confere (erro ${worst.toExponential(2)})`,
+        );
+    }
+    app.dispose();
+}
+
+/** Dois grafos que se consultam em ciclo: recusados com o aviso, sem rodar. */
+async function queryCycle(): Promise<void> {
+    const app = await createApp();
+    app.world.insert(new RayScene());
+    const cycles: string[] = [];
+    app.events.on('graphCycle', (e) => cycles.push(e.message));
+    const geometry = (): GraphGeometry =>
+        new GraphGeometry({ vertexCapacity: 16, indexCapacity: 18 });
+    const a = geometry();
+    const b = geometry();
+    const graphOf = (other: GraphGeometry): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [4, 4], size: [1, 1] }),
+                zero: nodes.math.value.with({ value: 0 }),
+                at: nodes.math.combine3,
+                near: nodes.query.nearest(other),
+                d: nodes.set.displace.with({ scale: 1 }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['zero.value', 'at.x'],
+                ['zero.value', 'at.y'],
+                ['zero.value', 'at.z'],
+                ['at.value', 'near.point'],
+                ['g.mesh', 'd.mesh'],
+                ['near.distance', 'd.height'],
+                ['d.mesh', 'out.mesh'],
+            ],
+        });
+    app.world.insert(
+        new SetGraph({ graph: graphOf(b) }).add(a).add(new StandardMaterial()).add(new Transform()),
+    );
+    app.world.insert(
+        new SetGraph({ graph: graphOf(a) }).add(b).add(new StandardMaterial()).add(new Transform()),
+    );
+    await settle(app, 600);
+    for (let k = 0; k < 10; k++) app.step(1 / 60);
+    log(`  ciclo: ${cycles.length} aviso(s): ${cycles[0] ?? '—'}`);
+    check(cycles.length === 1, `consulta: o ciclo é recusado com um aviso (${cycles.length})`);
+    check((cycles[0] ?? '').includes('ciclo'), 'consulta: a mensagem diz que é um ciclo');
+    app.dispose();
+}
+
+async function caseQuery(): Promise<void> {
+    log('caso consulta');
+    // A câmera perto, deslocada e a 2 km: o referencial da estrutura de raios muda, o resultado no espaço do grafo não.
+    for (const eye of [
+        [0, 2, 2],
+        [3, 4, -1],
+        [-2000, 4, 700],
+    ] as [number, number, number][])
+        await queryScene(eye);
+    await queryNearest();
+    await queryAttributesCase();
+    await queryCycle();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -2342,6 +2832,7 @@ const CASES: Record<string, () => Promise<void>> = {
     semente: caseSeed,
     amostra: caseSample,
     imagem: caseImage,
+    consulta: caseQuery,
 };
 
 async function main(): Promise<void> {

@@ -106,6 +106,14 @@ fn ray_blas_hit(blas: vec4u, leaf_size: u32, o: vec3f, d: vec3f, t_max: f32, fir
 // As marcas de instância que os raios que não são de sombra pulam (0: nenhuma; ver `ray_scene_gather`).
 var<private> ray_scene_passes: u32;
 
+// Quem consulta uma geometria só (spec 049: o grafo de geometria que lança raios ou pergunta a distância a outra): a
+// faixa de registros `Renderable` `[primeiro, primeiro + quantos)` cujas instâncias valem. `quantos = 0` (o padrão): todas.
+var<private> ray_scene_only: vec2u;
+
+fn ray_scene_wanted(renderable: u32) -> bool {
+    return ray_scene_only.y == 0u || renderable - ray_scene_only.x < ray_scene_only.y;
+}
+
 fn ray_scene_trace(origin: vec3f, dir: vec3f, t_max: f32, first: bool, exclude: u32) -> RayHit {
     var hit = ray_miss();
     let count = ray_scene_info.instanceCount;
@@ -129,7 +137,7 @@ fn ray_scene_trace(origin: vec3f, dir: vec3f, t_max: f32, first: bool, exclude: 
         if ((left & RAY_LEAF) != 0u) {
             let iw = ray_scene_info.instanceFirst + right * RAY_INSTANCE_WORDS;
             let ids = ray_instance_ids_at(iw);
-            if (ids.z == RAY_KIND_VOLUME || right == exclude) { continue; }
+            if (ids.z == RAY_KIND_VOLUME || right == exclude || !ray_scene_wanted(ids.y)) { continue; }
             if (first && (ids.w & RAY_INSTANCE_NO_SHADOW) != 0u) { continue; }
             if (!first && (ids.w & RAY_INSTANCE_SHADOW_ONLY) != 0u) { continue; }
             if (!first && (ids.w & ray_scene_passes) != 0u) { continue; }
@@ -257,4 +265,238 @@ fn ray_scene_emitter(instance: u32) -> bool {
 /** Algo bloqueia o segmento (origem, direção) até `t_max`? */
 fn ray_scene_occluded(origin: vec3f, dir: vec3f, t_max: f32) -> bool {
     return ray_scene_trace(origin, dir, t_max, true, NONE).instance != NONE;
+}
+
+// ── O ponto mais perto (spec 049) ───────────────────────────────────────────────────────────────────────────────────
+// A mesma hierarquia de dois níveis, descida pela distância do ponto às caixas: a de cima sobre as instâncias (caixas
+// de mundo), a de baixo em espaço de objeto. A distância é a de mundo: o ponto mais perto de cada primitiva volta ao
+// mundo pela matriz da instância, e a poda das caixas de objeto usa o menor alongamento da matriz como limite.
+
+/** O ponto da caixa `[lo, hi]` mais perto de `p` — a distância até ele. */
+fn ray_box_distance(p: vec3f, lo: vec3f, hi: vec3f) -> f32 {
+    return length(max(max(lo - p, p - hi), vec3f(0.0)));
+}
+
+/** O ponto do triângulo `(a, b, c)` mais perto de `p` (Ericson, 5.1.5) e as baricêntricas dele (u de `b`, v de `c`). */
+fn ray_closest_on_triangle(p: vec3f, a: vec3f, b: vec3f, c: vec3f) -> vec4f {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) { return vec4f(a, 0.0); }
+    let bp = p - b;
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) { return vec4f(b, 0.0); }
+    let vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+        let v = d1 / (d1 - d3);
+        return vec4f(a + v * ab, 0.0);
+    }
+    let cp = p - c;
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) { return vec4f(c, 0.0); }
+    let vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+        let w = d2 / (d2 - d6);
+        return vec4f(a + w * ac, 0.0);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return vec4f(b + w * (c - b), 0.0);
+    }
+    let denom = 1.0 / (va + vb + vc);
+    return vec4f(a + ab * (vb * denom) + ac * (vc * denom), 0.0);
+}
+
+/** As baricêntricas (peso de `b`, de `c`) do ponto `q`, no plano do triângulo `(a, b, c)`. */
+fn ray_barycentric_of(q: vec3f, a: vec3f, b: vec3f, c: vec3f) -> vec2f {
+    let v0 = b - a;
+    let v1 = c - a;
+    let v2 = q - a;
+    let d00 = dot(v0, v0);
+    let d01 = dot(v0, v1);
+    let d11 = dot(v1, v1);
+    let d20 = dot(v2, v0);
+    let d21 = dot(v2, v1);
+    let denom = d00 * d11 - d01 * d01;
+    if (abs(denom) < 1e-30) { return vec2f(0.0); }
+    return vec2f((d11 * d20 - d01 * d21) / denom, (d00 * d21 - d01 * d20) / denom);
+}
+
+/** A primitiva mais perto numa hierarquia de baixo: a distância de mundo, o ponto em espaço de objeto e a primitiva. */
+struct RayBlasClosest {
+    distance: f32,
+    point: vec3f,
+    primitive: u32,
+}
+
+/** A primitiva local `prim` da hierarquia `blas` mais perto de `p_obj`: o ponto em espaço de objeto. */
+fn ray_primitive_closest(blas: vec4u, prim: u32, p_obj: vec3f) -> vec3f {
+    if (blas.w == RAY_KIND_SPHERES) {
+        let s = ray_sphere_at(ray_scene_info.sphereFirst + (blas.y + prim) * RAY_SPHERE_WORDS);
+        let d = p_obj - s.xyz;
+        let len = length(d);
+        return s.xyz + select(vec3f(0.0, s.w, 0.0), d / len * s.w, len > 1e-12);
+    }
+    let tri = ray_triangle_at(ray_scene_info.triangleFirst + (blas.y + prim) * RAY_TRIANGLE_WORDS);
+    if (tri.x == NONE) { return vec3f(RAY_MISS); }
+    let vf = ray_scene_info.vertexFirst;
+    return ray_closest_on_triangle(p_obj, ray_vertex_position_at(vf + tri.x * RAY_VERTEX_WORDS),
+        ray_vertex_position_at(vf + tri.y * RAY_VERTEX_WORDS), ray_vertex_position_at(vf + tri.z * RAY_VERTEX_WORDS)).xyz;
+}
+
+/**
+ * A primitiva da hierarquia de baixo `blas` mais perto de `p_world` (`p_obj` em espaço de objeto), até `reach` de mundo.
+ * `stretch` é o menor alongamento da matriz da instância (uma cota inferior da distância de mundo por unidade de
+ * objeto), que poda as caixas.
+ */
+fn ray_blas_closest(blas: vec4u, leaf_size: u32, p_obj: vec3f, p_world: vec3f, to_world: mat4x4f, stretch: f32,
+    reach: f32) -> RayBlasClosest {
+    var best = RayBlasClosest(reach, vec3f(0.0), NONE);
+    var stack: array<u32, RAY_STACK>;
+    stack[0] = 0u;
+    var sp = 1u;
+    var visits = 0u;
+    loop {
+        if (sp == 0u || visits >= RAY_MAX_VISITS) { break; }
+        visits = visits + 1u;
+        sp = sp - 1u;
+        let node = ray_node(blas.x, stack[sp]);
+        if (ray_box_distance(p_obj, node.lo, node.hi) * stretch >= best.distance) { continue; }
+        let left = node.left;
+        let right = node.right;
+        if ((left & RAY_LEAF) != 0u) {
+            let end = min(right + leaf_size, blas.z);
+            for (var p = right; p < end; p++) {
+                let q = ray_primitive_closest(blas, p, p_obj);
+                if (q.x == RAY_MISS) { continue; }
+                let qw = (to_world * vec4f(q, 1.0)).xyz;
+                let d = length(qw - p_world);
+                if (d < best.distance) { best = RayBlasClosest(d, q, p); }
+            }
+            continue;
+        }
+        let ln = ray_node(blas.x, left);
+        let rn = ray_node(blas.x, right);
+        let dl = ray_box_distance(p_obj, ln.lo, ln.hi) * stretch;
+        let dr = ray_box_distance(p_obj, rn.lo, rn.hi) * stretch;
+        let near_left = dl <= dr;
+        let far = select(left, right, near_left);
+        let near = select(right, left, near_left);
+        if (select(dl, dr, near_left) < best.distance && sp < RAY_STACK) { stack[sp] = far; sp = sp + 1u; }
+        if (select(dr, dl, near_left) < best.distance && sp < RAY_STACK) { stack[sp] = near; sp = sp + 1u; }
+    }
+    return best;
+}
+
+/** O ponto mais perto numa cena: o acerto sem raio. `distance = RAY_MISS` sem nada a `reach` do ponto. */
+struct RayClosest {
+    distance: f32,
+    instance: u32,
+    primitive: u32,
+    renderable: u32,
+    bary: vec2f,
+    /** O lado do ponto: 1 se o ponto está do lado da normal da face, −1 do outro. */
+    face: f32,
+    position: vec3f,
+    normal: vec3f,
+    uv: vec2f,
+}
+
+fn ray_closest_miss() -> RayClosest {
+    return RayClosest(RAY_MISS, NONE, NONE, NONE, vec2f(0.0), 1.0, vec3f(0.0), vec3f(0.0, 1.0, 0.0), vec2f(0.0));
+}
+
+/**
+ * O ponto das superfícies da cena mais perto de `p` (mundo, no referencial da estrutura) a menos de `reach`: a distância,
+ * o ponto, a normal da face virada para `p` e a primitiva. Respeita `ray_scene_only`. As esferas dos corpos de sprites
+ * também valem; os volumes, não.
+ */
+fn ray_scene_closest(p: vec3f, reach: f32) -> RayClosest {
+    var out = ray_closest_miss();
+    let count = ray_scene_info.instanceCount;
+    if (count == 0u) { return out; }
+    var best = reach;
+    var best_instance = NONE;
+    var best_prim = NONE;
+    var best_point = vec3f(0.0);
+    var stack: array<u32, RAY_STACK>;
+    stack[0] = ray_scene_info.tlasRoot;
+    var sp = 1u;
+    var visits = 0u;
+    loop {
+        if (sp == 0u || visits >= RAY_MAX_VISITS) { break; }
+        visits = visits + 1u;
+        sp = sp - 1u;
+        let node = ray_node(0u, stack[sp]);
+        if (ray_box_distance(p, node.lo, node.hi) >= best) { continue; }
+        let left = node.left;
+        let right = node.right;
+        if ((left & RAY_LEAF) != 0u) {
+            let iw = ray_scene_info.instanceFirst + right * RAY_INSTANCE_WORDS;
+            let ids = ray_instance_ids_at(iw);
+            if (ids.z == RAY_KIND_VOLUME || !ray_scene_wanted(ids.y) || (ids.w & RAY_INSTANCE_SHADOW_ONLY) != 0u) {
+                continue;
+            }
+            let bw = ray_scene_info.blasFirst + ids.x * RAY_BLAS_WORDS;
+            let to_object = ray_instance_to_object_at(iw);
+            let to_world = ray_matrix_at(iw + 4u);
+            // O menor alongamento mundo/objeto: 1 / (norma de Frobenius de `to_object`), uma cota inferior segura.
+            let frob = sqrt(dot(to_object[0].xyz, to_object[0].xyz) + dot(to_object[1].xyz, to_object[1].xyz)
+                + dot(to_object[2].xyz, to_object[2].xyz));
+            let stretch = 1.0 / max(frob, 1e-30);
+            let p_obj = (to_object * vec4f(p, 1.0)).xyz;
+            let h = ray_blas_closest(ray_blas_a(bw), max(ray_blas_b(bw).z, 1u), p_obj, p, to_world, stretch, best);
+            if (h.primitive != NONE && h.distance < best) {
+                best = h.distance;
+                best_instance = right;
+                best_prim = h.primitive;
+                best_point = h.point;
+            }
+            continue;
+        }
+        let base = ray_scene_info.tlasRoot;
+        let ln = ray_node(base, left);
+        let rn = ray_node(base, right);
+        let dl = ray_box_distance(p, ln.lo, ln.hi);
+        let dr = ray_box_distance(p, rn.lo, rn.hi);
+        let near_left = dl <= dr;
+        let far = base + select(left, right, near_left);
+        let near = base + select(right, left, near_left);
+        if (select(dl, dr, near_left) < best && sp < RAY_STACK) { stack[sp] = far; sp = sp + 1u; }
+        if (select(dr, dl, near_left) < best && sp < RAY_STACK) { stack[sp] = near; sp = sp + 1u; }
+    }
+    if (best_instance == NONE) { return out; }
+    let inst = ray_instance_at(ray_scene_info.instanceFirst + best_instance * RAY_INSTANCE_WORDS);
+    let blas = ray_blas_a(ray_scene_info.blasFirst + inst.ids.x * RAY_BLAS_WORDS);
+    out.distance = best;
+    out.instance = best_instance;
+    out.primitive = best_prim;
+    out.renderable = inst.ids.y;
+    out.position = (inst.toWorld * vec4f(best_point, 1.0)).xyz;
+    let n3 = affine_normal_of_inverse(inst.toObject);
+    if (blas.w == RAY_KIND_SPHERES) {
+        let s = ray_sphere_at(ray_scene_info.sphereFirst + (blas.y + best_prim) * RAY_SPHERE_WORDS);
+        out.normal = normalize(n3 * (best_point - s.xyz));
+        out.face = select(-1.0, 1.0, dot(out.normal, p - out.position) >= 0.0);
+        return out;
+    }
+    let tri = ray_triangle_at(ray_scene_info.triangleFirst + (blas.y + best_prim) * RAY_TRIANGLE_WORDS);
+    let vf = ray_scene_info.vertexFirst;
+    let a = ray_vertex_at(vf + tri.x * RAY_VERTEX_WORDS);
+    let b = ray_vertex_at(vf + tri.y * RAY_VERTEX_WORDS);
+    let c = ray_vertex_at(vf + tri.z * RAY_VERTEX_WORDS);
+    let bary = ray_barycentric_of(best_point, a.position.xyz, b.position.xyz, c.position.xyz);
+    let w = vec3f(1.0 - bary.x - bary.y, bary.x, bary.y);
+    let geometric = normalize(n3 * cross(b.position.xyz - a.position.xyz, c.position.xyz - a.position.xyz));
+    out.bary = bary;
+    out.face = select(-1.0, 1.0, dot(geometric, p - out.position) >= 0.0);
+    out.normal = geometric * out.face;
+    out.uv = vec2f(a.position.w, a.normal.w) * w.x + vec2f(b.position.w, b.normal.w) * w.y
+        + vec2f(c.position.w, c.normal.w) * w.z;
+    return out;
 }

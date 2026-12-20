@@ -50,5 +50,5 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'presentation/flows/SkyOverflowFlow.ts#SkyOverflowFlow': 2,
     'presentation/flows/SkyReactiveFlow.ts#SkyReactiveFlow': 8,
     'presentation/flows/UIFlow.ts#UIFlow': 19,
-    'scene/graph/GraphFlow.ts#GraphFlow': 6,
+    'scene/graph/GraphFlow.ts#GraphFlow': 5,
 };

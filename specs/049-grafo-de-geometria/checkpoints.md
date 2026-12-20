@@ -361,3 +361,25 @@ Caso `semente` em `geometryGraph`: a mesma grade com ruído, normais, `distribut
 semente — 0 palavras diferentes entre duas execuções e 0 a 10⁶ m da origem (3 174 pontos e 263 espaçados; os vértices
 e as posições dos pontos), e outra semente muda 22 927 palavras. Nenhum nó novo usa atômico de ordem (a soma das
 normais é em ponto fixo; a compactação é estável).
+
+## 2026-12-20 — Fase G: a regra lê outra geometria (T050–T055)
+
+**Decisão (D8 revista):** a consulta lê a estrutura de raios como o quadro anterior a deixou — o grafo roda antes de ela
+ser refeita, e a câmera e a matriz de mundo do dono são lidas do quadro anterior (`uses` com `previous`: nenhum ciclo na
+ordem do quadro). Uma estrutura do mesmo quadro exigiria partir o grafo em dois estágios, um antes e outro depois da
+estrutura, que escrevem o mesmo dado; o consultado chega ao consulente um quadro depois, e quem o consulta roda de novo
+sozinho (`propagate`) quando o grafo dele grava.
+
+- `nodes.query.raycast(alvo, canais?)` e `nodes.query.nearest(alvo, canais?)`: nós de regra; o alvo é o `GraphGeometry`
+  (ou qualquer geometria) consultado; as contas valem no espaço local do dono do grafo; com `canais`, uma saída por
+  atributo da geometria consultada, interpolado no triângulo achado.
+- Na estrutura de raios: o filtro `ray_scene_only` (faixa de registros `Renderable` do alvo: nenhuma outra geometria
+  responde) e `ray_scene_closest` (o ponto mais perto, pela distância às caixas das duas hierarquias).
+- Parâmetros de execução (`NodeDefinition.runtime`/`subject`): o motor preenche onde está o alvo e a matriz de mundo do
+  dono (`queryRuntime.ts`); enquanto o alvo não existe, tenta de novo por temporizador (nunca "todas as geometrias").
+- `orderGraphs` (T050): o consultado vem antes; um ciclo emite `graphCycle` com a mensagem e os grafos dele não rodam.
+- T052 antes: `field.sample` e `image.virtual` valem nas regras (casos `amostra`, `imagem`).
+- Conferido: `consulta` — pontos levados ao chão pela vertical (6,7e-7), com o dono deslocado (8,6e-7) e a câmera perto,
+  deslocada e a 2 km; distância ao chão irregular contra a referência da CPU (2,8e-7); o consulente acompanha o chão que
+  muda (2,2e-7); atributo no ponto achado pelo raio e pelo ponto mais perto (1,3e-7, 1,8e-7); o ciclo recusado com um
+  aviso. 3 146 testes.

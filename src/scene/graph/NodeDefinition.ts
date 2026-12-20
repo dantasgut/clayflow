@@ -1,3 +1,4 @@
+import type { Resource } from '../contracts/Resource';
 import type { ExtensionParamType, ExtensionParamValue } from '../contracts/ExtensionParams';
 import { parseWgslFunctions } from '../shaders/WgslPoint';
 import type { WgslModule } from '../shaders/WgslModule';
@@ -48,6 +49,14 @@ export interface NodeDefinitionOptions {
      * do grafo não interpreta.
      */
     readonly tags?: readonly string[];
+    /**
+     * Parâmetros que o motor preenche na execução em vez do autor (spec 049: o nó que consulta outra geometria recebe
+     * onde ela está): nome do parâmetro → o que ele recebe (`first`, `count`: a faixa de registros `Renderable` do
+     * alvo; `owner`: o slot da matriz de mundo do dono do grafo). Quem executa o grafo (`GraphFlow`) sabe resolver.
+     */
+    readonly runtime?: Readonly<Record<string, string>>;
+    /** O objeto da cena a que o nó se refere (spec 049: a geometria que o nó de consulta lê). */
+    readonly subject?: Resource | undefined;
 }
 
 /** Definição de um nó de ponto (imutável): portas, parâmetros, código. */
@@ -64,6 +73,10 @@ export interface NodeDefinition {
     readonly contexts: readonly NodeContext[];
     /** Marcas livres do nó (ver `NodeDefinitionOptions.tags`). */
     readonly tags: readonly string[];
+    /** Parâmetros preenchidos pelo motor (ver `NodeDefinitionOptions.runtime`). */
+    readonly runtime: Readonly<Record<string, string>>;
+    /** O objeto da cena a que o nó se refere, se algum (ver `NodeDefinitionOptions.subject`). */
+    readonly subject: Resource | undefined;
     /** Uso do nó com valores de parâmetros próprios (o código é o mesmo). */
     with(values: Readonly<Record<string, ExtensionParamValue>>): NodeUse;
 }
@@ -154,6 +167,8 @@ export function defineNode(options: NodeDefinitionOptions): NodeDefinition {
         fn: options.fn,
         contexts: Object.freeze([...(options.contexts ?? ['fragment', 'vertex', 'compute'])]),
         tags: Object.freeze([...new Set(options.tags ?? [])]),
+        runtime: Object.freeze({ ...(options.runtime ?? {}) }),
+        subject: options.subject,
         with(values: Readonly<Record<string, ExtensionParamValue>>): NodeUse {
             for (const k of Object.keys(values))
                 if (!(k in params)) fail(`valor para parâmetro desconhecido '${k}'`);

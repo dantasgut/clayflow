@@ -24,6 +24,8 @@ import {
     type WorkSlot,
 } from '../flows/slots';
 import type { FrameAccess } from '../flows/frameAccess';
+import { orderGraphs } from './graphOrder';
+import { queriedEntities, runtimeValue, subjectsOf, type QueryEnvironment } from './queryRuntime';
 import type { EntityId } from '../world/EntityId';
 import { compileSetGraph, type PlannedSet, type SetGraphPlan } from './compileSetGraph';
 import { SetCountSchema, SET_COUNT_DISPATCH_OFFSET } from './SetCountSchema';
@@ -63,6 +65,11 @@ export interface GraphFlowOptions {
      * Os eventos que fazem reler os grafos cujas regras leem algo fora dele (spec 049): o nome do evento e a marca dos
      * nós de regra que o evento invalida — a imagem virtual ganha páginas e o grafo que a amostra roda de novo.
      */
+    /** A cena que os nós de consulta de outra geometria precisam (spec 049): a matriz de mundo do dono e os registros. */
+    readonly query?: {
+        readonly owner: { readonly type: ResourceType; readonly descId: string };
+        readonly records: string;
+    };
     readonly refreshOn?: readonly {
         readonly event: 'virtualTextureResident';
         readonly tag: string;
@@ -113,6 +120,17 @@ interface Running {
     checking: boolean;
     /** Quem compila em segundo plano nesta execução (os kernels dos nós). */
     tracked: { ready(): boolean }[];
+    /** Algum parâmetro de execução ainda não pôde ser resolvido (a geometria consultada não existe ainda). */
+    waiting: boolean;
+    /** O grafo gravou a geometria neste quadro (quem o consulta roda de novo). */
+    wrote: boolean;
+    /**
+     * Quadros que ainda faltam para o grafo que consulta a cena rodar de novo (spec 049): o primeiro resultado lê a
+     * estrutura de raios e a matriz do dono de um quadro anterior que ainda não existia.
+     */
+    settling: number;
+    /** Os objetos da cena que as regras do grafo consultam (os `subject` dos nós de ponto). */
+    queries: Resource[];
     /** O último excesso avisado (`chave:pedido;…`): o mesmo excesso não avisa de novo. */
     warned: string;
 }
@@ -123,9 +141,43 @@ interface Running {
  */
 export const GRAPH_CAPACITY_CHECK_FRAMES = 300;
 
+/** Quadros em que um grafo que consulta a cena roda de novo depois de feito (a estrutura de raios leva dois quadros a existir). */
+const SETTLE_FRAMES = 4;
+
+/** Quadros entre as tentativas de um grafo que espera a geometria que consulta. */
+const RETRY_FRAMES = 10;
+
 /** Todos os programas desta execução do grafo estão compilados (a compilação é em segundo plano). */
 function isCompiled(r: Running): boolean {
     return r.tracked.every((t) => t.ready());
+}
+
+/** A ordem de execução dos grafos (o consultado antes) e os grafos de um ciclo (spec 049, FR-023). */
+function sequenceOf(
+    running: ReadonlyMap<EntityId, Running>,
+    world: QueryEnvironment['world'],
+): { order: readonly EntityId[]; cycle: readonly EntityId[] } {
+    const reads = new Map<EntityId, EntityId[]>();
+    for (const [id, r] of running) reads.set(id, queriedEntities(r.queries, world));
+    return orderGraphs(reads);
+}
+
+/** Quem consulta a geometria que um grafo escreveu neste quadro roda de novo no seguinte; os quadros de acomodação contam. */
+function propagateWrites(
+    running: ReadonlyMap<EntityId, Running>,
+    world: QueryEnvironment['world'],
+): void {
+    const written = new Set<EntityId>();
+    for (const [id, r] of running) if (r.wrote) written.add(id);
+    for (const r of running.values()) {
+        r.wrote = false;
+        if (r.queries.length === 0) continue;
+        if (r.settling > 0) {
+            r.settling--;
+            r.stale = true;
+        }
+        if (queriedEntities(r.queries, world).some((id) => written.has(id))) r.stale = true;
+    }
 }
 
 /**
@@ -157,6 +209,11 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private readonly events: FlowContext['events'];
     private readonly running = new Map<EntityId, Running>();
     private readonly stopListening: (() => void)[] = [];
+    private readonly environment: QueryEnvironment;
+    /** A ordem de execução dos grafos (o consultado antes) e os do ciclo, que não rodam. */
+    private sequence: readonly EntityId[] = [];
+    private blocked = new Set<EntityId>();
+    private cycleKey = '';
 
     constructor(ctx: FlowContext, options: GraphFlowOptions = {}) {
         super();
@@ -166,6 +223,13 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         this.target = options.target;
         this.rangeOptions = options.ranges ?? [];
         this.uses = options.uses ?? [];
+        this.environment = {
+            world: ctx.world,
+            resources: ctx.resources,
+            owner: options.query?.owner,
+            records: options.query?.records,
+            ranges: (options.ranges ?? []).map(({ type, descId }) => ({ type, descId })),
+        };
         // O que as regras leem fora do grafo muda por evento: os grafos que o leem são relidos (spec 049).
         for (const { event, tag } of options.refreshOn ?? [])
             this.stopListening.push(
@@ -225,8 +289,10 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 },
                 poolWritten: {
                     to: 'idle',
-                    run: () => {
+                    run: (_e, c) => {
                         this.refresh();
+                        this.reorder();
+                        this.armRetry(c);
                     },
                 },
                 resourceReady: 'ignore',
@@ -259,6 +325,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                             r.checking = true;
                             c.read(this.work.work, `${r.disc}:counts`, r.entity);
                         }
+                        this.propagate();
                     },
                 },
                 readDelivered: {
@@ -275,8 +342,13 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 },
                 timerElapsed: {
                     to: 'idle',
-                    run: () => {
-                        for (const r of this.running.values()) r.checking = false;
+                    run: (_e, c) => {
+                        for (const r of this.running.values()) {
+                            r.checking = false;
+                            // A geometria consultada ainda não existia: tenta de novo até ela aparecer (spec 049).
+                            if (r.waiting) this.retry(r);
+                        }
+                        this.armRetry(c);
                     },
                 },
                 // Sem entidades o slot some (o Flow volta a esperar): libera tudo; `slotsResolved` refaz.
@@ -307,13 +379,36 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         };
     }
 
+    /**
+     * O grafo que escreveu a geometria neste quadro faz quem a consulta rodar de novo (a estrutura de raios a terá no
+     * quadro seguinte): a ordem entre grafos que se consultam (spec 049, FR-023).
+     */
+    private propagate(): void {
+        propagateWrites(this.running, this.environment.world);
+    }
+
+    /** Enquanto algum grafo espera a geometria que consulta, volta a tentar depois de `RETRY_FRAMES` quadros. */
+    private armRetry(c: Ctx): void {
+        if ([...this.running.values()].some((r) => r.waiting)) c.timer(RETRY_FRAMES);
+    }
+
+    /** Os parâmetros de execução de novo (a geometria consultada pode ter entrado) e a ordem dos grafos. */
+    private retry(r: Running): void {
+        this.writeInputs(r);
+        this.reorder();
+        r.stale = true;
+    }
+
     /** Grafos desatualizados: grava os nós em ordem topológica. */
     dispatch(frame: Frame, _bound: BoundFlow<GraphFlowSlots>): void {
-        for (const r of this.running.values()) {
+        for (const id of this.sequence) {
+            const r = this.running.get(id);
+            if (r === undefined) continue;
             // Editada a estrutura, o resultado anterior segue valendo até compilarem os programas novos (spec 049).
             if (!r.stale || !isCompiled(r)) continue;
             for (const instance of r.instances) instance.record(frame);
             r.recorded = true;
+            r.wrote = true;
         }
     }
 
@@ -367,6 +462,26 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     : entry.resources.find((r) => r instanceof this.target!);
             this.running.set(id, this.build(id, graph, target, entry.resources));
         }
+        this.reorder();
+        this.armRetry(ctx);
+    }
+
+    /**
+     * A ordem dos grafos (spec 049, FR-023): quem consulta a geometria de outro grafo vem depois dele; um ciclo é
+     * recusado — avisa uma vez e os grafos dele não rodam.
+     */
+    private reorder(): void {
+        const { order, cycle } = sequenceOf(this.running, this.environment.world);
+        this.sequence = order;
+        this.blocked = new Set(cycle);
+        const key = cycle.join();
+        if (key === this.cycleKey) return;
+        this.cycleKey = key;
+        if (cycle.length > 0)
+            this.events.emit('graphCycle', {
+                entities: cycle,
+                message: `Grafos de geometria que se consultam em ciclo: ${[...cycle, cycle[0]!].join(' → ')}. Nenhum pode vir primeiro; eles não rodam.`,
+            });
     }
 
     /** Avisa (uma vez por excesso) os conjuntos que pediram mais do que a capacidade, pelas contagens lidas. */
@@ -510,6 +625,12 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             recorded: false,
             checking: false,
             tracked: [],
+            waiting: false,
+            wrote: false,
+            settling: 0,
+            queries: subjectsOf(
+                plan.nodes.flatMap((n) => [...n.points.values()].map((p) => p.graph)),
+            ),
             warned: '',
         };
         this.writeInputs(r);
@@ -520,6 +641,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             node.definition.create(this.nodeContext(r, node.id, disc, missing)),
         );
         for (const instance of r.instances) instance.update();
+        if (r.queries.length > 0) r.settling = SETTLE_FRAMES;
         if (missing.length > 0 && this.target !== undefined)
             this.events.emit('graphTargetMissing', {
                 entityId: id,
@@ -609,6 +731,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
 
     /** Contagens da CPU (com despacho e desenho) e uniforms dos grafos de ponto fundidos. */
     private writeInputs(r: Running): void {
+        r.waiting = false;
         const limit = this.core.capabilities().limits.maxComputeWorkgroupsPerDimension ?? 65_535;
         for (const [slotIndex, count] of r.plan.cpuCounts) {
             const groups = Math.ceil(count / SET_GROUP);
@@ -633,6 +756,15 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             for (const [port, p] of node.points) {
                 const data: Record<string, unknown> = {};
                 for (const name of p.params) data[name] = values[name];
+                // Os parâmetros que o motor preenche (onde está a geometria consultada, o dono do grafo): spec 049.
+                for (const id of p.graph.order()) {
+                    const def = p.graph.node(id).definition;
+                    for (const [param, kind] of Object.entries(def?.runtime ?? {})) {
+                        const value = runtimeValue(kind, def?.subject, r.entity, this.environment);
+                        if (value === undefined) r.waiting = true;
+                        data[`${id}_${param}`] = value ?? 0;
+                    }
+                }
                 this.resources.writeNow(
                     this.work.work,
                     `${r.disc}:${node.id}.${port}:params`,

@@ -4,6 +4,7 @@ import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
 import { instanceOnPoints } from './set/instances';
 import { instancesOutput } from './set/instancesOutput';
+import { nearest, raycast } from './set/query';
 import { meshOutputWith } from './set/output';
 import { attributeChannels } from '../geometry/AttributeChannels';
 import { deleteGeometry, meshToPoints } from './set/meshOps';
@@ -151,6 +152,8 @@ export const nodes = {
     relief,
     height,
     image,
+    /** As consultas a outra geometria nas regras de um grafo de geometria (spec 049). */
+    query: { raycast, nearest },
     set,
 } as const;
 

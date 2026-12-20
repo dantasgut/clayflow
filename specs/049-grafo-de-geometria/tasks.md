@@ -109,12 +109,12 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 ## Fase G — Ler outra geometria (US6)
 
-- [ ] T050 [US6] A dependência entre grafos e a ordem de execução (ciclo recusado) em `src/scene/graph/GraphFlow.ts`
-- [ ] T051 [US6] `set.proximity` e `set.raycast` pela estrutura dos raios em `src/elements/nodes/set/query.ts`
+- [x] T050 [US6] A dependência entre grafos e a ordem de execução (ciclo recusado) em `src/scene/graph/GraphFlow.ts`
+- [x] T051 [US6] `set.proximity` e `set.raycast` pela estrutura dos raios em `src/elements/nodes/set/query.ts`
 - [x] T052 [P] [US6] Amostrar imagem e campo da cena numa regra (os nós de ponto que já existem, no contexto do conjunto)
-- [ ] T053 [P] [US6] A referência na CPU e os testes em `src/elements/nodes/__tests__/setQuery.test.ts`
-- [ ] T054 [US6] Caso `consulta` em `src/__smokes__/geometryGraph.ts`
-- [ ] T055 Ponto de controle da fase G
+- [x] T053 [P] [US6] A referência na CPU e os testes em `src/elements/nodes/__tests__/setQuery.test.ts`
+- [x] T054 [US6] Caso `consulta` em `src/__smokes__/geometryGraph.ts`
+- [x] T055 Ponto de controle da fase G
 
 ## Fase H — Reuso e repetição (US7)
 

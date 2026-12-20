@@ -400,6 +400,12 @@ export interface GraphCapacityExceededPayload {
     }[];
 }
 
+/** Payload de `graphCycle` (spec 049, FR-023): as entidades do ciclo, na ordem em que uma consulta a seguinte. */
+export interface GraphCyclePayload {
+    readonly entities: readonly EntityId[];
+    readonly message: string;
+}
+
 /**
  * Payload do evento `graphTargetMissing` (spec 031, N2): um nó de saída de um grafo de conjunto pediu o alvo da entidade
  * (a geometria que ele escreve) e a entidade não o tem — a saída não grava nada até o alvo entrar (`World.attach`).
@@ -627,6 +633,11 @@ export interface EventMap {
      * (spec 049, FR-028): o excesso foi descartado na GPU. A contagem é lida com atraso, sem parar o quadro.
      */
     graphCapacityExceeded: GraphCapacityExceededPayload;
+    /**
+     * Grafos de geometria que se consultam em ciclo (spec 049, FR-023): cada um lê a geometria que o outro escreve, e
+     * nenhum pode vir primeiro. Os grafos do ciclo não rodam até o ciclo se desfazer.
+     */
+    graphCycle: GraphCyclePayload;
     /** A C2 emite uma vez por quadro medido, quando a leitura de tempo de GPU dele chega (spec 034). */
     gpuFrameTimed: GpuFrameTimedPayload;
     /** O `VirtualTextureFlow` pede à fonte de uma imagem virtual os texels de um retângulo (spec 034, T060c). */
