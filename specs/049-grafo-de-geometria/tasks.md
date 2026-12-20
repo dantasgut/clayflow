@@ -8,7 +8,7 @@ de registrar; smokes só em casos pequenos, um por vez, com a memória conferida
 
 ## Fase A — Base: conferências e o layout de atributos
 
-- [ ] T001 Conferir M1 a M5 por leitura e registrar as respostas em `specs/049-grafo-de-geometria/research.md` (seção 3)
+- [x] T001 Conferir M1 a M5 por leitura e registrar as respostas em `specs/049-grafo-de-geometria/research.md` (seção 3)
       Parcial (2026-12-19): M1, M3, M4 e M5 respondidas; M2 fica para a fase E
 - [x] T002 Criar `src/scene/graph/AttributeLayout.ts`: o atributo (nome, tipo, domínio), o layout por domínio, a união, o registro gerado (`StructSchema`) e os erros (mesmo nome com tipos diferentes; nome reservado)
 - [x] T003 [P] Testes de `AttributeLayout` em `src/scene/graph/__tests__/AttributeLayout.test.ts`
@@ -87,15 +87,15 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [x] T033 [US3] `set.instanceOnPoints` (peças, escolha, rotação, escala por regra) em `src/elements/nodes/set/instances.ts`
 - [x] T034 [US3] O Resource `src/elements/geometry/GraphInstances.ts` e a saída `set.instancesOutput`
 - [x] T035 [US3] As cópias no desenho: o grupo por peça com a contagem vinda da GPU em `src/presentation/flows/DrawCulling.ts` e `ForwardFlow.ts`
-- [ ] T036 [US3] Caso `copias` (SC-003) em `src/__smokes__/geometryGraph.ts`
+- [x] T036 [US3] Caso `copias` (SC-003) em `src/__smokes__/geometryGraph.ts`
 - [x] T037 [US3] As cópias na sombra (`src/presentation/flows/ShadowFlow.ts`)
 - [x] T038 [US3] As cópias nos raios (`src/elements/raytrace/RaySceneFlow.ts`)
 - [x] T039 [US3] Os atributos por cópia até o material
 - [x] T040 [US3] `set.realizeInstances` para qualquer peça, pelo mapa de origem (a versão de esferas fica como caso particular)
       Feito como `set.realizeCopies` (as cópias de uma peça como malha; um nó por peça, `set.joinGeometry` junta); o
       `set.realizeInstances` de esferas segue como estava. A normal sob escala vale também com escala zero num eixo.
-- [ ] T041 [P] [US3] A referência na CPU e os testes em `src/elements/nodes/__tests__/setInstances.test.ts`
-- [ ] T042 Ponto de controle da fase E
+- [x] T041 [P] [US3] A referência na CPU e os testes em `src/elements/nodes/__tests__/setInstances.test.ts`
+- [x] T042 Ponto de controle da fase E
 
 ## Fase F — O resultado no motor (US5)
 
@@ -121,7 +121,7 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 - [x] T056 [US7] `Subgraph.set` com os tipos novos (atributos, campos, cópias) em `src/scene/graph/Subgraph.ts`
 - [x] T057 [US7] A serialização dos tipos novos em `src/scene/graph/serialize.ts`
 - [x] T058 [US7] A repetição exata: conferir que todo nó novo é estável; caso `semente` (SC-008), também a 10⁶ m da origem
-- [ ] T059 Ponto de controle da fase H
+- [x] T059 Ponto de controle da fase H
 
 ## Fase I — Fechamento
 

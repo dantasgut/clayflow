@@ -143,7 +143,13 @@ aviso de capacidade excedida (a contagem pedida fica num registro lido com atras
 - **M5 — cabe.** O pior programa da fase B é o da conversão de face para ponto: seis buffers de storage (as contagens,
   os triângulos, os atributos por ponto e por face de entrada, o de saída e a soma) e um uniforme — abaixo dos oito que
   o WebGPU garante.
-- **M2 — em aberto**, a responder na fase E, com o código à mão.
+- **M2 — sim, com a faixa de instâncias** (respondida na fase E, 2026-12-20): um Resource com `count: N` reserva N
+  slots em pool, mas só a entidade tinha um registro de desenho; a peça de cópias ganhou a faixa (`InstanceRange`, faixa
+  `secondary` nos pools `Transform`/`WorldTransform`), registros `Renderable` por posição da faixa e o modo de faixa em
+  `EntityGroups`. A GPU escreve a intenção de cada cópia; as que o grafo não usa ficam de escala zero.
+- **M3 — respondida junto**: o descarte lê as instâncias da lista do grupo, e o grupo da faixa lista as posições dela;
+  a instância nula (escala zero) sai do descarte, da sombra e dos raios.
+- **M4 — respondida na fase F** (T044): `MeshCollider.fromGraph` reúne os triângulos da `GraphGeometry` na GPU.
 
 ## 4. Riscos
 

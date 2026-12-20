@@ -2811,6 +2811,173 @@ async function caseQuery(): Promise<void> {
     await queryCycle();
 }
 
+async function caseCost(): Promise<void> {
+    log('caso custo');
+    // SC-003: cem mil cópias de três peças produzidas por um grafo custam, no desenho, no máximo 1,1 vez o custo das
+    // mesmas cem mil instâncias postas à mão (as posições escritas pela CPU nas faixas das peças) e das mesmas cem mil
+    // entidades; nenhuma memória de malha por cópia (cada peça tem a malha de uma caixa).
+    const SIDE = 317;
+    const TOTAL = SIDE * SIDE;
+    const PER_PIECE = 34_000;
+    const SPAN = 40;
+    const SCALE = 0.08;
+    const median = (xs: number[]): number =>
+        [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+    // A peça de cada ponto: a faixa de x em que ele cai (três faixas).
+    const pieceOf = (x: number): number => Math.min(2, Math.floor(((x + SPAN / 2) / SPAN) * 3));
+    const points = (): { x: number; z: number; piece: number }[] => {
+        const out: { x: number; z: number; piece: number }[] = [];
+        for (let i = 0; i < SIDE; i++)
+            for (let j = 0; j < SIDE; j++) {
+                const x = -SPAN / 2 + (i * SPAN) / (SIDE - 1);
+                const z = -SPAN / 2 + (j * SPAN) / (SIDE - 1);
+                out.push({ x, z, piece: pieceOf(x) });
+            }
+        return out;
+    };
+    const sizes: [number, number, number][] = [
+        [1, 1, 1],
+        [1, 2, 1],
+        [2, 1, 1],
+    ].map((v) => v.map((c) => c * SCALE) as [number, number, number]);
+    const albedo = [
+        [0.8, 0.3, 0.3, 1],
+        [0.3, 0.8, 0.3, 1],
+        [0.3, 0.3, 0.8, 1],
+    ];
+    const measure = async (
+        build: (app: Application) => void | Promise<void>,
+    ): Promise<{ ms: number; app: Application }> => {
+        const app = await createApp(false, true, { eye: [0, 30, 38], target: [0, 0, 0] });
+        await build(app);
+        await settle(app, 900);
+        const samples: number[] = [];
+        const off = app.events.on('frameComplete', (e) => {
+            const stages = e.stats.stagesNs;
+            if (stages === undefined) return;
+            let ns = 0;
+            for (const [name, v] of Object.entries(stages))
+                if (name.startsWith('ForwardFlow')) ns += v;
+            samples.push(ns / 1e6);
+        });
+        for (let k = 0; k < 90; k++) {
+            app.step(1 / 60);
+            await new Promise((r) => setTimeout(r, 0));
+        }
+        off();
+        return { ms: median(samples.slice(30)), app };
+    };
+    // (a) O grafo: uma grade de pontos, a peça pela faixa de x, as três faixas escritas na GPU.
+    const graphMs = await measure((app) => {
+        const owner = new Transform();
+        const pieces = sizes.map((size, k) => {
+            const piece = new InstanceRange({ capacity: PER_PIECE, owner });
+            app.world.insert(
+                new BoxGeometry({ size })
+                    .add(new StandardMaterial({ albedo: albedo[k]! }))
+                    .add(new Transform())
+                    .add(piece),
+            );
+            return piece;
+        });
+        const graph = new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [SIDE, SIDE], size: [SPAN, SPAN] }),
+                pts: meshToPoints('vertices'),
+                ip: graphArgument('position'),
+                xyz: nodes.math.split3,
+                span: nodes.math.value.with({ value: SPAN }),
+                half: nodes.math.value.with({ value: SPAN / 2 }),
+                three: nodes.math.value.with({ value: 3 }),
+                shifted: nodes.math.add,
+                unit: nodes.math.div,
+                band: nodes.math.mul,
+                which: nodes.math.floor,
+                top: nodes.math.value.with({ value: 2 }),
+                clamp: nodes.math.min,
+                scale: nodes.math.value.with({ value: SCALE }),
+                size: nodes.math.combine3,
+                rocks: instanceOnPoints(),
+                out: instancesOutput(3),
+            },
+            links: [
+                ['g.mesh', 'pts.mesh'],
+                ['pts.points', 'rocks.points'],
+                ['ip.value', 'xyz.v'],
+                ['xyz.x', 'shifted.a'],
+                ['half.value', 'shifted.b'],
+                ['shifted.value', 'unit.a'],
+                ['span.value', 'unit.b'],
+                ['unit.value', 'band.a'],
+                ['three.value', 'band.b'],
+                ['band.value', 'which.x'],
+                ['which.value', 'clamp.a'],
+                ['top.value', 'clamp.b'],
+                ['clamp.value', 'rocks.piece'],
+                ['scale.value', 'size.x'],
+                ['scale.value', 'size.y'],
+                ['scale.value', 'size.z'],
+                ['size.value', 'rocks.scale'],
+                ['rocks.instances', 'out.instances'],
+            ],
+        });
+        app.world.insert(
+            new SetGraph({ graph })
+                .add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 }))
+                .add(new GraphInstances(pieces))
+                .add(owner),
+        );
+    });
+    graphMs.app.dispose();
+    // (b) As mesmas cem mil instâncias postas à mão: as posições escritas pela CPU nas faixas, sem grafo.
+    const handMs = await measure((app) => {
+        const owner = new Transform();
+        const all = points();
+        sizes.forEach((size, k) => {
+            const mine = all.filter((p) => p.piece === k);
+            const piece = new InstanceRange({ capacity: PER_PIECE, owner });
+            const t = piece.data.transform!;
+            mine.forEach((p, n) => {
+                (t.position as Float32Array).set([p.x, 0, p.z, 1], n * 4);
+                (t.scale as Float32Array).set([SCALE, SCALE, SCALE, 0], n * 4);
+            });
+            app.world.insert(
+                new BoxGeometry({ size })
+                    .add(new StandardMaterial({ albedo: albedo[k]! }))
+                    .add(new Transform())
+                    .add(piece),
+            );
+        });
+        app.world.insert(owner.add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 })));
+    });
+    handMs.app.dispose();
+    // (c) As mesmas cem mil entidades, uma por cópia.
+    const entityMs = await measure((app) => {
+        const all = points();
+        for (const p of all)
+            app.world.insert(
+                new BoxGeometry({ size: sizes[p.piece]! })
+                    .add(new StandardMaterial({ albedo: albedo[p.piece]! }))
+                    .add(
+                        new Transform({ position: [p.x, 0, p.z, 1], scale: [SCALE, SCALE, SCALE] }),
+                    ),
+            );
+    });
+    entityMs.app.dispose();
+    log(
+        `  desenho (GPU, mediana): grafo ${graphMs.ms.toFixed(3)} ms, instâncias à mão ${handMs.ms.toFixed(3)} ms, entidades ${entityMs.ms.toFixed(3)} ms; razões ${(graphMs.ms / handMs.ms).toFixed(3)} e ${(graphMs.ms / entityMs.ms).toFixed(3)}`,
+    );
+    check(TOTAL === 100_489, `custo: ${TOTAL} cópias`);
+    check(
+        graphMs.ms <= 1.1 * handMs.ms + 0.02,
+        `custo: o grafo custa ${(graphMs.ms / handMs.ms).toFixed(3)}× as instâncias à mão (≤ 1,1)`,
+    );
+    check(
+        graphMs.ms <= 1.1 * entityMs.ms + 0.02,
+        `custo: o grafo custa ${(graphMs.ms / entityMs.ms).toFixed(3)}× as entidades (≤ 1,1)`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -2833,6 +3000,7 @@ const CASES: Record<string, () => Promise<void>> = {
     amostra: caseSample,
     imagem: caseImage,
     consulta: caseQuery,
+    custo: caseCost,
 };
 
 async function main(): Promise<void> {

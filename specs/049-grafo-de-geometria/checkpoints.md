@@ -383,3 +383,10 @@ sozinho (`propagate`) quando o grafo dele grava.
   deslocada e a 2 km; distância ao chão irregular contra a referência da CPU (2,8e-7); o consulente acompanha o chão que
   muda (2,2e-7); atributo no ponto achado pelo raio e pelo ponto mais perto (1,3e-7, 1,8e-7); o ciclo recusado com um
   aviso. 3 146 testes.
+
+## 2026-12-20 — SC-003 (caso `custo`) e a fase E fechada
+
+Cem mil e quatrocentas e oitenta e nove cópias de três peças (uma grade de 317 × 317, a peça pela faixa de x), medido na
+GPU no desenho (`ForwardFlow*`, mediana de 60 quadros): grafo 2,101 ms; as mesmas instâncias postas à mão pela CPU nas
+faixas 2,104 ms (razão 0,999); cem mil entidades iguais 2,024 ms (razão 1,038). Limite 1,1. Nenhuma malha por cópia:
+cada peça tem a malha de uma caixa. T001 respondida (M2–M4 em `research.md`), T036, T041, T042 conferidos.
