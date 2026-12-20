@@ -510,10 +510,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         ...SUBSURFACE_TARGETS.map((id) =>
             use.descriptor(Subsurface.schema, id, { access: 'write' }),
         ),
-        // Os pedidos de páginas das texturas virtuais: o desenho preenche a fatia que o estágio delas zerou.
+        // Os pedidos de páginas das texturas virtuais: o desenho preenche a fatia que o estágio delas zerou, depois dos
+        // grafos de geometria que amostram uma imagem numa regra (spec 049).
         use.descriptor(VirtualTextures.schema, 'requests', {
             access: 'readWrite',
-            after: ['VirtualTextureFlow'],
+            after: ['VirtualTextureFlow', 'GraphFlow'],
         }),
     ];
     readonly slots: ForwardSlots;

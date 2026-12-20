@@ -213,7 +213,10 @@ async function caseGraph(): Promise<void> {
     log(
         `grafo: a esfera pousou com o centro a ${(low * 100).toFixed(2)} cm (o chão do grafo a 20 cm mais o raio de 8)`,
     );
-    check(Math.abs(low - 0.28) < 0.002, `grafo: centro a ${(low * 100).toFixed(2)} cm (28 ± 0,2: SC-006, menos de 2 mm)`);
+    check(
+        Math.abs(low - 0.28) < 0.002,
+        `grafo: centro a ${(low * 100).toFixed(2)} cm (28 ± 0,2: SC-006, menos de 2 mm)`,
+    );
     // O grafo sobe o chão (o valor do deslocamento): o colisor é refeito na GPU e a esfera sobe com ele.
     set.values.d_scale = 0.4;
     await steps(app, 240);
@@ -221,7 +224,10 @@ async function caseGraph(): Promise<void> {
     log(
         `grafo: com o chão a 40 cm a esfera está a ${(high * 100).toFixed(2)} cm (40 mais o raio de 8)`,
     );
-    check(Math.abs(high - 0.48) < 0.002, `grafo: centro a ${(high * 100).toFixed(2)} cm (48 ± 0,2: SC-006, menos de 2 mm)`);
+    check(
+        Math.abs(high - 0.48) < 0.002,
+        `grafo: centro a ${(high * 100).toFixed(2)} cm (48 ± 0,2: SC-006, menos de 2 mm)`,
+    );
     close();
 }
 

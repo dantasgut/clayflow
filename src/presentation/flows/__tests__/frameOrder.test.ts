@@ -339,6 +339,9 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'SurfaceColliderFlow[SurfaceCollider] → GasFlow: pool:SurfaceColliderCell',
             // A fonte de malha (spec 047, T023) lê os índices das geometrias que o estágio das superfícies escreve.
             'SurfaceFlow → EmitterFlow: desc:Geometry.indices',
+            // Os pedidos de página das texturas virtuais (spec 049): o estágio delas zera a fatia e o grafo de geometria que
+            // amostra uma imagem numa regra a preenche, antes do desenho.
+            'VirtualTextureFlow → GraphFlow: desc:VirtualTextures.requests',
             'XPBDFlow[XPBDSoftSchema] → BodySleepFlow: pool:XPBDSoftSchema',
         ]);
     }, 180_000);

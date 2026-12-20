@@ -47,13 +47,20 @@ import {
     RayScene,
     SetGraph,
     StandardMaterial,
+    VirtualImage,
+    VirtualTextures,
+    WindField,
     storeAttribute,
     Transform,
 } from 'clayflow/web';
+import { fieldBuiltin } from '../elements/nodes/reference/field';
+import { FIELD_WIND } from '../elements/gpu/shaders/constants';
 import * as reference from '../elements/nodes/reference/set';
 import type { ReferenceMesh } from '../elements/nodes/reference/set';
 import { capture, readBuffer, readPool, settle } from './support/extensionScenes';
 import { materialGraph } from './support/materialScenes';
+import { picture, PictureSource } from './support/pictureSource';
+import { vtPyramid, vtSample } from '../elements/material/virtual/reference/virtualTexture';
 
 function log(msg: string): void {
     console.log(`[geometryGraph] ${msg}`);
@@ -501,6 +508,7 @@ async function runGraph(
     vertexCapacity: number,
     triangleCapacity: number,
     position: [number, number, number] = [0, 0, 0],
+    setup?: (app: Application) => void,
 ): Promise<{
     readonly plan: ReturnType<typeof compileSetGraph>;
     count(node: string, set: string): Promise<number>;
@@ -509,6 +517,7 @@ async function runGraph(
     dispose(): void;
 }> {
     const app = await createApp();
+    setup?.(app);
     const setGraph = new SetGraph({ graph });
     const plan = compileSetGraph(graph, (n) => setGraph.valuesOf(n));
     const geometry = new GraphGeometry({ vertexCapacity, indexCapacity: triangleCapacity * 3 });
@@ -2170,6 +2179,148 @@ async function caseSeed(): Promise<void> {
     check(differences(first, other) > 0, 'semente: outra semente muda o resultado');
 }
 
+async function caseSample(): Promise<void> {
+    log('caso amostra');
+    // FR-022: uma regra amostra o campo da cena por posição (`field.sample`, o ponto de cena `field`): o deslocamento de
+    // cada vértice de uma grade é a aceleração x do vento naquele lugar — o vento com rajadas, que muda com a posição —,
+    // conferido contra a referência da CPU (a mesma da biblioteca de nós).
+    const N = 17;
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [8, 8] }),
+            p: graphArgument('position'),
+            f: nodes.field.sample,
+            xyz: nodes.math.split3,
+            d: nodes.set.displace.with({ scale: 1 }),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['p.value', 'f.x'],
+            ['f.value', 'xyz.v'],
+            ['g.mesh', 'd.mesh'],
+            ['xyz.x', 'd.height'],
+            ['d.mesh', 'out.mesh'],
+        ],
+    });
+    const run = await runGraph(graph, N * N, 2 * (N - 1) * (N - 1), [0, 0, 0], (app) => {
+        app.world.insert(new WindField({ direction: [1, 0, 0, 0], magnitude: 2, turbulence: 0.5 }));
+    });
+    const vertices = await run.floats('d.mesh.vertices');
+    let worst = 0;
+    let spread = 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < N * N; k++) {
+        const x = [vertices[k * 8]!, 0, vertices[k * 8 + 2]!];
+        const expected = fieldBuiltin(
+            [{ kind: FIELD_WIND.value, a: [2, 0, 0], b: [0, 0, 0], s: [0.5, 0.25, 0] }],
+            x,
+            [0, 0, 0],
+            0,
+            0,
+        )[0]!;
+        worst = Math.max(worst, Math.abs(vertices[k * 8 + 1]! - expected));
+        lo = Math.min(lo, vertices[k * 8 + 1]!);
+        hi = Math.max(hi, vertices[k * 8 + 1]!);
+        spread = hi - lo;
+    }
+    run.dispose();
+    log(
+        `  campo amostrado: erro máximo ${worst.toExponential(2)} contra a referência; variação ${spread.toFixed(3)} (de ${lo.toFixed(3)} a ${hi.toFixed(3)})`,
+    );
+    check(spread > 0.1, `amostra: o campo varia com a posição (${spread.toFixed(3)})`);
+    check(
+        worst <= 1e-4 * Math.max(1, hi),
+        `amostra: confere com a referência (erro ${worst.toExponential(2)})`,
+    );
+}
+
+async function caseImage(): Promise<void> {
+    log('caso imagem');
+    // FR-022: uma regra amostra uma imagem da cena (`image.virtual`) por uv: o deslocamento de cada vértice de uma grade
+    // é o vermelho da imagem naquele uv, conferido contra a leitura direta da referência (`vtSample`), depois que as
+    // páginas da imagem estão residentes (o grafo é refeito a cada quadro enquanto isso).
+    const W = 256;
+    const H = 256;
+    const N = 17;
+    const DUV = 1 / 128;
+    const original = picture(W, H);
+    const reference = vtPyramid(W, H, original, 'linear');
+    const graph = new NodeGraph({
+        nodes: {
+            g: nodes.set.grid.with({ resolution: [N, N], size: [1, 1] }),
+            uv: graphArgument('uv'),
+            img: nodes.image.virtual.with({ image: 0 }),
+            step: nodes.math.value.with({ value: DUV }),
+            zero: nodes.math.value.with({ value: 0 }),
+            dx: nodes.math.combine2,
+            dy: nodes.math.combine2,
+            rgb: nodes.math.split3,
+            d: nodes.set.displace.with({ scale: 1 }),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['uv.value', 'img.uv'],
+            ['step.value', 'dx.x'],
+            ['zero.value', 'dx.y'],
+            ['zero.value', 'dy.x'],
+            ['step.value', 'dy.y'],
+            ['dx.value', 'img.duvdx'],
+            ['dy.value', 'img.duvdy'],
+            ['img.color', 'rgb.v'],
+            ['g.mesh', 'd.mesh'],
+            ['rgb.x', 'd.height'],
+            ['d.mesh', 'out.mesh'],
+        ],
+    });
+    const app = await createApp();
+    const image = new VirtualImage({ width: W, height: H, colorSpace: 'linear' });
+    const cache = new VirtualTextures({ images: [image], atlasPages: 4 });
+    const source = new PictureSource(app, cache, 0, W, H, original);
+    app.world.insert(cache);
+    const setGraph = new SetGraph({ graph });
+    const geometry = new GraphGeometry({
+        vertexCapacity: N * N,
+        indexCapacity: 2 * (N - 1) * (N - 1) * 3,
+    });
+    const entity = app.world.insert(
+        setGraph
+            .add(geometry)
+            .add(new StandardMaterial({ albedo: [0.8, 0.6, 0.3, 1] }))
+            .add(new Transform()),
+    );
+    await settle(app, 300);
+    const read = async (): Promise<number> => {
+        const buffer = graphBuffer(app, entity, 'd.mesh.vertices');
+        const v = await readBuffer(app, buffer as never, 'geometry_graph_image');
+        let worst = 0;
+        let spread = 0;
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let k = 0; k < N * N; k++) {
+            const u = v[k * 8 + 6]!;
+            const vv = v[k * 8 + 7]!;
+            const expected = vtSample(reference, [u, vv], [DUV, 0], [0, DUV], image.wrap)[0];
+            worst = Math.max(worst, Math.abs(v[k * 8 + 1]! - expected));
+            lo = Math.min(lo, v[k * 8 + 1]!);
+            hi = Math.max(hi, v[k * 8 + 1]!);
+            spread = hi - lo;
+        }
+        log(`  erro máximo ${worst.toExponential(2)}; variação ${spread.toFixed(3)}`);
+        return worst;
+    };
+    let worst = Infinity;
+    for (let frame = 0; frame < 240 && worst > 1e-3; frame++) {
+        // Nada força a releitura: o grafo é relido sozinho quando as páginas ficam residentes.
+        app.step(1 / 60);
+        if (source.complete && frame % 8 === 7) worst = await read();
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    source.dispose();
+    app.dispose();
+    check(worst <= 1e-3, `imagem: confere com a leitura direta da referência (erro ${worst})`);
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     atributo: caseAttribute,
     campo: caseField,
@@ -2189,6 +2340,8 @@ const CASES: Record<string, () => Promise<void>> = {
     parado: caseParked,
     espelho: caseMirror,
     semente: caseSeed,
+    amostra: caseSample,
+    imagem: caseImage,
 };
 
 async function main(): Promise<void> {

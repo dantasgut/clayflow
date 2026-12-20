@@ -85,6 +85,8 @@ export interface SetGraphPlan {
     readonly animated: boolean;
     /** Os atributos do grafo por domínio (spec 049): a união do que os nós guardam. */
     readonly attributes: AttributeLayout;
+    /** As marcas dos nós de ponto das regras (spec 049): o que as regras leem fora do grafo (a imagem, a cena). */
+    readonly tags: ReadonlySet<string>;
 }
 
 const isPointInput = (t: SetType | SetPointInput): t is SetPointInput => 'kind' in t;
@@ -183,6 +185,7 @@ export function compileSetGraph(
     const cpuCounts = new Map<number, number>();
     let slots = 0;
     let animated = false;
+    const tags = new Set<string>();
     // Os atributos de todo o grafo (spec 049): a união do que os nós guardam. O mesmo nome com tipos diferentes no mesmo
     // domínio é recusado aqui.
     const stored: AttributeSpec[] = [];
@@ -204,6 +207,7 @@ export function compileSetGraph(
                 const sub = graph.pointGraphFor(`${id}.${port}`);
                 if (sub !== undefined) {
                     points.set(port, fusePoint(sub, type));
+                    for (const tag of sub.tags()) tags.add(tag);
                     fusedReads.push(...attributeReads(sub));
                 }
                 continue;
@@ -345,5 +349,5 @@ export function compileSetGraph(
             attributeOutputs,
         });
     }
-    return { nodes, sets, slots: Math.max(1, slots), cpuCounts, animated, attributes };
+    return { nodes, sets, slots: Math.max(1, slots), cpuCounts, animated, attributes, tags };
 }

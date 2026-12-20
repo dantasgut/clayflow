@@ -23,6 +23,7 @@ import {
     type SlotMap,
     type WorkSlot,
 } from '../flows/slots';
+import type { FrameAccess } from '../flows/frameAccess';
 import type { EntityId } from '../world/EntityId';
 import { compileSetGraph, type PlannedSet, type SetGraphPlan } from './compileSetGraph';
 import { SetCountSchema, SET_COUNT_DISPATCH_OFFSET } from './SetCountSchema';
@@ -51,6 +52,20 @@ export interface GraphFlowOptions {
         readonly type: ResourceType;
         readonly descId: string;
         readonly poolKey: string;
+    }[];
+    /**
+     * Os acessos ao dado do quadro que os nós do grafo fazem fora dos próprios buffers (spec 049: os nós de regra que
+     * leem a cena — a imagem virtual escreve os pedidos de página; a consulta lê a estrutura de raios do quadro
+     * anterior): declarados à mão, como em qualquer estágio, para a ordem do quadro.
+     */
+    readonly uses?: readonly FrameAccess[];
+    /**
+     * Os eventos que fazem reler os grafos cujas regras leem algo fora dele (spec 049): o nome do evento e a marca dos
+     * nós de regra que o evento invalida — a imagem virtual ganha páginas e o grafo que a amostra roda de novo.
+     */
+    readonly refreshOn?: readonly {
+        readonly event: 'virtualTextureResident';
+        readonly tag: string;
     }[];
 }
 
@@ -127,6 +142,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     readonly type = 'GraphFlow';
     readonly slots: GraphFlowSlots;
     override readonly listens = [SetGraph.schema];
+    override readonly uses: readonly FrameAccess[];
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<State, Ctx>;
 
@@ -140,6 +156,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private bound: BoundFlow<GraphFlowSlots>['slots']['pools'] | undefined;
     private readonly events: FlowContext['events'];
     private readonly running = new Map<EntityId, Running>();
+    private readonly stopListening: (() => void)[] = [];
 
     constructor(ctx: FlowContext, options: GraphFlowOptions = {}) {
         super();
@@ -148,6 +165,14 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         this.events = ctx.events;
         this.target = options.target;
         this.rangeOptions = options.ranges ?? [];
+        this.uses = options.uses ?? [];
+        // O que as regras leem fora do grafo muda por evento: os grafos que o leem são relidos (spec 049).
+        for (const { event, tag } of options.refreshOn ?? [])
+            this.stopListening.push(
+                ctx.events.on(event, () => {
+                    for (const r of this.running.values()) if (r.plan.tags.has(tag)) r.stale = true;
+                }),
+            );
         this.targetPools = options.pools ?? {};
         const work = new GraphWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
@@ -320,6 +345,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     }
 
     override dispose(): void {
+        for (const stop of this.stopListening) stop();
         for (const r of this.running.values()) this.release(r);
         this.running.clear();
     }

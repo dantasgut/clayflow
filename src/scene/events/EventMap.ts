@@ -635,6 +635,11 @@ export interface EventMap {
     virtualTextureDelivery: VirtualTextureDeliveryPayload;
     /** O `VirtualTextureFlow` entrega à fonte um nível reduzido calculado na GPU (spec 034, T060c). */
     virtualTextureLevel: VirtualTextureLevelPayload;
+    /**
+     * Páginas de uma imagem virtual ficaram residentes no atlas (spec 049): quem leu a imagem com as páginas que
+     * faltavam — um grafo de geometria que a amostra numa regra — a lê de novo.
+     */
+    virtualTextureResident: { readonly textures: Resource };
 }
 
 /** União dos nomes de evento conhecidos (chaves do EventMap). */

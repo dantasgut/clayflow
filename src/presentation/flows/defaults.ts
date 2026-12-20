@@ -81,6 +81,9 @@ import { FroxelReachFlow } from './FroxelReachFlow';
 import { SkyOverflowFlow } from './SkyOverflowFlow';
 import { SkyAmbientFlow } from '../../elements/scene/sky/SkyAmbientFlow';
 import { EnvironmentFlow } from '../../elements/scene/environment/EnvironmentFlow';
+import { VIRTUAL_IMAGE_TAG } from '../../elements/nodes/image';
+import { VirtualTextures } from '../../elements/material/virtual/VirtualTextures';
+import { use } from '../../scene/flows/frameAccess';
 import { VirtualTextureFlow } from '../../elements/material/virtual/VirtualTextureFlow';
 import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
 import { ShadowMap } from '../../elements/scene/ShadowMap';
@@ -570,6 +573,15 @@ function createPresentationDefaults(flows: FlowRegistry): {
                         descId: 'attributes',
                         poolKey: VertexAttributesSchema.name,
                     },
+                ],
+                // A imagem virtual amostrada numa regra pede páginas como o desenho (spec 049): o estágio delas zera a
+                // fatia, e o grafo preenche por cima.
+                refreshOn: [{ event: 'virtualTextureResident', tag: VIRTUAL_IMAGE_TAG }],
+                uses: [
+                    use.descriptor(VirtualTextures.schema, 'requests', {
+                        access: 'readWrite',
+                        after: ['VirtualTextureFlow'],
+                    }),
                 ],
             }),
         { type: 'setGraph', phase: 'transform' },

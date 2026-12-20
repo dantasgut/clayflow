@@ -710,6 +710,8 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, LoadState> {
         this.resources.writeNow(this.work, COMMITS, commits);
         this.commits = taken.map(({ page, phys }) => [page, phys]);
         this.stats.loaded += taken.length;
+        if (this.cache !== undefined)
+            this.events.emit('virtualTextureResident', { textures: this.cache });
     }
 
     /**

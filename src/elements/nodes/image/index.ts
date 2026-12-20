@@ -7,6 +7,9 @@ import { nodeImage } from '../../material/virtual/shaders';
 
 // Nó da imagem virtual (spec 034, T060c). Referência: `material/virtual/reference/virtualTexture.ts` (`vtSample`).
 
+/** A marca do nó que lê a imagem virtual: o grafo que o contém é relido quando as páginas ficam residentes. */
+export const VIRTUAL_IMAGE_TAG = 'scene:virtualImage';
+
 /**
  * A cor (luz linear) e a opacidade da `VirtualImage` de índice `image` nas `VirtualTextures` da cena, no uv `uv` (padrão
  * o da amostra), filtrada pelas derivadas do uv na tela (`duvdx`, `duvdy`; padrão as da amostra — no acerto de um raio,
@@ -22,6 +25,8 @@ const virtual = defineNode({
     params: { image: { type: 'u32', default: 0 } },
     code: nodeImage,
     fn: 'node_image_virtual',
+    // Lido numa regra de um grafo de geometria, o valor muda quando páginas ficam residentes (spec 049).
+    tags: [VIRTUAL_IMAGE_TAG],
 });
 
 const views = new Map<string, NodeDefinition>();
