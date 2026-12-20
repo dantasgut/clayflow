@@ -1288,13 +1288,12 @@ function insertInstanced(
     size: [number, number, number],
     ownerTransform: Transform,
     albedo: number[],
-    selectPieces: boolean,
+    fn?: MaterialFunction,
 ): { piece: InstanceRange } {
     // Mais posições que cópias: as que sobram ficam nulas (escala zero).
     const piece = new InstanceRange({ capacity: side * side + 12, owner: ownerTransform });
     const graph = copiesGraph(side, { out: instancesOutput(1) }, [
         ['rocks.instances', 'out.instances'],
-        ...(selectPieces ? ([] as [string, string][]) : []),
     ]);
     // O dono do grafo: o grafo, a geometria mínima do alvo de malha, a lista das peças e o `Transform` dele.
     app.world.insert(
@@ -1304,12 +1303,11 @@ function insertInstanced(
             .add(ownerTransform),
     );
     // A peça: geometria, material, o `Transform` próprio (sem uso) e a faixa de instâncias.
-    app.world.insert(
-        new BoxGeometry({ size })
-            .add(new StandardMaterial({ albedo: [...albedo] }))
-            .add(new Transform())
-            .add(piece),
-    );
+    const mould = new BoxGeometry({ size })
+        .add(new StandardMaterial({ albedo: [...albedo] }))
+        .add(new Transform())
+        .add(piece);
+    app.world.insert(fn === undefined ? mould : mould.add(fn));
     return { piece };
 }
 
@@ -1323,7 +1321,7 @@ async function caseInstancedCopies(): Promise<void> {
         position: [0.4, 0, 0, 1],
         rotation: Transform.lookRotation([0, 0, 0], [1, 0, 0], [0, 1, 0]),
     });
-    const { piece } = insertInstanced(app, N, [0.12, 0.08, 0.12], owner, [0.8, 0.5, 0.3, 1], false);
+    const { piece } = insertInstanced(app, N, [0.12, 0.08, 0.12], owner, [0.8, 0.5, 0.3, 1]);
     await settle(app, 600);
     for (let k = 0; k < 6; k++) app.step(1 / 60);
     const bytes = await readPool(app, 'WorldTransform');
@@ -1396,14 +1394,34 @@ async function caseInstancedCopies(): Promise<void> {
     app.dispose();
 }
 
-async function caseDrawnInstances(shadow = false): Promise<void> {
-    log(shadow ? 'caso sombras' : 'caso instanciadas');
+async function caseDrawnInstances(shadow = false, withFunction = false): Promise<void> {
+    log(shadow ? 'caso sombras' : withFunction ? 'caso funcao' : 'caso instanciadas');
     // As mesmas 36 cópias de uma caixa pequena, desenhadas de duas formas: como instâncias de verdade (a faixa da peça
     // no desenho comum) e como malha (`set.realizeCopies`). As imagens têm de conferir.
     const N = 6;
     // Com sombra, as caixas são mais altas: a sombra no chão tem de ser bem visível.
     const SIZE: [number, number, number] = shadow ? [0.12, 0.3, 0.12] : [0.12, 0.08, 0.12];
     const albedo = [0.8, 0.5, 0.3, 1];
+    // A função `material` da peça (e das cópias como malha): a cor emitida vem de constantes, não da malha.
+    const look = (): MaterialFunction =>
+        new MaterialFunction({
+            graph: new NodeGraph({
+                nodes: {
+                    r: nodes.math.value.with({ value: 0.9 }),
+                    g: nodes.math.value.with({ value: 0.1 }),
+                    b: nodes.math.value.with({ value: 0.6 }),
+                    rgb: nodes.math.combine3,
+                    out: nodes.output.surfaceParams,
+                },
+                links: [
+                    ['r.value', 'rgb.x'],
+                    ['g.value', 'rgb.y'],
+                    ['b.value', 'rgb.z'],
+                    ['rgb.value', 'out.emissive'],
+                ],
+                output: 'out.value',
+            }),
+        });
     const drawn = async (instanced: boolean, lit = shadow): Promise<ImageData> => {
         const app = await createApp(lit);
         if (shadow) {
@@ -1415,7 +1433,14 @@ async function caseDrawnInstances(shadow = false): Promise<void> {
             );
         }
         if (instanced) {
-            insertInstanced(app, N, SIZE, new Transform(), albedo, false);
+            insertInstanced(
+                app,
+                N,
+                SIZE,
+                new Transform(),
+                albedo,
+                withFunction ? look() : undefined,
+            );
         } else {
             const graph = copiesGraph(
                 N,
@@ -1430,17 +1455,16 @@ async function caseDrawnInstances(shadow = false): Promise<void> {
                     ['real.mesh', 'out.mesh'],
                 ],
             );
-            app.world.insert(
-                new SetGraph({ graph })
-                    .add(
-                        new GraphGeometry({
-                            vertexCapacity: N * N * 24,
-                            indexCapacity: N * N * 36,
-                        }),
-                    )
-                    .add(new StandardMaterial({ albedo: [...albedo] }))
-                    .add(new Transform()),
-            );
+            const meshOwner = new SetGraph({ graph })
+                .add(
+                    new GraphGeometry({
+                        vertexCapacity: N * N * 24,
+                        indexCapacity: N * N * 36,
+                    }),
+                )
+                .add(new StandardMaterial({ albedo: [...albedo] }))
+                .add(new Transform());
+            app.world.insert(withFunction ? meshOwner.add(look()) : meshOwner);
         }
         await settle(app, 600);
         for (let k = 0; k < (shadow ? 120 : 30); k++) app.step(1 / 60);
@@ -1519,6 +1543,7 @@ const CASES: Record<string, () => Promise<void>> = {
     instancias: caseInstancedCopies,
     instanciadas: () => caseDrawnInstances(false),
     sombras: () => caseDrawnInstances(true),
+    funcao: () => caseDrawnInstances(false, true),
 };
 
 async function main(): Promise<void> {

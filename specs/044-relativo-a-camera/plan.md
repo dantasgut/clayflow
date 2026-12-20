@@ -54,15 +54,15 @@ a C2 para as vistas
 
 _GATE: Must pass before Phase 0 research. Re-check after Phase 1 design._
 
-| Princípio                         | Situação                                                                                                                                       |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| I. Camadas                        | O bloco no schema (C3), a composição no `TransformFlow` (C3), a vista na C2. Nenhum acesso novo à C1 fora do formato de profundidade.         |
-| II. Fachada de autoria            | Sem API nova para posição: o autor continua a escrever números. A `Vista` é a única peça nova de autoria.                                     |
-| III. Resource como contrato único | A `Vista` é Resource; os recursos por vista são descritores do mesmo Resource.                                                                 |
-| IV. Ordem por dependência         | As vistas entram no grafo da 043 por dado, não por ordem.                                                                                      |
-| V. Testes                         | A conta exata tem teste de unidade contra 64 bits; os smokes `farOrigin` e `views` pelo caminho de autoria.                                    |
-| VI. Documentação                  | O guia do `Transform`, da câmera e das vistas; a convenção de profundidade.                                                                    |
-| VII. Série temporal               | O quadro anterior continua na série; nada é copiado nem reprojetado. Os recursos por vista têm séries próprias.                               |
+| Princípio                         | Situação                                                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| I. Camadas                        | O bloco no schema (C3), a composição no `TransformFlow` (C3), a vista na C2. Nenhum acesso novo à C1 fora do formato de profundidade. |
+| II. Fachada de autoria            | Sem API nova para posição: o autor continua a escrever números. A `Vista` é a única peça nova de autoria.                             |
+| III. Resource como contrato único | A `Vista` é Resource; os recursos por vista são descritores do mesmo Resource.                                                        |
+| IV. Ordem por dependência         | As vistas entram no grafo da 043 por dado, não por ordem.                                                                             |
+| V. Testes                         | A conta exata tem teste de unidade contra 64 bits; os smokes `farOrigin` e `views` pelo caminho de autoria.                           |
+| VI. Documentação                  | O guia do `Transform`, da câmera e das vistas; a convenção de profundidade.                                                           |
+| VII. Série temporal               | O quadro anterior continua na série; nada é copiado nem reprojetado. Os recursos por vista têm séries próprias.                       |
 
 Sem violações. Revisto depois do desenho: as contas dos índices absolutos (R4 revisto) rodam na GPU, não são trabalho
 da CPU.
@@ -111,26 +111,26 @@ partes, o Resource `Vista` e os dois arquivos de smoke.
 
 Cada fase termina com um ponto de controle (registro, entrada em `checkpoints.md`, envio do ramo).
 
-| Fase | O que entrega                                                                                                                                                                     | Histórias |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| 1    | A referência: a cópia da partida, as medidas de GPU, CPU e memória no bench; o esqueleto dos smokes `farOrigin` com os casos falhando hoje (o tremor e a briga medidos).          | —         |
-| 2    | A profundidade invertida e o longe infinito, em todos os alvos e leitores; os smokes do desenho, do recorte, do céu e da névoa perto da origem.                                   | 2         |
-| 3    | A base: o bloco nos schemas e a divisão no empacotamento; as funções WGSL; a diferença exata medida contra 64 bits no adaptador (R4 revisto).                                 | 1         |
-| 4    | A composição relativa: `TransformFlow`, a câmera, o deslocamento, as luzes, e os leitores do desenho, da reconstrução e dos vetores de movimento.                                 | 1, 4      |
-| 5    | Os leitores restantes: raios, refração, partículas, névoa, sombra de área, pós.                                                                                                  | 1         |
-| 6    | O que depende da coordenada absoluta: o céu, as nuvens, o ruído dos materiais, a luz rebatida e o cache, as páginas da sombra, o viés dos raios.                                | 5         |
-| 7    | A simulação: o bloco por corpo rígido, a âncora por domínio, o hash e as grades, as consultas.                                                                                    | 3         |
-| 8    | Os smokes `farOrigin` completos (imagem, trajetória, travessia de bloco, profundidade).                                                                                          | 1–5       |
-| 9    | As vistas: o ponto de controle do desenho (R8) contra o código; a `Vista`, a instanciação, os recursos por vista, o atlas da sombra, a malha; o smoke `views`.                   | 6         |
-| 10   | O grafo exportado com as vistas.                                                                                                                                                  | 7         |
-| 11   | A documentação; a bateria completa de smokes; as medidas contra as da fase 1; os portões.                                                                                         | —         |
+| Fase | O que entrega                                                                                                                                                            | Histórias |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| 1    | A referência: a cópia da partida, as medidas de GPU, CPU e memória no bench; o esqueleto dos smokes `farOrigin` com os casos falhando hoje (o tremor e a briga medidos). | —         |
+| 2    | A profundidade invertida e o longe infinito, em todos os alvos e leitores; os smokes do desenho, do recorte, do céu e da névoa perto da origem.                          | 2         |
+| 3    | A base: o bloco nos schemas e a divisão no empacotamento; as funções WGSL; a diferença exata medida contra 64 bits no adaptador (R4 revisto).                            | 1         |
+| 4    | A composição relativa: `TransformFlow`, a câmera, o deslocamento, as luzes, e os leitores do desenho, da reconstrução e dos vetores de movimento.                        | 1, 4      |
+| 5    | Os leitores restantes: raios, refração, partículas, névoa, sombra de área, pós.                                                                                          | 1         |
+| 6    | O que depende da coordenada absoluta: o céu, as nuvens, o ruído dos materiais, a luz rebatida e o cache, as páginas da sombra, o viés dos raios.                         | 5         |
+| 7    | A simulação: o bloco por corpo rígido, a âncora por domínio, o hash e as grades, as consultas.                                                                           | 3         |
+| 8    | Os smokes `farOrigin` completos (imagem, trajetória, travessia de bloco, profundidade).                                                                                  | 1–5       |
+| 9    | As vistas: o ponto de controle do desenho (R8) contra o código; a `Vista`, a instanciação, os recursos por vista, o atlas da sombra, a malha; o smoke `views`.           | 6         |
+| 10   | O grafo exportado com as vistas.                                                                                                                                         | 7         |
+| 11   | A documentação; a bateria completa de smokes; as medidas contra as da fase 1; os portões.                                                                                | —         |
 
 A fase 2 não depende da 3. A 4 depende da 3; as 5, 6 e 7 dependem da 4 e não umas das outras; a 8 fecha as histórias
 de 1 a 5; a 9 depende da 4; a 10 da 9; a 11 fecha.
 
 ## Complexity Tracking
 
-| Ponto                                           | Por que é preciso                                                                                     | Alternativa mais simples recusada porque                                                       |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Âncoras de bloco perto da câmera (R4 revisto)   | A sombra gira a posição; as páginas e as células da luz rebatida precisam de números pequenos         | Na CPU é trabalho por quadro (proibido); a dupla precisão emulada depende da ordem das contas, que o compilador não garante |
-| Instanciação por vista dos 28 estágios (R8)     | Cada vista tem estado entre quadros próprio                                                           | Recursos únicos misturam os históricos das vistas                                              |
+| Ponto                                         | Por que é preciso                                                                             | Alternativa mais simples recusada porque                                                                                    |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Âncoras de bloco perto da câmera (R4 revisto) | A sombra gira a posição; as páginas e as células da luz rebatida precisam de números pequenos | Na CPU é trabalho por quadro (proibido); a dupla precisão emulada depende da ordem das contas, que o compilador não garante |
+| Instanciação por vista dos 28 estágios (R8)   | Cada vista tem estado entre quadros próprio                                                   | Recursos únicos misturam os históricos das vistas                                                                           |

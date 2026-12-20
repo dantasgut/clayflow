@@ -18,23 +18,23 @@ Uma por cena; exige um `Sky` (o planeta, o sol, as tabelas). Sem ela, nada das n
 | `shapeScale`      | m por período do volume de forma                         | 12000                           | > 0                                  |
 | `detailScale`     | m por período do volume de detalhe                       | 1800                            | > 0                                  |
 
-| `weather`         | `CloudWeatherValues` (R19)                               | — (sem o tempo)                 | ver a tabela do tempo                |
+| `weather` | `CloudWeatherValues` (R19) | — (sem o tempo) | ver a tabela do tempo |
 
 **O tempo** (`weather`, R19; com ele, `coverage` é um número — o tempo bom —, `type` e `top` são os do tempo bom e a
 casca vai da base à tropopausa):
 
-| Campo        | Tipo                                                     | Padrão          | Validação                         |
-| ------------ | -------------------------------------------------------- | --------------- | --------------------------------- |
-| `pressure`   | `CloudPressureFunction` (grafo/WGSL do `cloud_pressure`) | o padrão        | — (só na criação)                 |
-| `latitude`   | graus                                                    | 45              | [−90, 90]                         |
-| `scale`      | m (lado das células do padrão; o estêncil é `scale/64`)  | 1 500 000       | > 0                               |
-| `amplitude`  | Pa (as baixas do padrão a 45°)                           | 1200            | ≥ 0                               |
-| `lifetime`   | s (vida de um sistema do padrão)                         | 172 800         | > 0                               |
-| `friction`   | 1/s (atrito linear da camada limite)                     | 6·10⁻⁵          | > 0                               |
-| `formation`  | s (tempo de formação das nuvens)                         | 1200            | > 0                               |
-| `tropopause` | m acima do chão (o topo da casca)                        | 11 000          | > `top`                           |
-| `seed`       | inteiro (o padrão)                                       | 0               | [0, 2³²)                          |
-| `shear`      | × o vento da camada (o vento da alta troposfera: a bigorna) | 2,5          | ≥ 0                               |
+| Campo        | Tipo                                                        | Padrão    | Validação         |
+| ------------ | ----------------------------------------------------------- | --------- | ----------------- |
+| `pressure`   | `CloudPressureFunction` (grafo/WGSL do `cloud_pressure`)    | o padrão  | — (só na criação) |
+| `latitude`   | graus                                                       | 45        | [−90, 90]         |
+| `scale`      | m (lado das células do padrão; o estêncil é `scale/64`)     | 1 500 000 | > 0               |
+| `amplitude`  | Pa (as baixas do padrão a 45°)                              | 1200      | ≥ 0               |
+| `lifetime`   | s (vida de um sistema do padrão)                            | 172 800   | > 0               |
+| `friction`   | 1/s (atrito linear da camada limite)                        | 6·10⁻⁵    | > 0               |
+| `formation`  | s (tempo de formação das nuvens)                            | 1200      | > 0               |
+| `tropopause` | m acima do chão (o topo da casca)                           | 11 000    | > `top`           |
+| `seed`       | inteiro (o padrão)                                          | 0         | [0, 2³²)          |
+| `shear`      | × o vento da camada (o vento da alta troposfera: a bigorna) | 2,5       | ≥ 0               |
 
 Com o tempo, a cobertura por função é `RangeError` (o tempo dita a cobertura). `layer.weather = {…}` (parcial) liga ou
 ajusta no quadro seguinte; `undefined` desliga.
@@ -49,19 +49,19 @@ altas, vida), `weatherMap` (topo do tempo bom como fração da casca — 1 sem o
 
 **Descritores** (todos `allocation: 'onDemand'`):
 
-| Id           | Papel      | Formato / tamanho                    | Série 037                                 |
-| ------------ | ---------- | ------------------------------------ | ----------------------------------------- |
-| `shape`      | textura 3D | `rgba8unorm` 128³                    | não (refeita só com a revisão)            |
-| `detail`     | textura 3D | `rgba8unorm` 32³                     | não                                       |
-| `coverage`   | textura 2D | `rgba8unorm` 512²–1024² (R: cobertura, G: tipo, B: densidade, A: topo local, R19) | não (inteiro a cada quadro) |
-| `ambient`    | textura 2D | `rgba16float` 2 × 1                  | não (refeita a cada quadro)               |
-| `shadow`     | textura 2D | `rgba16float` 512² (perfil)          | sim (`depth: 2`, `filtered`)              |
-| `march`      | textura 2D | `rgba16float` ¼ da tela              | sim (`depth: 2`, `filtered`)              |
-| `marchDepth` | textura 2D | `r32float` ¼ da tela                 | sim (`depth: 2`)                          |
-| `view`       | textura 2D | `rgba16float` tela cheia (aumentado) | não                                       |
-| `panorama`   | textura 2D | `rgba16float` 256 × 128 (perfil)     | sim (`depth: 2`, `filtered`)              |
-| `weather`    | textura 2D | `rgba32float` 128² (R19)             | sim (`depth: 2`; o estado do tempo)       |
-| `weatherWind`| textura 2D | `rgba16float` 128² (R19)             | não (o vento, a subida, a frente)         |
+| Id            | Papel      | Formato / tamanho                                                                 | Série 037                           |
+| ------------- | ---------- | --------------------------------------------------------------------------------- | ----------------------------------- |
+| `shape`       | textura 3D | `rgba8unorm` 128³                                                                 | não (refeita só com a revisão)      |
+| `detail`      | textura 3D | `rgba8unorm` 32³                                                                  | não                                 |
+| `coverage`    | textura 2D | `rgba8unorm` 512²–1024² (R: cobertura, G: tipo, B: densidade, A: topo local, R19) | não (inteiro a cada quadro)         |
+| `ambient`     | textura 2D | `rgba16float` 2 × 1                                                               | não (refeita a cada quadro)         |
+| `shadow`      | textura 2D | `rgba16float` 512² (perfil)                                                       | sim (`depth: 2`, `filtered`)        |
+| `march`       | textura 2D | `rgba16float` ¼ da tela                                                           | sim (`depth: 2`, `filtered`)        |
+| `marchDepth`  | textura 2D | `r32float` ¼ da tela                                                              | sim (`depth: 2`)                    |
+| `view`        | textura 2D | `rgba16float` tela cheia (aumentado)                                              | não                                 |
+| `panorama`    | textura 2D | `rgba16float` 256 × 128 (perfil)                                                  | sim (`depth: 2`, `filtered`)        |
+| `weather`     | textura 2D | `rgba32float` 128² (R19)                                                          | sim (`depth: 2`; o estado do tempo) |
+| `weatherWind` | textura 2D | `rgba16float` 128² (R19)                                                          | não (o vento, a subida, a frente)   |
 
 **Estados**: `Uninitialized` → `Ready` quando os volumes estão completos (prontidão da 034: a cena não é dada como
 pronta antes). Mudar `shape` ou `shapeScale`/`detailScale` sobe a revisão: os volumes são refeitos por fatias e,
