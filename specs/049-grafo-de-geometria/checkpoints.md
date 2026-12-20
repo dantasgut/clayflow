@@ -390,3 +390,11 @@ Cem mil e quatrocentas e oitenta e nove cópias de três peças (uma grade de 31
 GPU no desenho (`ForwardFlow*`, mediana de 60 quadros): grafo 2,101 ms; as mesmas instâncias postas à mão pela CPU nas
 faixas 2,104 ms (razão 0,999); cem mil entidades iguais 2,024 ms (razão 1,038). Limite 1,1. Nenhuma malha por cópia:
 cada peça tem a malha de uma caixa. T001 respondida (M2–M4 em `research.md`), T036, T041, T042 conferidos.
+
+## 2026-12-20 — Ponto de controle final (T065)
+
+Todas as tarefas da 049 fechadas (T001–T064). Portões do servidor, conferidos localmente: `lint` (0 erros), `format:check`,
+`check:circular`, `check:dead` (saída 0), `tsc --noEmit`, `test:coverage` (3 147 testes; 90,1 % das instruções),
+`doc:coverage` (0 erros), `build:lib`. Medidas em `baseline.md`. A cena `terreno-grafo` está no catálogo do app
+(`claflow-web`, ramo `feature/049-cena-grafo-de-geometria`). Ficam os três limites listados em `baseline.md` e em
+`specs/PENDENCIAS.md` — o primeiro (atributos por vértice nos acertos dos raios) pede decisão de arquitetura.
