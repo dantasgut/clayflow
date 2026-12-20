@@ -400,6 +400,12 @@ export interface GraphCapacityExceededPayload {
     }[];
 }
 
+/** Payload de `graphQueryUnavailable` (spec 049). */
+export interface GraphQueryUnavailablePayload {
+    readonly entityId: EntityId;
+    readonly message: string;
+}
+
 /** Payload de `graphCycle` (spec 049, FR-023): as entidades do ciclo, na ordem em que uma consulta a seguinte. */
 export interface GraphCyclePayload {
     readonly entities: readonly EntityId[];
@@ -638,6 +644,11 @@ export interface EventMap {
      * nenhum pode vir primeiro. Os grafos do ciclo não rodam até o ciclo se desfazer.
      */
     graphCycle: GraphCyclePayload;
+    /**
+     * Um grafo de geometria tem uma regra que consulta outra geometria e a cena não tem a estrutura de raios (`RayScene`)
+     * que a consulta lê (spec 049): a regra não acha nada até a estrutura entrar na cena.
+     */
+    graphQueryUnavailable: GraphQueryUnavailablePayload;
     /** A C2 emite uma vez por quadro medido, quando a leitura de tempo de GPU dele chega (spec 034). */
     gpuFrameTimed: GpuFrameTimedPayload;
     /** O `VirtualTextureFlow` pede à fonte de uma imagem virtual os texels de um retângulo (spec 034, T060c). */

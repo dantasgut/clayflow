@@ -7,13 +7,16 @@ import type { Resource } from '../../../scene/contracts/Resource';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { positionBlock, xformAffine } from '../../gpu/shaders/math';
 import { worldsResource } from '../../scene/resources';
-import { rayReferences, rayScene } from '../../raytrace/shaders';
+import { rayReferencePoint, rayScene } from '../../raytrace/shaders';
 
 // Nós de regra que leem outra geometria (spec 049, US6, FR-021): lançar um raio contra ela e achar o ponto mais perto
 // dela. A geometria é a da entidade que tem o Resource dado — as instâncias dela na estrutura de raios da cena (a mesma
 // da luz, da sombra e dos reflexos: nenhuma estrutura a mais) — e as contas valem no espaço local do grafo que pergunta:
 // a origem e a direção entram no espaço do dono do grafo e voltam nele. A estrutura é a do quadro anterior (o grafo roda
 // antes de ela ser refeita): o que o outro grafo escreveu neste quadro chega no seguinte.
+
+/** A marca dos nós que consultam a estrutura de raios: o referencial dela é o da câmera ativa, ou o da origem sem câmera. */
+export const SCENE_REFERENCE_TAG = 'scene:rayReference';
 
 /** O que o motor preenche num parâmetro do nó de consulta (o grafo não o conhece: depende das entidades). */
 export type QueryRuntime = 'first' | 'count' | 'owner' | 'attributes';
@@ -153,7 +156,7 @@ const codeOf = (
         source: sourceOf(channels),
         requires: [
             rayScene,
-            rayReferences.camera,
+            rayReferencePoint.ready,
             worldsResource,
             xformAffine,
             positionBlock,
@@ -192,6 +195,7 @@ function nodeFor(
                 channels,
             ),
             subject: target,
+            tags: [SCENE_REFERENCE_TAG],
             runtime: {
                 first: 'first',
                 count: 'count',

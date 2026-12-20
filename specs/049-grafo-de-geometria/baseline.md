@@ -30,6 +30,4 @@ Medidas em 2026-12-20 no ramo `feature/049-grafo-de-geometria`, Apple M4 Max, Ch
 ## Limites conhecidos (vão para a lista de pendências do pedido)
 
 1. (Resolvido) Os atributos por vértice chegam ao material nos acertos dos raios: o registro da onda passou a 128 B e o acerto lê o pool (caso `espelhoAtributo`: vermelho médio 198,9 no espelho, 198,8 na vista direta). Exceção: o kernel do acerto dos fótons das cáusticas já usa os dez buffers de storage do adaptador e lê zeros.
-2. A consulta de uma regra a outra geometria lê a estrutura de raios do quadro anterior (decisão de ordem do quadro
-   registrada em `checkpoints.md`): o consultado chega ao consulente um quadro depois.
-3. A consulta precisa de um `RayScene` na cena e de uma câmera ativa.
+2. A consulta de uma regra a outra geometria lê a estrutura de raios como o quadro anterior a deixou: o consultado chega ao consulente um quadro depois (e o consulente roda de novo sozinho quando o consultado grava). É uma propriedade do desenho, não uma falta: uma estrutura do mesmo quadro exigiria partir o grafo em dois estágios que escrevem o mesmo dado em volta da construção da estrutura. Sem câmera na cena a consulta usa o referencial da origem, como a estrutura de raios; sem `RayScene` o motor avisa (`graphQueryUnavailable`).

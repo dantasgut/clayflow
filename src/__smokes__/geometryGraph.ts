@@ -83,7 +83,7 @@ let eyeOf: Transform;
 async function createApp(
     shadow = false,
     profiling = false,
-    view?: { eye: [number, number, number]; target: [number, number, number] },
+    view?: { eye: [number, number, number]; target: [number, number, number] } | null,
 ): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
@@ -105,7 +105,8 @@ async function createApp(
             [0, 1, 0],
         ),
     });
-    app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.05, far: 50 }).add(eyeOf));
+    if (view !== null)
+        app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.05, far: 50 }).add(eyeOf));
     app.world.insert(
         new DirectionalLight({
             direction: [-0.3, -1, -0.4, 0],
@@ -2368,12 +2369,16 @@ async function caseImage(): Promise<void> {
     check(worst <= 1e-3, `imagem: confere com a leitura direta da referência (erro ${worst})`);
 }
 
-async function queryScene(eye: [number, number, number]): Promise<void> {
-    log(`  câmera em ${eye.join(', ')}`);
+async function queryScene(eye: [number, number, number] | null): Promise<void> {
+    log(eye === null ? '  sem câmera' : `  câmera em ${eye.join(', ')}`);
     // US6: pontos soltos no ar são levados à superfície de outra malha — uma grade ondulada de outro grafo — pela
     // vertical (`query.raycast` para baixo); e a distância de cada ponto de uma grade a essa malha (`query.nearest`).
     const N = 12;
-    const app = await createApp(false, false, { eye, target: [eye[0], 0, eye[2] - 3] });
+    const app = await createApp(
+        false,
+        false,
+        eye === null ? null : { eye, target: [eye[0], 0, eye[2] - 3] },
+    );
     app.world.insert(new RayScene());
     // A malha consultada: uma grade ondulada num grafo (o chão), a y = 0,3 · x.
     const floorGraph = new NodeGraph({
@@ -2799,6 +2804,51 @@ async function queryAttributesCase(): Promise<void> {
     app.dispose();
 }
 
+/** Sem `RayScene` a consulta não acha nada, e o motor avisa. */
+async function queryWithoutScene(): Promise<void> {
+    const app = await createApp();
+    const warnings: string[] = [];
+    app.events.on('graphQueryUnavailable', (e) => warnings.push(e.message));
+    const target = new GraphGeometry({ vertexCapacity: 16, indexCapacity: 18 });
+    app.world.insert(
+        new SetGraph({
+            graph: new NodeGraph({
+                nodes: {
+                    g: nodes.set.grid.with({ resolution: [4, 4], size: [1, 1] }),
+                    zero: nodes.math.value.with({ value: 0 }),
+                    at: nodes.math.combine3,
+                    near: nodes.query.nearest(target),
+                    d: nodes.set.displace.with({ scale: 1 }),
+                    out: nodes.set.meshOutput,
+                },
+                links: [
+                    ['zero.value', 'at.x'],
+                    ['zero.value', 'at.y'],
+                    ['zero.value', 'at.z'],
+                    ['at.value', 'near.point'],
+                    ['g.mesh', 'd.mesh'],
+                    ['near.distance', 'd.height'],
+                    ['d.mesh', 'out.mesh'],
+                ],
+            }),
+        })
+            .add(new GraphGeometry({ vertexCapacity: 16, indexCapacity: 18 }))
+            .add(new StandardMaterial())
+            .add(new Transform()),
+    );
+    // O motor não fica pronto sem a estrutura (a regra espera `ray_bvh`): só passam quadros, e o aviso sai.
+    for (let k = 0; k < 10; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 20));
+    }
+    log(`  sem RayScene: ${warnings.length} aviso(s): ${warnings[0] ?? '—'}`);
+    check(
+        warnings.length === 1,
+        `consulta: sem RayScene o motor avisa uma vez (${warnings.length})`,
+    );
+    app.dispose();
+}
+
 /** Dois grafos que se consultam em ciclo: recusados com o aviso, sem rodar. */
 async function queryCycle(): Promise<void> {
     const app = await createApp();
@@ -2852,9 +2902,12 @@ async function caseQuery(): Promise<void> {
         [-2000, 4, 700],
     ] as [number, number, number][])
         await queryScene(eye);
+    // Numa cena sem câmera a estrutura de raios é feita no referencial da origem, e a consulta a acompanha.
+    await queryScene(null);
     await queryNearest();
     await queryAttributesCase();
     await queryCycle();
+    await queryWithoutScene();
 }
 
 async function caseCost(): Promise<void> {

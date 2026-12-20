@@ -9,7 +9,10 @@ import type {
 import type { Resource } from '../contracts/Resource';
 import type { ResourceDirectory } from '../contracts/ResourceDirectory';
 import type { GPUDescriptor } from '../descriptors/GPUDescriptor';
+import type { Schema } from '../descriptors/Schema';
 import { StructSchema } from '../descriptors/StructSchema';
+import { bindPoints, type BindablePoint } from '../shaders/bindPoints';
+import type { WgslModule } from '../shaders/WgslModule';
 import { Flow } from '../flows/Flow';
 import { FlowWork, type WorkContext, type WorkPart } from '../flows/FlowWork';
 import type { BoundFlow, TransitionContext } from '../flows/FlowBinding';
@@ -20,6 +23,7 @@ import {
     type EntitiesSlot,
     type PoolsSlot,
     type ResourceType,
+    type SingletonSlot,
     type SlotMap,
     type WorkSlot,
 } from '../flows/slots';
@@ -70,6 +74,19 @@ export interface GraphFlowOptions {
         readonly owner: { readonly type: ResourceType; readonly descId: string };
         readonly records: string;
     };
+    /**
+     * O referencial da estrutura de raios para os nós que a consultam (spec 049): a marca dos nós, o ponto do referencial
+     * (o pronto é o da câmera ativa), o módulo do referencial sem câmera e o schema da câmera. Sem câmera na cena, os
+     * grafos com a marca usam o referencial da origem, como a estrutura de raios.
+     */
+    readonly reference?: {
+        readonly tag: string;
+        readonly point: BindablePoint;
+        readonly origin: WgslModule;
+        readonly camera: Schema;
+        /** O schema da estrutura de raios que a consulta lê (sem ela na cena, o aviso `graphQueryUnavailable`). */
+        readonly scene: Schema;
+    };
     readonly refreshOn?: readonly {
         readonly event: 'virtualTextureResident';
         readonly tag: string;
@@ -84,6 +101,8 @@ export interface GraphFlowSlots extends SlotMap {
     readonly work: WorkSlot<GraphWork>;
     /** Os pools dos descritores do alvo escritos pelo grafo (os que existirem). */
     readonly pools: PoolsSlot;
+    /** A câmera ativa, se há (o referencial da estrutura de raios). */
+    readonly camera?: SingletonSlot<true>;
 }
 
 /** Resource de trabalho do `GraphFlow` (spec 039). */
@@ -214,6 +233,10 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private sequence: readonly EntityId[] = [];
     private blocked = new Set<EntityId>();
     private cycleKey = '';
+    private readonly reference: GraphFlowOptions['reference'];
+    private hasCamera = true;
+    /** Os grafos já avisados de que a cena não tem a estrutura de raios. */
+    private readonly warnedScene = new Set<EntityId>();
 
     constructor(ctx: FlowContext, options: GraphFlowOptions = {}) {
         super();
@@ -223,6 +246,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         this.target = options.target;
         this.rangeOptions = options.ranges ?? [];
         this.uses = options.uses ?? [];
+        this.reference = options.reference;
         this.environment = {
             world: ctx.world,
             resources: ctx.resources,
@@ -248,6 +272,9 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     : {}),
             }),
             work: slot.work(() => work),
+            ...(options.reference === undefined
+                ? {}
+                : { camera: slot.singleton(options.reference.camera, { optional: true }) }),
             // As faixas de instâncias das peças (outras entidades): o grafo escreve nelas — a posse da GPU.
             ...Object.fromEntries(
                 (options.ranges ?? []).map((x, k) => [
@@ -270,6 +297,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.bound = c.bound.slots.pools;
+                        this.hasCamera =
+                            c.bound.slots.camera !== undefined || this.reference === undefined;
                         this.track(
                             c.bound.slots.graphs.entries.map((e) => e.entityId),
                             [],
@@ -390,6 +419,26 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     /** Enquanto algum grafo espera a geometria que consulta, volta a tentar depois de `RETRY_FRAMES` quadros. */
     private armRetry(c: Ctx): void {
         if ([...this.running.values()].some((r) => r.waiting)) c.timer(RETRY_FRAMES);
+    }
+
+    /** A consulta lê a estrutura de raios: sem ela na cena, avisa (uma vez por grafo) em vez de não achar nada calada. */
+    private warnWithoutScene(id: EntityId): void {
+        const scene = this.reference?.scene;
+        if (scene === undefined || this.environment.world.queryBySchema(scene).length > 0) return;
+        if (this.warnedScene.has(id)) return;
+        this.warnedScene.add(id);
+        this.events.emit('graphQueryUnavailable', {
+            entityId: id,
+            message: `O grafo da entidade ${id} consulta outra geometria, e a cena não tem a estrutura de raios (RayScene) que a consulta lê: insira um RayScene.`,
+        });
+    }
+
+    /** O módulo da regra com o referencial da estrutura de raios certo: sem câmera, o da origem (spec 049). */
+    private referenceOf(module: WgslModule, r: Running): WgslModule {
+        const reference = this.reference;
+        if (reference === undefined || this.hasCamera || !r.plan.tags.has(reference.tag))
+            return module;
+        return bindPoints(module, new Map([[reference.point, reference.origin]]));
     }
 
     /** Os parâmetros de execução de novo (a geometria consultada pode ter entrado) e a ordem dos grafos. */
@@ -525,6 +574,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     /** Refaz os grafos cujo alvo tem descritor em pool, com o pool como está ligado agora. */
     private rebindPools(ctx: Ctx): void {
         this.bound = ctx.bound.slots.pools;
+        this.hasCamera = ctx.bound.slots.camera !== undefined || this.reference === undefined;
         const pooled = Object.keys(this.targetPools);
         if (pooled.length === 0 && this.rangeOptions.length === 0) return;
         for (const [id, r] of this.running) {
@@ -641,7 +691,10 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             node.definition.create(this.nodeContext(r, node.id, disc, missing)),
         );
         for (const instance of r.instances) instance.update();
-        if (r.queries.length > 0) r.settling = SETTLE_FRAMES;
+        if (r.queries.length > 0) {
+            r.settling = SETTLE_FRAMES;
+            this.warnWithoutScene(id);
+        }
         if (missing.length > 0 && this.target !== undefined)
             this.events.emit('graphTargetMissing', {
                 entityId: id,
@@ -680,7 +733,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 const p = node.points.get(port);
                 if (p === undefined) return undefined;
                 return {
-                    module: p.module,
+                    module: this.referenceOf(p.module, r),
                     resource: p.resource,
                     params: r.points.get(`${nodeId}.${port}`)!,
                 };

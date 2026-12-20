@@ -11,6 +11,8 @@ import { RefractionDenoiseFlow } from './RefractionDenoiseFlow';
 import { RefractionMotionFlow } from './RefractionMotionFlow';
 import { RayScene } from '../../elements/raytrace/RayScene';
 import { RayBvhSchema, RayGeometrySchema } from '../../elements/raytrace/schemas';
+import { rayReferencePoint, rayReferences } from '../../elements/raytrace/shaders';
+import { SCENE_REFERENCE_TAG } from '../../elements/nodes/set/query';
 import { renderableRecord } from '../../elements/scene/Renderable';
 import { MaterialFunction } from '../../elements/extension/MaterialFunction';
 import { LOBES, TRANSMISSIVE_LOBES } from '../../elements/material/pbr/lobes';
@@ -585,6 +587,13 @@ function createPresentationDefaults(flows: FlowRegistry): {
                 query: {
                     owner: { type: Transform, descId: 'world' },
                     records: renderableRecord.schema.name,
+                },
+                reference: {
+                    tag: SCENE_REFERENCE_TAG,
+                    point: rayReferencePoint,
+                    origin: rayReferences.origin,
+                    camera: Camera.schema,
+                    scene: RayScene.schema,
                 },
                 refreshOn: [{ event: 'virtualTextureResident', tag: VIRTUAL_IMAGE_TAG }],
                 uses: [

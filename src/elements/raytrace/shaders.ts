@@ -287,6 +287,16 @@ export const rayReferences = Object.freeze({
     origin: rayOriginReference,
 });
 
+/**
+ * O ponto do referencial da estrutura de raios para quem a consulta de fora do `RaySceneFlow` (spec 049): o pronto é o da
+ * câmera ativa; numa cena sem câmera a estrutura é feita no referencial da origem, e quem consulta troca o ponto por
+ * `rayReferences.origin`.
+ */
+export const rayReferencePoint: BindablePoint = Object.freeze({
+    name: 'ray_reference',
+    ready: rayCameraReference,
+});
+
 /** As instâncias da hierarquia de cima, com a câmera ativa (`camera`) ou sem câmera (`origin`). */
 export const rayInstances = Object.freeze({
     camera: rayInstancesWith(rayCameraReference),
