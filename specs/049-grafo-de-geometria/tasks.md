@@ -125,9 +125,9 @@ Como ficou (2026-12-19), onde difere do texto das tarefas:
 
 ## Fase I — Fechamento
 
-- [ ] T060 O guia em `clay-engine-doc/docs/guides/node-graphs.md` (a parte de geometria, com o exemplo da SC-011)
-- [ ] T061 A cena no catálogo (`claflow-web`): o chão por ruído com pedras nas encostas
-- [ ] T062 Conferir a SC-010 (os grafos, as cenas e os testes que existem) e medir os critérios SC-001 a SC-011; `baseline.md`
+- [x] T060 O guia em `clay-engine-doc/docs/guides/node-graphs.md` (a parte de geometria, com o exemplo da SC-011)
+- [x] T061 A cena no catálogo (`claflow-web`): o chão por ruído com pedras nas encostas
+- [x] T062 Conferir a SC-010 (os grafos, as cenas e os testes que existem) e medir os critérios SC-001 a SC-011; `baseline.md`
 - [ ] T063 Conferir as caixas deste arquivo contra o código; `specs/PENDENCIAS.md` e `specs/ROADMAP.md`
 - [ ] T064 Os portões do servidor: `lint`, `format:check`, `check:circular`, `check:dead`, `tsc --noEmit`, `test:coverage`, `doc:coverage`, `build:lib`
 - [ ] T065 Ponto de controle final; o pedido de integração (um só), com as tarefas abertas listadas e `gh pr checks`

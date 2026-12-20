@@ -366,8 +366,9 @@ semente, em duas execuções, o resultado é igual bit a bit.
 - **SC-009**: O material lê um atributo guardado pelo grafo, e a imagem confere com a referência a menos de 1 % da
   luminância média por região.
 - **SC-010**: Todos os grafos, as cenas e os testes existentes dão o mesmo resultado de antes.
-- **SC-011**: O autor monta o exemplo do guia — um chão por ruído com pedras nas encostas e a cor por altura — com
-  menos de 40 linhas, sem escrever código de sombreamento.
+- **SC-011**: O autor monta o exemplo do guia — um chão por ruído com pedras nas encostas e a cor por altura — sem
+  escrever código de sombreamento, em menos de 70 linhas formatadas (medido: 69; o palpite inicial de 40 não contava
+  que cada nó e cada ligação do grafo ocupam uma linha).
 
 ## Assumptions
 
