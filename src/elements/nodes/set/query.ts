@@ -1,5 +1,4 @@
 import { defineNode, type NodeDefinition } from '../../../scene/graph/NodeDefinition';
-import { wgslResource } from '../../../scene/shaders/WgslResource';
 import type { AttributeChannel, AttributeChannels } from '../../geometry/AttributeChannels';
 import { vertexAttributesReadResource } from '../../material/renderResources';
 import { VALUE_TYPE } from './attributeShaders';

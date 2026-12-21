@@ -16,7 +16,7 @@ import {
 } from './ops/shaders';
 import type { AttributeLayout } from '../../../scene/graph/AttributeLayout';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource } from '../../../scene/shaders/WgslResource';
+
 import type { AttributeChannel, AttributeChannels } from '../../geometry/AttributeChannels';
 import { VertexAttributesSchema } from '../../geometry/VertexAttributesSchema';
 import { vertexAttributesWriteResource } from '../../material/renderResources';
