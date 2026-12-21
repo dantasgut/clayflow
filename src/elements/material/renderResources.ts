@@ -1,4 +1,4 @@
-import { poolArenaReader, type ArenaReader } from '../../scene/shaders/poolArena';
+import { poolArenaReader, poolArenaWriter, type ArenaReader } from '../../scene/shaders/poolArena';
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
@@ -47,13 +47,22 @@ export const surfaceDiffReadResource = wgslResource({
     provider: 'private',
 });
 
-/** Os atributos por vértice das geometrias de grafo (spec 049; o estágio liga o pool ou um substituto). */
-export const vertexAttributesReadResource = wgslResource({
+/**
+ * Os atributos por vértice das geometrias de grafo (spec 049): o pool mora na arena da GPU (o grafo o produz), lido pelos
+ * acessores como os outros pools — nenhum buffer a mais em quem o lê.
+ */
+export const vertexAttributesReadResource = poolArenaReader({
     name: 'vertex_attributes',
-    binding: { storage: 'read' },
-    type: { schema: VertexAttributesSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
+    pool: VertexAttributesSchema.name,
+    schema: VertexAttributesSchema,
+    arena: 'gpu',
+});
+
+/** Os atributos por vértice, em escrita (o grafo de geometria: saída de malha e de cópias). */
+export const vertexAttributesWriteResource = poolArenaWriter({
+    name: 'target_attributes',
+    pool: VertexAttributesSchema.name,
+    schema: VertexAttributesSchema,
 });
 
 // O pool do material lido pela arena de pools (T060i): `materials[i]` nos shaders; o pipeline com pool próprio no mesmo

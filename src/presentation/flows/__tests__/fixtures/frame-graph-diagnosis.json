@@ -393,6 +393,7 @@
     "FroxelFrameFlow → SkyAerialFlow: desc:Froxels.media",
     "GasFlow → FroxelFrameFlow: desc:FogVolume.grid",
     "GraphFlow → CameraFlow: pool:CameraMatrices",
+    "GraphFlow → CausticsFlow: pool:VertexAttributes",
     "GraphFlow → ForwardFlow: desc:VirtualTextures.requests",
     "GraphFlow → ForwardFlow: pool:VertexAttributes",
     "GraphFlow → LCPFlow[LCPSchema]: pool:Transform",

@@ -1395,10 +1395,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 Transform.worldSchema,
                 renderableRecord.schema,
                 StandardMaterial.schema,
-                // Os atributos por vértice que o material lê no acerto (spec 049).
-                VertexAttributesSchema,
             ])
                 this.resources.ensurePool(schema);
+            // Os atributos por vértice que o material lê no acerto (spec 049): produzidos pela GPU, na arena dela.
+            this.resources.ensurePool(VertexAttributesSchema, true);
             const kernel = (
                 name: string,
                 shader: WgslModule,

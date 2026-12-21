@@ -63,7 +63,6 @@ import {
     pointVerticesResource,
     pointPreviousVerticesResource,
     surfaceDiffReadResource,
-    vertexAttributesReadResource,
     wireEdgesResource,
     wireVerticesResource,
 } from '../../elements/material/renderResources';
@@ -163,7 +162,6 @@ export interface ForwardSlots extends SlotMap {
     /** Pool da geometria diferencial das superfícies (spec 010; opcional). */
     readonly diffs: PoolSlot<true>;
     /** Os atributos por vértice das geometrias de grafo (spec 049). */
-    readonly vertexAttributes: PoolSlot<true>;
     /** Cor dos `FrameTargets` (com pós) ou o canvas; profundidade dos `FrameTargets`. */
     readonly target: TargetSlot;
     /** Câmeras com `CameraFunction` (projeção de ponto da câmera ativa, spec 009). */
@@ -208,8 +206,6 @@ export interface ForwardSlots extends SlotMap {
 const FRAME_PARAMS = 'forward_frame_params';
 /** Id do substituto do pool `SurfaceDiff` no trabalho. */
 const DUMMY_DIFF = 'forward_surface_diff_dummy';
-/** Id do substituto do pool `VertexAttributes` no trabalho. */
-const DUMMY_ATTRIBUTES = 'forward_vertex_attributes_dummy';
 
 /**
  * Resource de trabalho do `ForwardFlow` (spec 039): `ForwardFrameParams` e o substituto do pool `SurfaceDiff` (nenhuma
@@ -230,12 +226,6 @@ class ForwardWork extends FlowWork {
                     upload: 'never',
                 },
                 { id: DUMMY_DIFF, role: 'storage-rw', schema: SurfaceDiffSchema, upload: 'never' },
-                {
-                    id: DUMMY_ATTRIBUTES,
-                    role: 'storage-rw',
-                    schema: VertexAttributesSchema,
-                    upload: 'never',
-                },
             ],
         });
     }
@@ -354,10 +344,6 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
             },
         }),
         diffs: slot.pool(SurfaceDiffSchema.name, { optional: true, access: 'read' }),
-        vertexAttributes: slot.pool(VertexAttributesSchema.name, {
-            optional: true,
-            access: 'read',
-        }),
         target: slot.target(
             output === 'scene'
                 ? { color: { schema: FrameTargets.schema, descId: 'color' }, depth, samples }
@@ -546,7 +532,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     private readonly work: ForwardWork;
     /** Pool `SurfaceDiff` ligado (o real ou o substituto). */
     private boundDiff: StorageBufferSpec | undefined;
-    private boundAttributes: StorageBufferSpec | undefined;
     /** Conteúdo escrito em `ForwardFrameParams` (comparado para escrever só quando muda). */
     private writtenFrame = '';
     /** Pipelines (por orientação) do shader de cada material, preparados quando o material aparece. */
@@ -953,6 +938,8 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         this.targetSize = ctx.targetSize;
         this.world = ctx.world;
         this.resources = ctx.resources;
+        // Os atributos por vértice das geometrias de grafo (spec 049): o pool, na arena da GPU, existe mesmo vazio.
+        ctx.resources.ensurePool(VertexAttributesSchema, true);
         this.preferAsync = options.preferAsync === true;
         this.depthPrepass = options.depthPrepass !== false;
         this.depthPrepassForced = options.depthPrepass;
@@ -2011,14 +1998,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         if (buffer !== this.boundDiff) {
             this.boundDiff = buffer;
             ctx.bind(new Map([[surfaceDiffReadResource, buffer]]));
-        }
-        // Os atributos por vértice das geometrias de grafo (spec 049), pelo mesmo caminho.
-        const attributes =
-            ctx.bound.slots.vertexAttributes?.buffer
-            ?? (this.resources.bufferOf(this.work, DUMMY_ATTRIBUTES) as StorageBufferSpec);
-        if (attributes !== this.boundAttributes) {
-            this.boundAttributes = attributes;
-            ctx.bind(new Map([[vertexAttributesReadResource, attributes]]));
         }
     }
 

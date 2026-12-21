@@ -5,13 +5,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { basis, bsdf, constants, hashAddress, random, sampling } from '../../gpu/shaders/math';
 import { closure, closureEval } from '../../material/pbr/shaders';
-import { bindPoints } from '../../../scene/shaders/bindPoints';
-import {
-    rayHit,
-    rayHitAttributesPoint,
-    rayHitNoAttributes,
-    rayScene,
-} from '../../raytrace/shaders';
+import { rayHit, rayScene } from '../../raytrace/shaders';
 import { rayWave } from '../../raytrace/wave/shaders';
 import {
     rayVolumeBeginReady,
@@ -152,7 +146,7 @@ export const causticsInstances = wgslModule({
 });
 
 /** Fótons das fontes pelos caminhos especulares até a primeira difusa (com a composição das funções `material`). */
-const causticsTraceBase = wgslModule({
+export const causticsTrace = wgslModule({
     name: 'caustics_trace',
     source: causticsTraceSource,
     requires: [
@@ -188,15 +182,6 @@ const causticsTraceBase = wgslModule({
         rayVolumeOccupiedReady,
     ],
 });
-
-/**
- * O traçado das cáusticas sem os atributos por vértice nos acertos (zeros): o kernel do acerto dos fótons já usa todos os
- * buffers de storage que o adaptador dá, e o pool dos atributos seria mais um (spec 049).
- */
-export const causticsTrace = bindPoints(
-    causticsTraceBase,
-    new Map([[rayHitAttributesPoint, rayHitNoAttributes]]),
-);
 
 /** Acúmulo das cáusticas no hash. */
 export const causticsResolve = wgslModule({

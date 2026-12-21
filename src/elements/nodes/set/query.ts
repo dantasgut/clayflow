@@ -1,7 +1,7 @@
 import { defineNode, type NodeDefinition } from '../../../scene/graph/NodeDefinition';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import type { AttributeChannel, AttributeChannels } from '../../geometry/AttributeChannels';
-import { VertexAttributesSchema } from '../../geometry/VertexAttributesSchema';
+import { vertexAttributesReadResource } from '../../material/renderResources';
 import { VALUE_TYPE } from './attributeShaders';
 import type { Resource } from '../../../scene/contracts/Resource';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
@@ -22,13 +22,7 @@ export const SCENE_REFERENCE_TAG = 'scene:rayReference';
 export type QueryRuntime = 'first' | 'count' | 'owner' | 'attributes';
 
 /** Os atributos por vértice da geometria consultada (o pool de todas as geometrias de grafo). */
-const queryAttributes = wgslResource({
-    name: 'query_attributes',
-    binding: { storage: 'read' },
-    type: { schema: VertexAttributesSchema, array: true },
-    frequency: 'stage',
-    provider: { pool: VertexAttributesSchema.name },
-});
+const queryAttributes = vertexAttributesReadResource;
 
 const BASE = /* wgsl */ `
 // A matriz do espaço local do grafo (o dono) para o referencial da estrutura de raios do quadro anterior: a câmera e a
@@ -75,9 +69,9 @@ fn graph_query_attributes(instance: u32, primitive: u32, bary: vec2f, first: u32
     let base = ray_blas_b(bw).x;
     let tri = ray_triangle_at(ray_scene_info.triangleFirst + (ray_blas_a(bw).y + primitive) * RAY_TRIANGLE_WORDS);
     let w = vec3f(1.0 - bary.x - bary.y, bary.x, bary.y);
-    let va = query_attributes[first + tri.x - base];
-    let vb = query_attributes[first + tri.y - base];
-    let vc = query_attributes[first + tri.z - base];
+    let va = vertex_attributes[first + tri.x - base];
+    let vb = vertex_attributes[first + tri.y - base];
+    let vc = vertex_attributes[first + tri.z - base];
     return QueryAttributes(va.a * w.x + vb.a * w.y + vc.a * w.z, va.b * w.x + vb.b * w.y + vc.b * w.z);
 }
 `;
