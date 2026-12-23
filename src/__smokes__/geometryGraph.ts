@@ -2865,7 +2865,8 @@ async function queryRounds(): Promise<void> {
             ],
         }),
     });
-    app.world.insert(aSet.add(aGeometry).add(new StandardMaterial()).add(new Transform()));
+    const aTransform = new Transform();
+    app.world.insert(aSet.add(aGeometry).add(new StandardMaterial()).add(aTransform));
     // B: uma grade levada a A pela vertical, com uma cópia em cada vértice.
     const bGeometry = geometry(9);
     const owner = new Transform();
@@ -2981,6 +2982,25 @@ async function queryRounds(): Promise<void> {
     aSet.values.d_scale = 0.5;
     app.step(1 / 60);
     await worst(0.5, 'no mesmo quadro em que o chão mudou');
+    // O chão sobe 0,2 pela transformação dele (nenhum grafo o regrava): quem o consulta roda de novo, no mesmo quadro.
+    let sequential = 0;
+    app.events.on('graphRoundsSequential', () => sequential++);
+    aTransform.data.position = [0, 0.2, 0, 1];
+    app.step(1 / 60);
+    const moved = await readBuffer(
+        app,
+        graphBuffer(app, b, 'd.mesh.vertices') as never,
+        'geometry_graph_rounds_moved',
+    );
+    let em = 0;
+    for (let k = 0; k < 81; k++)
+        em = Math.max(em, Math.abs(moved[k * 8 + 1]! - (0.5 * moved[k * 8]! + 0.2)));
+    log(`  chão movido pela transformação: B ${em.toExponential(2)}`);
+    check(
+        em < 1e-3,
+        `consulta: B acompanha o chão movido pela transformação, no mesmo quadro (${em.toExponential(2)})`,
+    );
+    check(sequential === 0, 'consulta: as rodadas foram intercaladas (nenhum aviso de sequência)');
     app.dispose();
 }
 

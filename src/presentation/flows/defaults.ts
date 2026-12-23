@@ -588,6 +588,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             records: renderableRecord.schema.name,
             produced: 'vertices',
             structure: 'bvh',
+            moves: { type: Transform, descId: 'transform', schema: Transform.schema },
         },
         reference: {
             tag: SCENE_REFERENCE_TAG,

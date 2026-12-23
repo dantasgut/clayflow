@@ -28,6 +28,11 @@ export interface QueryEnvironment {
               readonly scene: { readonly schema: Schema; readonly descId: string };
           }
         | undefined;
+    /**
+     * A transformação das entidades (o Resource e o descritor da intenção, em pool): o grafo que consulta roda de novo
+     * quando a do consultado ou a do dono dele muda — escrita pela CPU (`poolWritten`) ou de posse da GPU (um corpo).
+     */
+    readonly moves: { readonly type: ResourceType; readonly descId: string } | undefined;
     /** Os Resources de faixa de instâncias (uma entidade com cópias ocupa uma faixa de registros). */
     readonly ranges: readonly { readonly type: ResourceType; readonly descId: string }[];
 }
@@ -131,5 +136,47 @@ export function consultedChanged(subjects: readonly Resource[], env: QueryEnviro
                 && env.resources.isProduced(resource, changes.scene.descId)
             )
                 return true;
+    return false;
+}
+
+/** As entidades cuja transformação conta para o grafo de `entity`: a dele (o dono) e as dos objetos consultados. */
+function placed(subjects: readonly Resource[], entity: EntityId, world: World): EntityId[] {
+    return [entity, ...queriedEntities(subjects, world)];
+}
+
+/**
+ * A transformação do dono ou de um consultado é escrita pela GPU (um corpo da física a publica todo quadro)? O grafo que
+ * consulta roda então a cada quadro.
+ */
+export function movedByGpu(
+    subjects: readonly Resource[],
+    entity: EntityId,
+    env: QueryEnvironment,
+): boolean {
+    const moves = env.moves;
+    if (moves === undefined) return false;
+    for (const id of placed(subjects, entity, env.world))
+        for (const resource of env.world.resourcesOf(id))
+            if (
+                resource instanceof moves.type
+                && env.resources.hasGpuWriter(resource, moves.descId)
+            )
+                return true;
+    return false;
+}
+
+/** A CPU escreveu (as faixas `ranges` do pool `poolKey`) a transformação do dono ou de um consultado? */
+export function movedByCpu(
+    subjects: readonly Resource[],
+    entity: EntityId,
+    poolKey: string,
+    ranges: readonly (readonly [number, number])[],
+    env: QueryEnvironment,
+): boolean {
+    for (const id of placed(subjects, entity, env.world)) {
+        const slot = env.resources.poolSlotOf(poolKey, id);
+        if (slot === undefined) continue;
+        if (ranges.some(([first, count]) => slot >= first && slot < first + count)) return true;
+    }
     return false;
 }

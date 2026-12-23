@@ -649,6 +649,12 @@ export interface EventMap {
      * que a consulta lê (spec 049): a regra não acha nada até a estrutura entrar na cena.
      */
     graphQueryUnavailable: GraphQueryUnavailablePayload;
+    /**
+     * A ordem do quadro não deixou intercalar as rodadas da geometria (spec 049: um estágio de fora do grupo escreve,
+     * entre os membros, o que um deles lê): os grafos que consultam a cena rodam em sequência, e o que eles gravam só
+     * chega à estrutura de raios no quadro seguinte. Emitido uma vez.
+     */
+    graphRoundsSequential: { readonly message: string };
     /** A C2 emite uma vez por quadro medido, quando a leitura de tempo de GPU dele chega (spec 034). */
     gpuFrameTimed: GpuFrameTimedPayload;
     /** O `VirtualTextureFlow` pede à fonte de uma imagem virtual os texels de um retângulo (spec 034, T060c). */

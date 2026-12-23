@@ -33,6 +33,8 @@ import { GEOMETRY_ROUNDS } from './geometryRounds';
 import { orderGraphs, type GraphOrder } from './graphOrder';
 import {
     consultedChanged,
+    movedByCpu,
+    movedByGpu,
     queriedEntities,
     runtimeValue,
     subjectsOf,
@@ -90,6 +92,12 @@ export interface GraphFlowOptions {
         readonly produced: string;
         /** O descritor da estrutura que a consulta lê, anunciado quando ela é refeita. */
         readonly structure: string;
+        /** A transformação das entidades (o schema do pool da intenção e o Resource): mudou, o grafo que consulta roda. */
+        readonly moves: {
+            readonly type: ResourceType;
+            readonly descId: string;
+            readonly schema: Schema;
+        };
     };
     /**
      * O referencial da estrutura de raios para os nós que a consultam (spec 049): a marca dos nós, o ponto do referencial
@@ -178,6 +186,18 @@ function isCompiled(r: Running): boolean {
     return r.tracked.every((t) => t.ready());
 }
 
+/** Os grafos cujo dono ou consultado teve a transformação escrita pela CPU rodam de novo (spec 049). */
+function markMoved(
+    running: ReadonlyMap<EntityId, Running>,
+    poolKey: string,
+    ranges: readonly (readonly [number, number])[],
+    env: QueryEnvironment,
+): void {
+    for (const r of running.values())
+        if (r.queries.length > 0 && movedByCpu(r.queries, r.entity, poolKey, ranges, env))
+            r.stale = true;
+}
+
 /** A ordem de execução dos grafos (o consultado antes) e os grafos de um ciclo (spec 049, FR-023). */
 function sequenceOf(
     running: ReadonlyMap<EntityId, Running>,
@@ -201,7 +221,7 @@ function sequenceOf(
 export class GraphFlow extends Flow<GraphFlowSlots, State> {
     readonly type: string = 'GraphFlow';
     readonly slots: GraphFlowSlots;
-    override readonly listens = [SetGraph.schema];
+    override readonly listens: Flow['listens'];
     override readonly uses: readonly FrameAccess[];
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<State, Ctx>;
@@ -255,11 +275,17 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             ),
         ];
         this.reference = options.reference;
+        // O estágio dos grafos que consultam a cena ouve também a transformação das entidades (o consultado que anda).
+        this.listens =
+            options.query === undefined || options.writesAfter === undefined
+                ? [SetGraph.schema]
+                : [SetGraph.schema, options.query.moves.schema];
         this.environment = {
             world: ctx.world,
             resources: ctx.resources,
             owner: options.query?.owner,
             records: options.query?.records,
+            moves: options.query?.moves,
             changes:
                 options.query === undefined || options.reference === undefined
                     ? undefined
@@ -343,7 +369,12 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 },
                 poolWritten: {
                     to: 'idle',
-                    run: (_e, c) => {
+                    run: (e, c) => {
+                        // A transformação de um consultado (ou do dono) escrita pela CPU: os grafos que o consultam rodam.
+                        if (e.type === 'poolWritten' && e.schema !== SetGraph.schema) {
+                            markMoved(this.running, e.poolKey, e.ranges, this.environment);
+                            return;
+                        }
                         this.refresh();
                         // Os grafos que passaram a ser deste estágio entram (os que já rodam ficam como estão).
                         this.track(
@@ -362,7 +393,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                             // O que o grafo consulta foi gravado neste quadro: ele roda de novo, depois (spec 049).
                             if (
                                 r.queries.length > 0
-                                && consultedChanged(r.queries, this.environment)
+                                && (consultedChanged(r.queries, this.environment)
+                                    || movedByGpu(r.queries, r.entity, this.environment))
                             )
                                 r.stale = true;
                             // Quem lê a geometria escrita (a estrutura de raios, spec 033) a refaz nos quadros em que
@@ -473,6 +505,11 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
      */
     protected belongs(graph: SetGraph): boolean {
         return graph.consults.length === 0;
+    }
+
+    /** Avisa que as rodadas não foram intercaladas (o estágio de consulta, fora do grupo). */
+    protected announce(message: string): void {
+        this.events.emit('graphRoundsSequential', { message });
     }
 
     /** Grava o grafo `r` se ele está desatualizado e com os programas compilados. */
@@ -907,6 +944,23 @@ export class GraphQueryFlow extends GraphFlow implements SubstepSolver {
 
     protected override belongs(graph: SetGraph): boolean {
         return graph.consults.length > 0;
+    }
+
+    private warnedSequential = false;
+
+    /**
+     * Fora do grupo (a ordem do quadro não deixou intercalar as rodadas): os grafos em sequência, com o aviso — o que
+     * eles gravam não chega à estrutura de raios neste quadro.
+     */
+    override dispatch(frame: Frame, bound: BoundFlow<GraphFlowSlots>): void {
+        if (!this.warnedSequential && this.running.size > 0) {
+            this.warnedSequential = true;
+            this.announce(
+                'As rodadas da geometria não puderam ser intercaladas na ordem do quadro: os grafos que consultam a cena '
+                    + 'rodam em sequência, e o que eles gravam chega à estrutura de raios no quadro seguinte.',
+            );
+        }
+        super.dispatch(frame, bound);
     }
 
     /**
