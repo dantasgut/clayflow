@@ -1,3 +1,4 @@
+import { consultedBy } from './queryRuntime';
 import { Entity } from '../contracts/Entity';
 import type { ExtensionParamType, ExtensionParamValue } from '../contracts/ExtensionParams';
 import { paramFields, paramValues } from '../contracts/ParamRecord';
@@ -54,6 +55,9 @@ export class SetGraph extends Entity<SetGraphData> implements Resource {
     #store: Record<string, number | number[]> = {};
     #values: Record<string, ExtensionParamValue>;
 
+    #consults: readonly Resource[] = [];
+    #consultsOf: NodeGraph | undefined;
+
     constructor(options: SetGraphOptions) {
         super();
         SetGraph.#validate(options.graph);
@@ -78,6 +82,18 @@ export class SetGraph extends Entity<SetGraphData> implements Resource {
     /** Valores por `nó_parâmetro` (leitura e escrita; escrever refaz o grafo no quadro seguinte). */
     get values(): Record<string, ExtensionParamValue> {
         return this.#values;
+    }
+
+    /**
+     * Os objetos da cena que as regras do grafo consultam (spec 049: a geometria lida por `query.raycast` e
+     * `query.nearest`). Um grafo que consulta roda depois de a estrutura de raios do quadro ter o que ele consulta.
+     */
+    get consults(): readonly Resource[] {
+        if (this.#consultsOf !== this.#graph) {
+            this.#consultsOf = this.#graph;
+            this.#consults = consultedBy(this.#graph);
+        }
+        return this.#consults;
     }
 
     /** Revisão da topologia (sobe a cada `setGraph`). */

@@ -4,6 +4,7 @@ import type { NodeGraph } from './NodeGraph';
 import type { World } from '../world/World';
 import type { EntityId } from '../world/EntityId';
 import type { ResourceType } from '../flows/slots';
+import type { Schema } from '../descriptors/Schema';
 
 // Os parâmetros de execução dos nós de regra que consultam outra geometria (spec 049, US6): onde está a geometria
 // consultada (a faixa de registros `Renderable` das instâncias dela) e qual é a matriz de mundo do dono do grafo. O autor
@@ -17,6 +18,16 @@ export interface QueryEnvironment {
     readonly owner: { readonly type: ResourceType; readonly descId: string } | undefined;
     /** A chave do pool dos registros de desenho (`Renderable`). */
     readonly records: string | undefined;
+    /**
+     * O que diz que a cena consultada mudou neste quadro (as marcas de produção, spec 031 R5): o descritor da geometria
+     * consultada que o produtor dela anuncia, e o schema e o descritor da estrutura que a consulta lê.
+     */
+    readonly changes:
+        | {
+              readonly subject: string;
+              readonly scene: { readonly schema: Schema; readonly descId: string };
+          }
+        | undefined;
     /** Os Resources de faixa de instâncias (uma entidade com cópias ocupa uma faixa de registros). */
     readonly ranges: readonly { readonly type: ResourceType; readonly descId: string }[];
 }
@@ -86,4 +97,39 @@ export function queriedEntities(subjects: readonly Resource[], world: World): En
         if (id !== undefined) out.push(id);
     }
     return out;
+}
+
+/**
+ * Os objetos da cena que as regras de um grafo de conjunto consultam (spec 049): os `subject` dos nós de ponto das regras
+ * ligadas às entradas de ponto dos nós de conjunto. Vazio: o grafo não lê nada fora dele.
+ */
+export function consultedBy(graph: NodeGraph): Resource[] {
+    const rules: NodeGraph[] = [];
+    for (const id of graph.setOrder())
+        for (const [port, type] of Object.entries(graph.node(id).set!.inputs)) {
+            if (!('kind' in type)) continue;
+            const rule = graph.pointGraphFor(`${id}.${port}`);
+            if (rule !== undefined) rules.push(rule);
+        }
+    return subjectsOf(rules);
+}
+
+/**
+ * A cena que o grafo consulta mudou neste quadro (spec 049)? Pelas marcas de produção: a geometria consultada foi gravada
+ * pelo produtor dela, ou a estrutura que a consulta lê foi refeita. O grafo que consulta roda de novo no mesmo quadro,
+ * depois delas.
+ */
+export function consultedChanged(subjects: readonly Resource[], env: QueryEnvironment): boolean {
+    const changes = env.changes;
+    if (changes === undefined) return false;
+    for (const subject of subjects)
+        if (env.resources.isProduced(subject, changes.subject)) return true;
+    for (const id of env.world.queryBySchema(changes.scene.schema))
+        for (const resource of env.world.resourcesOf(id))
+            if (
+                resource.getDescriptors().some((d) => d.id === changes.scene.descId)
+                && env.resources.isProduced(resource, changes.scene.descId)
+            )
+                return true;
+    return false;
 }

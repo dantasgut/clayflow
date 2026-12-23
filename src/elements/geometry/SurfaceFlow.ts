@@ -320,7 +320,12 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             diffs: slot.pool(SurfaceDiffSchema.name, { optional: true, access: 'write' }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true, access: 'read' }),
-            worlds: slot.pool(Transform.worldSchema.name, { optional: true, access: 'read' }),
+            // As matrizes de mundo como a composição do quadro as deixa (a rodada da geometria as refaz depois, spec 049).
+            worlds: slot.pool(Transform.worldSchema.name, {
+                optional: true,
+                access: 'read',
+                after: ['TransformFlow'],
+            }),
             work: slot.work(() => work),
             shadows: slot.pool(ShadowMap.matrixSchema.name, { optional: true, access: 'read' }),
             // O nome do slot é o do provedor das fatias nos shaders (`SURFACE_VIEW_LEVELS_SLOT`).

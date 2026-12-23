@@ -500,7 +500,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         // grafos de geometria que amostram uma imagem numa regra (spec 049).
         use.descriptor(VirtualTextures.schema, 'requests', {
             access: 'readWrite',
-            after: ['VirtualTextureFlow', 'GraphFlow'],
+            after: ['VirtualTextureFlow', 'GraphFlow', 'GraphQueryFlow'],
         }),
     ];
     readonly slots: ForwardSlots;

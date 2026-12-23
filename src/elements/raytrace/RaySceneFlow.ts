@@ -55,6 +55,8 @@ import { MaterialFunction } from '../extension/MaterialFunction';
 import { LOBES } from '../material/pbr/lobes';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
+import { GEOMETRY_ROUNDS } from '../../scene/graph/geometryRounds';
+import { SetGraph } from '../../scene/graph/SetGraph';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { Transform } from '../scene/Transform';
 import { Camera } from '../scene/Camera';
@@ -381,6 +383,51 @@ const POOLS = [RayGeometrySchema, RayBvhSchema] as const;
 const BOUNDS_WORDS = 8;
 
 /**
+ * O que as hierarquias das geometrias dos grafos que consultam a cena gravam na rodada delas (spec 049): as já
+ * construídas (as que estão no leiaute) são refeitas se o grafo delas gravou neste quadro — construção quando a contagem
+ * é só da GPU, reajuste senão. As ainda não construídas entram pelo preparo do quadro seguinte (o leiaute muda).
+ */
+function decideConsulting(
+    order: readonly {
+        readonly kind: number;
+        readonly users: ReadonlySet<EntityId>;
+        readonly built: boolean;
+        readonly indirect: boolean;
+        readonly geometry?: Geometry | undefined;
+        action: 'build' | 'refit' | 'none';
+    }[],
+    world: World,
+    resources: ResourceDirectory,
+): void {
+    for (const b of order) {
+        if (b.geometry === undefined || !b.built || !consultingBlas(b, world)) continue;
+        const produced = resources.isProduced(b.geometry, 'vertices');
+        b.action = produced ? (b.indirect ? 'build' : 'refit') : 'none';
+    }
+}
+
+/** Alguma hierarquia de baixo é construída neste quadro, ou a de cima é refeita? */
+function structureChanged(
+    order: readonly { readonly action: string; readonly built: boolean }[],
+    tlasStale: boolean,
+): boolean {
+    // Só o que muda o conteúdo sem a geometria consultada ter sido gravada: uma hierarquia construída pela primeira vez.
+    void tlasStale;
+    return order.some((b) => b.action === 'build' && !b.built);
+}
+
+/** Os estágios que produzem geometria antes da estrutura de raios (os `type`): o estado que ela lê. */
+const GEOMETRY_WRITERS = ['SurfaceFlow', 'SoftSurfaceFlow', 'DiffuseFlow', 'GraphFlow'] as const;
+
+/** A hierarquia de baixo é da geometria de um grafo que consulta a cena (spec 049: gravada depois, nas rodadas)? */
+function consultingBlas(b: { readonly users: ReadonlySet<EntityId> }, world: World): boolean {
+    for (const id of b.users)
+        for (const r of world.resourcesOf(id))
+            if (r instanceof SetGraph && r.consults.length > 0) return true;
+    return false;
+}
+
+/**
  * RaySceneFlow — constrói e mantém a estrutura de raios da cena na GPU (spec 033, R1). Por conteúdo de geometria, uma
  * hierarquia de baixo: os vértices e os triângulos copiados para os pools da `RayScene`, as caixas, os códigos de
  * Morton ordenados pela ordenação radix, a hierarquia LBVH e as caixas de baixo para cima. Geometria escrita na GPU
@@ -396,9 +443,11 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     readonly type = 'RaySceneFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
-        use.resource(Geometry, 'vertices'),
-        use.resource(Geometry, 'indices'),
-        use.resource(Geometry, 'indirect'),
+        // A geometria como os estágios que a produzem a deixam — antes de os grafos que consultam a cena (spec 049)
+        // escreverem a deles por cima: esses rodam depois da estrutura, e a rodada seguinte do grupo a refaz com eles.
+        use.resource(Geometry, 'vertices', { after: GEOMETRY_WRITERS }),
+        use.resource(Geometry, 'indices', { after: GEOMETRY_WRITERS }),
+        use.resource(Geometry, 'indirect', { after: GEOMETRY_WRITERS }),
         // As partículas dos corpos, como os solvers e o campo de fluido as deixam.
         use.pool(SPHSchema.name),
         use.pool(PBFSchema.name),
@@ -406,7 +455,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         use.pool(XPBDSoftSchema.name),
         use.pool(FEMSchema.name),
         use.pool(MPMSoftSchema.name),
-        use.pool(Transform.worldInverseSchema.name),
+        // As matrizes de mundo como a composição do quadro as deixa; a rodada da geometria as refaz depois (spec 049).
+        use.pool(Transform.worldSchema.name, { after: ['TransformFlow'] }),
+        use.pool(Transform.worldInverseSchema.name, { after: ['TransformFlow'] }),
     ];
     readonly slots: RaySceneSlots;
     protected readonly initialState = 'idle' as const;
@@ -551,7 +602,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.hasCamera = c.bound.slots.camera !== undefined;
-                        this.prepare(c.bound.slots.scene.resource as RayScene);
+                        this.round = 0;
+                        const scene = c.bound.slots.scene.resource as RayScene;
+                        this.prepare(scene);
+                        // Quem consulta a estrutura (os grafos de geometria, spec 049) sabe quando ela muda de conteúdo sem
+                        // que a geometria consultada tenha sido gravada: uma hierarquia construída, a de cima refeita.
+                        c.produced(scene, 'bvh', structureChanged(this.order, this.tlasStale));
                     },
                 },
                 // Gravada uma topologia nova (a hierarquia de cima, as esferas), a seguinte fica marcada para daqui a
@@ -580,23 +636,58 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
 
     /** Grava as hierarquias de baixo pendentes ou produzidas e a hierarquia de cima. */
     dispatch(frame: Frame, _bound: BoundFlow<RaySceneSlots>): void {
+        this.recordPart(frame, 'all');
+    }
+
+    /** O grupo de rodadas da geometria (spec 049): a estrutura é refeita entre as rodadas dos grafos que a consultam. */
+    readonly substepGroup = GEOMETRY_ROUNDS;
+
+    /**
+     * Uma rodada do grupo (spec 049, FR-023). A primeira grava a estrutura do quadro — sem as geometrias dos grafos que
+     * consultam a cena, que ainda não rodaram. Depois de cada nível desses grafos: a rodada ímpar grava as hierarquias
+     * das geometrias deles (a composição das matrizes das cópias vem na mesma rodada, depois), e a par seguinte, a
+     * hierarquia de cima com as matrizes já compostas. Com uma rodada só (nenhum grafo de consulta a gravar), tudo de
+     * uma vez.
+     */
+    recordCoupling(frame: Frame, _bound: BoundFlow, slots: number): void {
+        const round = this.round++;
+        if (slots === 1) this.recordPart(frame, 'all');
+        else if (round === 0) this.recordPart(frame, 'early');
+        else this.recordPart(frame, round % 2 === 1 ? 'lateBlas' : 'lateTlas');
+    }
+
+    /** A rodada do quadro (zerada no `framePrepare`). */
+    private round = 0;
+
+    /**
+     * Grava uma parte da estrutura: tudo (`all`); tudo menos as geometrias dos grafos que consultam a cena (`early`); só as
+     * hierarquias de baixo delas (`lateBlas`); ou só a hierarquia de cima, reajustada (`lateTlas`).
+     */
+    private recordPart(frame: Frame, part: 'all' | 'early' | 'lateBlas' | 'lateTlas'): void {
         const scratch = this.scratch;
         const shared = this.shared;
         if (scratch === undefined || shared === undefined || this.unsupported) return;
         frame.clear(scratch.bounds);
+        // As geometrias dos grafos que consultam a cena anunciam a gravação depois do preparo deste estágio (eles vêm
+        // depois na ordem): na rodada delas, o que gravar sai da marca de produção de agora.
+        if (part === 'lateBlas') decideConsulting(this.order, this.world, this.resources);
         const work = this.order.filter(
             (b) =>
                 b.action !== 'none'
+                && part !== 'lateTlas'
+                && (part === 'all' || consultingBlas(b, this.world) === (part === 'lateBlas'))
                 && (b.kind === KIND_SPHERES
                     ? b.gatherSpheres !== undefined
                     : b.gatherVertices !== undefined && b.gatherTriangles !== undefined),
         );
-        this.lastFrame = {
-            built: 0,
-            refit: 0,
-            instances: this.instances.length,
-            tlasRebuilt: false,
-        };
+        const late = part === 'lateBlas' || part === 'lateTlas';
+        if (!late)
+            this.lastFrame = {
+                built: 0,
+                refit: 0,
+                instances: this.instances.length,
+                tlasRebuilt: false,
+            };
         // Hierarquias de baixo num passe só (os despachos do mesmo passe já se ordenam pelas escritas).
         if (work.length > 0) {
             frame.compute('RaySceneFlow.blas', (pass) => {
@@ -633,14 +724,15 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 }
             });
         }
-        this.rebuildAll = false;
+        if (part === 'all' || part === 'lateBlas') this.rebuildAll = false;
+        if (part === 'lateBlas') return;
         // Hierarquia de cima (região depois das de baixo), refeita a cada quadro.
         const n = this.instances.length;
         if (n === 0) return;
         const offset = [this.params.offset(this.order.length)];
         // Topologia nova quando o conjunto muda e a cada `REFIT_FRAMES` quadros de reajuste (as instâncias que andam muito
         // afrouxam as caixas); nos outros, só as caixas são reajustadas.
-        const rebuild = this.tlasStale;
+        const rebuild = this.tlasStale && !late;
         frame.compute('RaySceneFlow.tlas', (pass) => {
             const camera = this.instancesCamera;
             const instances =

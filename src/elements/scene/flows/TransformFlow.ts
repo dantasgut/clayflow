@@ -2,6 +2,8 @@ import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../../scene/shaders/
 import type { Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
+import type { SubstepCoupler } from '../../../scene/flows/Substeps';
+import { GEOMETRY_ROUNDS } from '../../../scene/graph/geometryRounds';
 import { Flow } from '../../../scene/flows/Flow';
 import { FlowWork } from '../../../scene/flows/FlowWork';
 import type { BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
@@ -119,8 +121,15 @@ type Ctx = TransitionContext<TransformSlots>;
  * transformação — a base para a hierarquia opcional, para a função `transform` do usuário e para cadeias não
  * euclidianas do roadmap.
  */
+/**
+ * Os estágios que escrevem a intenção no pool `Transform` antes da composição (os `type`): os grafos de geometria (as
+ * cópias), o solver rígido e o personagem. O estágio de consulta dos grafos (spec 049) escreve depois deles e da
+ * composição; a rodada a refaz.
+ */
+const TRANSFORM_WRITERS = ['GraphFlow', 'LCPFlow', 'SpatialQueryFlow'] as const;
+
 export class TransformFlow extends Flow<TransformSlots, TransformState> {
-    readonly type = 'TransformFlow';
+    readonly type: string = 'TransformFlow';
     readonly slots: TransformSlots;
     /** O pool `Transform` e os registros de todas as formas das funções `transform` (spec 031, R8). */
     override readonly listens = [Transform.schema, transformPoint];
@@ -184,7 +193,11 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
     private fnPairCapacity = MIN_PAIRS;
     private readonly fnGroupUniforms: PerStepUniforms;
 
-    constructor(ctx: FlowContext) {
+    /**
+     * @param round A instância das rodadas da geometria (spec 049; ver `TransformRoundFlow`): compõe de novo, depois
+     *   de o estágio de consulta dos grafos gravar a intenção das cópias dele.
+     */
+    constructor(ctx: FlowContext, round = false) {
         super();
         const work = new TransformWork();
         this.work = work;
@@ -228,11 +241,22 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
         });
         this.fnGroupUniforms.reserve(1);
         this.slots = {
-            transforms: slot.pool(Transform.schema.name),
-            worlds: slot.pool(Transform.worldSchema.name),
+            // O estágio compõe a intenção como os estágios de antes dele a deixam; os grafos que consultam a cena (spec 049)
+            // escrevem a das cópias deles depois, e a rodada (`TransformRoundFlow`) a compõe.
+            transforms: slot.pool(
+                Transform.schema.name,
+                round ? { access: 'read' } : { access: 'read', after: TRANSFORM_WRITERS },
+            ),
+            worlds: slot.pool(
+                Transform.worldSchema.name,
+                round ? { access: 'readWrite', after: ['TransformFlow'] } : undefined,
+            ),
             // A série das matrizes de mundo (spec 043): gravar gira para a outra fatia.
             worldsSeries: slot.poolChannel(Transform.worldSchema.name),
-            inverses: slot.pool(Transform.worldInverseSchema.name, { access: 'write' }),
+            inverses: slot.pool(Transform.worldInverseSchema.name, {
+                access: 'write',
+                ...(round ? { after: ['TransformFlow'] } : {}),
+            }),
             entities: slot.entities({ all: [Transform] }),
             children: slot.entities({ all: [Transform, Parent] }),
             // As instâncias de peças de grafos (spec 049): cada slot da faixa é filho do dono do grafo.
@@ -619,4 +643,33 @@ function buildLevels(
         for (let i = 0; i < own.count; i++) list.push(own.first + i, ownerSlot);
     }
     return { levels, parents };
+}
+
+/**
+ * A composição das matrizes de mundo entre as rodadas da geometria (spec 049, FR-023): os grafos que consultam a cena
+ * gravam a intenção das cópias deles depois da composição do quadro; esta instância a compõe de novo — a mesma
+ * hierarquia, os mesmos programas — na rodada seguinte à de cada nível de grafos (as rodadas ímpares do grupo), para a
+ * estrutura de raios e o desenho terem as cópias deste quadro. Fora do grupo (a ordem não deixou intercalar), compõe uma
+ * vez, depois do estágio de consulta. Sem grafo de consulta a gravar no quadro, não faz nada.
+ */
+export class TransformRoundFlow extends TransformFlow implements SubstepCoupler {
+    override readonly type: string = 'TransformRoundFlow';
+    readonly substepGroup = GEOMETRY_ROUNDS;
+    /** A rodada do quadro (zerada quando o quadro é gravado). */
+    private round = 0;
+    private frameOf: Frame | undefined;
+
+    constructor(ctx: FlowContext) {
+        super(ctx, true);
+    }
+
+    recordCoupling(frame: Frame, bound: BoundFlow, slots: number): void {
+        if (this.frameOf !== frame) {
+            this.frameOf = frame;
+            this.round = 0;
+        }
+        const round = this.round++;
+        // As rodadas ímpares vêm depois de um nível de grafos de consulta: a intenção das cópias deles acabou de ser gravada.
+        if (slots > 1 && round % 2 === 1) super.dispatch(frame, bound as BoundFlow<TransformSlots>);
+    }
 }

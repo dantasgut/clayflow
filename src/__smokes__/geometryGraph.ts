@@ -119,15 +119,24 @@ async function createApp(
 
 /** Os buffers do trabalho do grafo, pela chave do conjunto (só no smoke: a leitura de volta é da medida). */
 function graphBuffer(app: Application, entity: number, key: string): { readonly byteSize: number } {
-    const flow = app.flows.frameOrder().find((f): f is GraphFlow => f instanceof GraphFlow);
-    const running = (
-        flow as unknown as {
-            running: Map<number, { sets: Map<string, { readonly byteSize: number }> }>;
-        }
-    ).running.get(entity);
-    const buffer = running?.sets.get(key);
-    if (buffer === undefined) throw new Error(`buffer do grafo '${key}' não encontrado`);
-    return buffer;
+    // O grafo roda no estágio dele: o `GraphFlow`, ou o de consulta (`GraphQueryFlow`).
+    for (const flow of app.flows.frameOrder()) {
+        if (!(flow instanceof GraphFlow)) continue;
+        const running = (
+            flow as unknown as {
+                running: Map<number, { sets: Map<string, { readonly byteSize: number }> }>;
+            }
+        ).running.get(entity);
+        const buffer = running?.sets.get(key);
+        if (buffer !== undefined) return buffer;
+    }
+    throw new Error(
+        `buffer do grafo '${key}' não encontrado; estágios: ${app.flows
+            .frameOrder()
+            .map((f) => f.type)
+            .filter((t) => /Graph|Ray|Transform/.test(t))
+            .join(', ')}; erros: ${engineErrors.join(' | ')}`,
+    );
 }
 
 async function caseAttribute(): Promise<void> {
@@ -2804,6 +2813,177 @@ async function queryAttributesCase(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * As rodadas (FR-023), sem atraso: o chão A muda de altura, e no MESMO quadro o grafo B (que consulta A pela vertical),
+ * as cópias de B (postas nos vértices dele) e o grafo C (que consulta B) têm a altura nova.
+ */
+async function queryRounds(): Promise<void> {
+    const app = await createApp();
+    app.world.insert(new RayScene());
+    const down = {
+        up: nodes.math.value.with({ value: 5 }),
+        zero: nodes.math.value.with({ value: 0 }),
+        minus: nodes.math.value.with({ value: -1 }),
+        from: nodes.math.combine3,
+        aim: nodes.math.combine3,
+        p: graphArgument('position'),
+        xyz: nodes.math.split3,
+        hxyz: nodes.math.split3,
+    };
+    const downLinks: [string, string][] = [
+        ['p.value', 'xyz.v'],
+        ['xyz.x', 'from.x'],
+        ['up.value', 'from.y'],
+        ['xyz.z', 'from.z'],
+        ['zero.value', 'aim.x'],
+        ['minus.value', 'aim.y'],
+        ['zero.value', 'aim.z'],
+        ['from.value', 'hit.origin'],
+        ['aim.value', 'hit.direction'],
+        ['hit.position', 'hxyz.v'],
+        ['hxyz.y', 'd.height'],
+        ['g.mesh', 'd.mesh'],
+    ];
+    const geometry = (n: number): GraphGeometry =>
+        new GraphGeometry({ vertexCapacity: n * n, indexCapacity: 2 * (n - 1) * (n - 1) * 3 });
+    // A: o chão a y = escala · x.
+    const aGeometry = geometry(12);
+    const aSet = new SetGraph({
+        graph: new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [12, 12], size: [4, 4] }),
+                p: graphArgument('position'),
+                xyz: nodes.math.split3,
+                d: nodes.set.displace.with({ scale: 0.3 }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['p.value', 'xyz.v'],
+                ['xyz.x', 'd.height'],
+                ['g.mesh', 'd.mesh'],
+                ['d.mesh', 'out.mesh'],
+            ],
+        }),
+    });
+    app.world.insert(aSet.add(aGeometry).add(new StandardMaterial()).add(new Transform()));
+    // B: uma grade levada a A pela vertical, com uma cópia em cada vértice.
+    const bGeometry = geometry(9);
+    const owner = new Transform();
+    const copies = new InstanceRange({ capacity: 81, owner });
+    const b = app.world.insert(
+        new SetGraph({
+            graph: new NodeGraph({
+                nodes: {
+                    ...down,
+                    g: nodes.set.grid.with({ resolution: [9, 9], size: [2, 2] }),
+                    hit: nodes.query.raycast(aGeometry),
+                    d: nodes.set.displace.with({ scale: 1 }),
+                    pts: meshToPoints('vertices'),
+                    rocks: instanceOnPoints(),
+                    out: nodes.set.meshOutput,
+                    stones: instancesOutput(1),
+                },
+                links: [
+                    ...downLinks,
+                    ['d.mesh', 'out.mesh'],
+                    ['d.mesh', 'pts.mesh'],
+                    ['pts.points', 'rocks.points'],
+                    ['rocks.instances', 'stones.instances'],
+                ],
+            }),
+        })
+            .add(bGeometry)
+            .add(new GraphInstances([copies]))
+            .add(new StandardMaterial())
+            .add(owner),
+    );
+    app.world.insert(
+        new BoxGeometry({ size: [0.05, 0.05, 0.05] })
+            .add(new StandardMaterial())
+            .add(new Transform())
+            .add(copies),
+    );
+    // C: uma grade menor levada a B pela vertical (consulta um grafo que consulta).
+    const c = app.world.insert(
+        new SetGraph({
+            graph: new NodeGraph({
+                nodes: {
+                    ...down,
+                    // 0,9 de lado: os raios não caem em cima das arestas da grade de B (passo de 0,25).
+                    g: nodes.set.grid.with({ resolution: [4, 4], size: [0.9, 0.9] }),
+                    hit: nodes.query.raycast(bGeometry),
+                    d: nodes.set.displace.with({ scale: 1 }),
+                    out: nodes.set.meshOutput,
+                },
+                links: [...downLinks, ['d.mesh', 'out.mesh']],
+            }),
+        })
+            .add(geometry(4))
+            .add(new StandardMaterial())
+            .add(new Transform()),
+    );
+    await settle(app, 600);
+    for (let k = 0; k < 12; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    const groups = [...app.flows.substepGroups().values()].map((m) =>
+        m.map((f) => f.type).join(' + '),
+    );
+    log(`  grupo de rodadas: ${groups.join(' | ') || 'nenhum'}`);
+    check(
+        groups.some(
+            (g) =>
+                g.includes('RaySceneFlow')
+                && g.includes('GraphQueryFlow')
+                && g.includes('TransformRoundFlow'),
+        ),
+        'consulta: a estrutura de raios, o estágio de consulta e a composição formam um grupo de rodadas',
+    );
+    const worst = async (scale: number, label: string): Promise<void> => {
+        const read = async (id: number): Promise<Float32Array> =>
+            readBuffer(
+                app,
+                graphBuffer(app, id, 'd.mesh.vertices') as never,
+                `geometry_graph_rounds_${label}`,
+            );
+        const bv = await read(b);
+        const cv = await read(c);
+        const bytes = await readPool(app, 'WorldTransform');
+        const all = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+        const stride = Transform.worldSchema.stride / 4;
+        const range = app.resources.poolRangeOfResource(copies, 'world')!;
+        let eb = 0;
+        let ec = 0;
+        let ei = 0;
+        for (let k = 0; k < 81; k++)
+            eb = Math.max(eb, Math.abs(bv[k * 8 + 1]! - scale * bv[k * 8]!));
+        for (let k = 0; k < 16; k++)
+            ec = Math.max(ec, Math.abs(cv[k * 8 + 1]! - scale * cv[k * 8]!));
+        for (let k = 0; k < range.count; k++) {
+            const o = (range.first + k) * stride;
+            // A cópia viva (escala não nula): a translação (coluna 3) em y = escala · x.
+            if (all[o]! ** 2 + all[o + 1]! ** 2 + all[o + 2]! ** 2 === 0) continue;
+            ei = Math.max(ei, Math.abs(all[o + 13]! - scale * all[o + 12]!));
+        }
+        log(
+            `  ${label}: B ${eb.toExponential(2)}, cópias de B ${ei.toExponential(2)}, C ${ec.toExponential(2)}`,
+        );
+        check(eb < 1e-3, `consulta (${label}): B está no chão (${eb.toExponential(2)})`);
+        check(
+            ei < 1e-3,
+            `consulta (${label}): as cópias de B estão no chão (${ei.toExponential(2)})`,
+        );
+        check(ec < 1e-3, `consulta (${label}): C está sobre B (${ec.toExponential(2)})`);
+    };
+    await worst(0.3, 'parado');
+    // O chão muda, e um quadro só passa.
+    aSet.values.d_scale = 0.5;
+    app.step(1 / 60);
+    await worst(0.5, 'no mesmo quadro em que o chão mudou');
+    app.dispose();
+}
+
 /** Sem `RayScene` a consulta não acha nada, e o motor avisa. */
 async function queryWithoutScene(): Promise<void> {
     const app = await createApp();
@@ -2906,6 +3086,7 @@ async function caseQuery(): Promise<void> {
     await queryScene(null);
     await queryNearest();
     await queryAttributesCase();
+    await queryRounds();
     await queryCycle();
     await queryWithoutScene();
 }
