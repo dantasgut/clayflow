@@ -402,9 +402,11 @@ const perto = nodes.query.nearest(chao, canais?);
 ```
 
 As contas valem no espaço local do dono do grafo. A consulta usa a estrutura de raios da cena (a mesma da luz e dos
-reflexos; a cena precisa de um `RayScene`) como o quadro anterior a deixou — o grafo roda antes de ela ser refeita —, então
-o chão chega ao grafo que o consulta um quadro depois, e o grafo que consulta roda de novo sozinho quando o consultado
-grava. A ordem entre grafos é resolvida pelo motor; grafos que se consultam em ciclo são recusados (`graphCycle`, com o
+reflexos; sem `RayScene` na cena o motor avisa, `graphQueryUnavailable`) **deste quadro, sem atraso**: os grafos que
+consultam rodam depois dela, em rodadas — os que consultam o que não é de outro grafo de consulta, a cena refeita com o que
+eles gravaram (as matrizes das cópias, as hierarquias da estrutura), os do nível seguinte, e assim por diante. No mesmo
+quadro em que o chão muda, quem o consulta, as cópias dele e quem consulta a ele já têm o valor novo; com tudo parado,
+nenhuma rodada custa. A ordem é resolvida pelo motor; grafos que se consultam em ciclo são recusados (`graphCycle`, com o
 caminho) e não rodam. Uma regra também amostra o campo da cena (`nodes.field.sample`) e uma imagem (`nodes.image.virtual`;
 o grafo é relido quando as páginas ficam residentes).
 

@@ -11,8 +11,8 @@ import { rayReferencePoint, rayScene } from '../../raytrace/shaders';
 // Nós de regra que leem outra geometria (spec 049, US6, FR-021): lançar um raio contra ela e achar o ponto mais perto
 // dela. A geometria é a da entidade que tem o Resource dado — as instâncias dela na estrutura de raios da cena (a mesma
 // da luz, da sombra e dos reflexos: nenhuma estrutura a mais) — e as contas valem no espaço local do grafo que pergunta:
-// a origem e a direção entram no espaço do dono do grafo e voltam nele. A estrutura é a do quadro anterior (o grafo roda
-// antes de ela ser refeita): o que o outro grafo escreveu neste quadro chega no seguinte.
+// a origem e a direção entram no espaço do dono do grafo e voltam nele. O grafo que consulta roda depois da estrutura do
+// quadro, nas rodadas da geometria (`GraphQueryFlow`): ele lê o que foi gravado neste quadro, sem atraso.
 
 /** A marca dos nós que consultam a estrutura de raios: o referencial dela é o da câmera ativa, ou o da origem sem câmera. */
 export const SCENE_REFERENCE_TAG = 'scene:rayReference';
@@ -24,9 +24,8 @@ export type QueryRuntime = 'first' | 'count' | 'owner' | 'attributes';
 const queryAttributes = vertexAttributesReadResource;
 
 const BASE = /* wgsl */ `
-// A matriz do espaço local do grafo (o dono) para o referencial da estrutura de raios do quadro anterior: a câmera e a
-// matriz de mundo do dono são lidas como o quadro anterior as deixou (o estágio da câmera vem depois do grafo), o
-// mesmo referencial em que a estrutura foi feita.
+// A matriz do espaço local do grafo (o dono) para o referencial da estrutura de raios: a câmera e a matriz de mundo do
+// dono deste quadro — o mesmo referencial em que a estrutura foi feita.
 fn graph_query_frame(owner: u32) -> mat4x4f {
     let r = ray_reference();
     let w = worlds[owner];
