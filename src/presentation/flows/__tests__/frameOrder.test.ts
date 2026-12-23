@@ -329,7 +329,6 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'GraphFlow → GraphQueryFlow: desc:VirtualTextures.requests',
             'GraphFlow → GraphQueryFlow: pool:Transform',
             'GraphFlow → GraphQueryFlow: pool:VertexAttributes',
-            'GraphFlow → LCPFlow[LCPSchema]: pool:Transform',
             'GraphFlow → TransformFlow: pool:Transform',
             'GraphFlow → TransformRoundFlow: pool:Transform',
             // O sono dos corpos rígidos pelo mesmo canal (spec 045, T047): a marca lê o pool que o solver rígido escreve.
@@ -338,8 +337,6 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'LCPFlow[LCPSchema] → FluidSourceFlow: pool:LCPSchema',
             // O gás (spec 047, T059) contorna os colisores: depois do solver rígido e dos colisores de superfície.
             'LCPFlow[LCPSchema] → GasFlow: pool:LCPSchema',
-            'LCPFlow[LCPSchema] → GraphQueryFlow: pool:Transform',
-            'LCPFlow[LCPSchema] → GraphQueryFlow: pool:VertexAttributes',
             'LCPFlow[LCPSchema] → TransformRoundFlow: pool:Transform',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',

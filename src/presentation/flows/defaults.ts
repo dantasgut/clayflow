@@ -628,10 +628,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
         (ctx) =>
             new GraphQueryFlow(
                 ctx,
-                graphOptions(
-                    ['VirtualTextureFlow', 'GraphFlow'],
-                    ['GraphFlow', 'LCPFlow', 'SpatialQueryFlow'],
-                ),
+                graphOptions(['VirtualTextureFlow', 'GraphFlow'], ['GraphFlow']),
             ),
         { type: 'setGraphQuery', phase: 'transform' },
     );

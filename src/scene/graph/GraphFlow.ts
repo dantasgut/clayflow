@@ -27,7 +27,7 @@ import {
     type SlotMap,
     type WorkSlot,
 } from '../flows/slots';
-import type { FrameAccess } from '../flows/frameAccess';
+import { use, type FrameAccess } from '../flows/frameAccess';
 import type { SubstepSolver } from '../flows/Substeps';
 import { GEOMETRY_ROUNDS } from './geometryRounds';
 import { orderGraphs, type GraphOrder } from './graphOrder';
@@ -236,7 +236,24 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         this.events = ctx.events;
         this.target = options.target;
         this.rangeOptions = options.ranges ?? [];
-        this.uses = options.uses ?? [];
+        // O grafo escreve nos pools só as faixas das entidades dele (os atributos do alvo, a intenção das cópias): a escrita
+        // é de alcance `entities` — não se sobrepõe à dos outros estágios que escrevem as deles no mesmo pool (a pose dos
+        // corpos, o personagem), e não pede sequência com eles.
+        this.uses = [
+            ...(options.uses ?? []),
+            ...[
+                ...new Set([
+                    ...Object.values(options.pools ?? {}),
+                    ...(options.ranges ?? []).map((x) => x.poolKey),
+                ]),
+            ].map((key) =>
+                use.pool(key, {
+                    access: 'write',
+                    scope: 'entities',
+                    ...(options.writesAfter === undefined ? {} : { after: options.writesAfter }),
+                }),
+            ),
+        ];
         this.reference = options.reference;
         this.environment = {
             world: ctx.world,
@@ -296,10 +313,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     ...(options.ranges ?? []).map((x) => x.poolKey),
                 ],
                 // O grafo escreve a intenção das instâncias no pool `Transform` antes da pose dos corpos (o solver declara).
-                {
-                    access: 'write',
-                    ...(options.writesAfter === undefined ? {} : { after: options.writesAfter }),
-                },
+                { access: 'write' },
             ),
         };
         this.transitions = {
