@@ -114,6 +114,10 @@ export class FluidSourceFlow extends Flow<FluidSourceSlots, 'idle'> implements S
      * leem antes deles — os corpos rígidos depois do solver rígido, os colisores —, para o estágio ficar junto deles na
      * ordem do quadro (o grupo de subpassos só intercala se nada de fora fica entre os membros).
      */
+    override readonly directions: readonly FrameAccess[] = [
+        // As matrizes de mundo como a composição do quadro as deixa (a rodada da geometria as refaz depois, spec 049).
+        use.pool(Transform.worldSchema.name, { after: ['TransformFlow'] }),
+    ];
     override readonly uses: readonly FrameAccess[] = [
         ...[SPHSchema, PBFSchema, MPMFluidSchema].flatMap((schema) => [
             use.pool(schema.name, { access: 'readWrite' }),

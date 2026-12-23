@@ -350,7 +350,6 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'RaySceneFlow → TransformRoundFlow: pool:WorldInverse',
             'RaySceneFlow → TransformRoundFlow: pool:WorldTransform',
             'SPHFlow[SPHSchema] → BodySleepFlow: pool:SPHSchema',
-            'SoftSurfaceFlow → TransformRoundFlow: pool:WorldTransform',
             'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
             'SurfaceColliderFlow[SurfaceCollider] → GasFlow: pool:SurfaceColliderCell',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indices',

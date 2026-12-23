@@ -120,6 +120,28 @@ describe('deriveFlowAccesses (spec 043)', () => {
         ]);
     });
 
+    it('a direção do estágio vale onde o shader liga o dado e não cria acesso sem ele (spec 049)', () => {
+        // Arrange: o estágio diz de que escritor é o estado das matrizes de mundo que ele lê.
+        // (Neste arranjo de teste o dado de um pool tem o nome `desc:<pool>`.)
+        const directions = [
+            {
+                ...use.pool('WorldTransform', { after: ['TransformFlow'] }),
+                datum: 'desc:WorldTransform',
+            },
+        ] as FrameAccess[];
+        const bound = [resource({ storage: 'read' }, { pool: 'WorldTransform' })];
+
+        // Act
+        const withShader = deriveFlowAccesses(input({}, bound, { directions }));
+        const without = deriveFlowAccesses(input({}, [], { directions }));
+
+        // Assert: com o shader, a leitura nomeia o escritor; sem ele, nenhum acesso (nenhuma dependência nova).
+        expect(lines(withShader)).toEqual([
+            'desc:WorldTransform read 0 after:TransformFlow all slot',
+        ]);
+        expect(without).toEqual([]);
+    });
+
     it('o slot com escrita vale mesmo sem shader que ligue o dado', () => {
         // Arrange: uma cópia feita no `dispatch`, sem ligação.
         const slots = {

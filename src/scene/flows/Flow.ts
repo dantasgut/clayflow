@@ -91,6 +91,12 @@ export abstract class Flow<TSlots extends SlotMap = SlotMap, S extends string = 
      * pipelines ligam (derivados pela C2), os dos slots (com a direção deles) e estes.
      */
     readonly uses: readonly FrameAccess[] = [];
+    /**
+     * A direção de dados que o estágio só alcança quando um shader dele os liga (spec 049): vale onde o shader liga o
+     * dado — de que escritores é o estado lido (`after`) —, sem criar acesso por si. É o caso do estágio que lê as
+     * matrizes de mundo só em algumas cenas: declarar em `uses` criaria a dependência em todas.
+     */
+    readonly directions: readonly FrameAccess[] = [];
     /** Estado inicial do algoritmo. */
     protected abstract readonly initialState: S;
     /** Tabela de transições (estado × evento). */
