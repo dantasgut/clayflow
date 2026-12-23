@@ -78,6 +78,8 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
     readonly type = 'SoftSurfaceFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
+        // As matrizes de mundo como a composição do quadro as deixa (a rodada da geometria as refaz depois, spec 049).
+        use.pool(Transform.worldSchema.name, { after: ['TransformFlow'] }),
         use.pool(XPBDSoftSchema.name),
         use.pool(FEMSchema.name),
         use.pool(MPMSoftSchema.name),
