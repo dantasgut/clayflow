@@ -76,3 +76,32 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   sombra virtual perde resolução perto da câmera (passo de 2,4 a 4,8 mm contra um viés de 1 texel de 0,5 a 3,9 mm) e
   aparece ruído de sombra no chão junto dela. A corrigir nesta spec (o terreno pede esse alcance).
 - **A seguir**: a malha do mar e o material da água; a edição do relevo sem quadro longo; a rede de água (fase C).
+
+## 2026-12-26 (noite) — O mar desenhado, a hierarquia de raios e a costa medida
+
+- **A superfície do mar**: `ocean(options)` (o `Ocean` com a malha em anéis em volta da vista, refeita a cada quadro com
+  a altura e o deslocamento horizontal das ondas) e `seaWater()` (a interface, a absorção, o espalhamento, a normal das
+  ondas por pixel e a rugosidade das ondas que o pixel não representa). Caso `superficie`: a malha a 2·10⁻⁷ m das ondas
+  lidas de volta.
+- **Engano meu, registrado**: a primeira medida do mar deu 488 ms por quadro e eu escrevi que era o custo da óptica. Não
+  era. O mar quase liso ficava mais lento ainda (655 ms): a hierarquia de raios ordenava as primitivas com 10 bits por
+  eixo na caixa da malha, e numa caixa de 30 km por 2 m os triângulos de perto da câmera caíam todos nas mesmas células.
+  Com os bits distribuídos pelos lados da caixa: 24 ms. Vale também para o terreno.
+- **Mais três correções no motor, achadas pelo mar**: o raio vertical sobre um vértice perdia a caixa (0 × ∞; `terrain`
+  `raios` agora 81 de 81); a normal por pixel cujo reflexo cairia atrás da face geométrica perdia o caminho e o pixel
+  saía preto (agora é inclinada até o reflexo sair rente à face, no motor e na referência da CPU); a interface áspera
+  sorteava uma microfaceta só, e de raspão o Fresnel dela vai de 0,1 a 1 — grão forte; agora cada lobo escolhe entre 8
+  candidatas (a mesma esperança; os casos `rough`, `rough-source`, `relief`, `ripple`, `glint` e `sphere` do smoke
+  `refraction` passam contra a referência).
+- **A costa medida** (caso `custo`: relevo, mar e céu a 1280 × 720, câmera andando; vão da GPU): 41,7 ms no perfil
+  alto; 30 ms no médio e no baixo. Sem a óptica da água a cena custa 13,8 ms; a refração e o reflexo traçados somam
+  18 ms, o espalhamento do meio 11 ms, as cáusticas 4 ms. **O SC-013 não fecha** com isso; volta no fechamento, com a
+  cena inteira (rios e águas rasas).
+- **O detalhe pela altura** (`set.cells` com `reach`): no mar a célula dobra a cada vez que a altura da vista dobra. No
+  relevo ainda não: a altura que conta é a da vista sobre o chão, e o campo ainda não a conhece.
+- **SC-006 em aberto**: de 2 km de altura a faixa de ondas que se vê (6 a 64 m) vem de uma cascata que se repete a cada
+  419 m. Com 256 ondas por lado nenhuma escolha de lados evita isso; a saída é somar a mesma cascata espelhada no eixo do
+  vento (o mesmo espectro, outra rede de repetição).
+- **Grão restante na água** (a costa, um quadro, câmera andando): 0,46 % dos pixels mais de 40 % abaixo dos vizinhos
+  (0,19 % sem as cáusticas).
+- **A seguir**: a rede de água (fase C) e as águas rasas (fase F).
