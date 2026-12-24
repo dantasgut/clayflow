@@ -97,7 +97,7 @@ export const storeConversion = (type: AttributeType, value: string): string =>
 /** O ponto em que o programa de um nó carrega os atributos do elemento `i`; pronto: nada a carregar. */
 export const attributesLoad: Readonly<Record<AttributeDomain, BindablePoint>> = Object.freeze(
     Object.fromEntries(
-        (['point', 'face', 'instance'] as const).map((domain) => [
+        (['point', 'face', 'instance', 'cell'] as const).map((domain) => [
             domain,
             Object.freeze({
                 name: `set_load_${domain}_attributes`,

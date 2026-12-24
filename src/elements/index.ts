@@ -63,6 +63,8 @@ export {
     SetInstanceSchema,
     type CarriedAttribute,
     attributeInput,
+    cellNeighbor,
+    CELLS,
     type AttributeCarrier,
     type AveragedAttributeType,
     type MeshSourceData,

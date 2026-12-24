@@ -8,11 +8,13 @@ export { setPosition, setPointsPosition } from './position';
 export { box, sphere, cylinder, cone, disc, transform } from './primitives3d';
 export { joinGeometry, deleteGeometry, subdivide, meshToPoints } from './meshOps';
 export { instancesOutput } from './instancesOutput';
+export { cells, cellNeighbor, cellsRepeatBegin, cellsRepeatEnd } from './cells';
 export { instanceOnPoints, realizeCopies, type CarriedAttribute } from './instances';
 export {
     MESH,
     POINTS,
     INSTANCES,
+    CELLS,
     U32S,
     MeshTriangleSchema,
     SetPointSchema,

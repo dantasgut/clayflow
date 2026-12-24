@@ -158,6 +158,11 @@ interface Running {
     instances: SetNodeInstance[];
     /** Precisa ser refeito. */
     stale: boolean;
+    /**
+     * Onde a gravação está (spec 050): o passo da ordem de gravação e, numa repetição com teto por quadro, as voltas
+     * já gravadas. Volta ao começo quando o grafo termina ou quando um valor muda.
+     */
+    cursor: { step: number; iteration: number };
     /** Gravado neste quadro (fica limpo quando o quadro é enviado). */
     recorded: boolean;
     /** A leitura das contagens (capacidade excedida) está pedida ou em espera. */
@@ -186,6 +191,68 @@ function isCompiled(r: Running): boolean {
     return r.tracked.every((t) => t.ready());
 }
 
+/** As voltas e o teto por quadro da repetição que o nó `end` fecha. */
+function repeatsOf(r: Running, end: number): { times: number; perFrame: number } {
+    const declared = r.instances[end]!.repeats?.() ?? { times: 1, perFrame: 0 };
+    return {
+        times: Math.max(1, Math.floor(declared.times)),
+        perFrame: Math.max(0, Math.floor(declared.perFrame)),
+    };
+}
+
+/**
+ * A gravação de `r` termina neste quadro (spec 050)? Não, se a repetição em que ela está (ou uma adiante) tem mais
+ * voltas a fazer que o teto por quadro dela.
+ */
+function finishes(r: Running): boolean {
+    const steps = r.plan.schedule;
+    for (let k = r.cursor.step; k < steps.length; k++) {
+        const step = steps[k]!;
+        if (step.kind !== 'repeat') continue;
+        const { times, perFrame } = repeatsOf(r, step.end);
+        const done = k === r.cursor.step ? r.cursor.iteration : 0;
+        if (perFrame > 0 && times - done > perFrame) return false;
+    }
+    return true;
+}
+
+/** O grafo `r` grava o resultado neste quadro: desatualizado, compilado e com a gravação terminando nele. */
+function writes(r: Running): boolean {
+    return r.stale && isCompiled(r) && finishes(r);
+}
+
+/**
+ * Grava os nós de `r` pela ordem de gravação, a partir de onde ela parou (spec 050). Numa repetição: o nó que abre uma
+ * vez; em cada volta, os nós do trecho — e, a partir da segunda, antes deles o resultado da anterior levado à entrada
+ * do trecho; no fim, o nó que fecha. Com teto por quadro, para ao atingi-lo e devolve `false`: o resto fica para o
+ * quadro seguinte e nada do que vem depois da repetição é gravado até lá.
+ */
+function recordSchedule(frame: Frame, r: Running): boolean {
+    const steps = r.plan.schedule;
+    while (r.cursor.step < steps.length) {
+        const step = steps[r.cursor.step]!;
+        if (step.kind === 'node') {
+            r.instances[step.node]!.record(frame);
+            r.cursor.step++;
+            continue;
+        }
+        const end = r.instances[step.end]!;
+        const { times, perFrame } = repeatsOf(r, step.end);
+        if (r.cursor.iteration === 0) r.instances[step.begin]!.record(frame);
+        const stop = perFrame > 0 ? Math.min(times, r.cursor.iteration + perFrame) : times;
+        for (let k = r.cursor.iteration; k < stop; k++) {
+            if (k > 0) end.feedback?.(frame);
+            for (const b of step.body) r.instances[b]!.record(frame);
+        }
+        r.cursor.iteration = stop;
+        if (stop < times) return false;
+        end.record(frame);
+        r.cursor = { step: r.cursor.step + 1, iteration: 0 };
+    }
+    r.cursor = { step: 0, iteration: 0 };
+    return true;
+}
+
 /** As faixas de instâncias das peças: gravadas neste quadro se algum grafo do estágio roda (spec 049). */
 function announceRanges(
     running: ReadonlyMap<EntityId, Running>,
@@ -193,7 +260,7 @@ function announceRanges(
     c: Ctx,
 ): void {
     let any = false;
-    for (const r of running.values()) any ||= r.stale && isCompiled(r);
+    for (const r of running.values()) any ||= writes(r);
     const slots = c.bound.slots as unknown as Record<
         string,
         { readonly entries: readonly { readonly resources: readonly Resource[] }[] } | undefined
@@ -426,7 +493,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                             if (
                                 r.target?.getDescriptors().some((d) => d.id === 'vertices') === true
                             )
-                                c.produced(r.target, 'vertices', r.stale && isCompiled(r));
+                                c.produced(r.target, 'vertices', writes(r));
                         }
                         // O estágio de consulta anuncia a intenção das cópias que os grafos dele gravam neste quadro: a rodada
                         // da composição só roda com ela (spec 049).
@@ -543,8 +610,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     protected record(frame: Frame, r: Running): void {
         // Editada a estrutura, o resultado anterior segue valendo até compilarem os programas novos (spec 049).
         if (!r.stale || !isCompiled(r)) return;
-        for (const instance of r.instances) instance.record(frame);
-        r.recorded = true;
+        // Com uma repetição de teto por quadro ainda em curso, o grafo segue desatualizado e continua no próximo.
+        r.recorded = recordSchedule(frame, r);
     }
 
     /** Os parâmetros de execução de novo (a geometria consultada pode ter entrado) e a ordem dos grafos. */
@@ -713,6 +780,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             this.writeInputs(r);
             for (const instance of r.instances) instance.update();
             r.stale = true;
+            // Um valor novo no meio de uma repetição em curso: ela recomeça.
+            r.cursor = { step: 0, iteration: 0 };
         }
     }
 
@@ -781,6 +850,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             points,
             instances: [],
             stale: true,
+            cursor: { step: 0, iteration: 0 },
             recorded: false,
             checking: false,
             tracked: [],
@@ -1021,6 +1091,6 @@ function roundsOf(
 ): number {
     let rounds = 0;
     for (const [id, r] of running)
-        if (r.stale && isCompiled(r)) rounds = Math.max(rounds, (levels.get(id) ?? 0) + 1);
+        if (writes(r)) rounds = Math.max(rounds, (levels.get(id) ?? 0) + 1);
     return rounds;
 }

@@ -87,6 +87,91 @@ export interface SetGraphPlan {
     readonly attributes: AttributeLayout;
     /** As marcas dos nós de ponto das regras (spec 049): o que as regras leem fora do grafo (a imagem, a cena). */
     readonly tags: ReadonlySet<string>;
+    /** A ordem de gravação (spec 050): os nós um a um e, nas repetições, o trecho que roda várias vezes. */
+    readonly schedule: readonly ScheduleStep[];
+}
+
+/**
+ * Um passo da gravação: o nó `node` (índice em `nodes`) uma vez, ou uma repetição — o nó que abre, os do trecho (em
+ * ordem) e o que fecha, que diz quantas voltas e leva o resultado de cada uma à entrada do trecho.
+ */
+export type ScheduleStep =
+    | { readonly kind: 'node'; readonly node: number }
+    | {
+          readonly kind: 'repeat';
+          readonly begin: number;
+          readonly body: readonly number[];
+          readonly end: number;
+      };
+
+/**
+ * A ordem de gravação de `nodes` (em ordem topológica) com as repetições: para cada nó que fecha uma repetição, o
+ * trecho são os nós que dependem do que abre e de que o que fecha depende. Os outros nós que a ordem topológica pôs no
+ * meio vão para antes (os que não dependem do trecho) ou para depois (os que leem um nó do trecho: veem a última volta).
+ *
+ * @throws NodeGraphError (`target`) se uma repetição está dentro de outra ou divide nós com outra.
+ */
+export function scheduleOf(
+    nodes: readonly PlannedNode[],
+    sourcesOf: (id: string) => ReadonlyMap<string, string>,
+): ScheduleStep[] {
+    const index = new Map(nodes.map((n, k) => [n.id, k]));
+    const sources = nodes.map((n) => sourcesOf(n.id));
+    const parents = sources.map((ports) => [...ports.values()].map((s) => index.get(s)!));
+    /** Os nós de que `k` depende (com ele). */
+    const ancestors = (k: number): Set<number> => {
+        const seen = new Set<number>([k]);
+        const stack = [k];
+        while (stack.length > 0)
+            for (const p of parents[stack.pop()!]!) {
+                if (seen.has(p)) continue;
+                seen.add(p);
+                stack.push(p);
+            }
+        return seen;
+    };
+    const zoneOf = new Map<number, number>();
+    const zones: { begin: number; body: number[]; end: number }[] = [];
+    nodes.forEach((node, end) => {
+        const port = node.definition.repeat?.begin;
+        if (port === undefined) return;
+        const begin = index.get(sources[end]!.get(port)!)!;
+        const upstream = ancestors(end);
+        const body: number[] = [];
+        for (let k = begin + 1; k < end; k++)
+            if (upstream.has(k) && ancestors(k).has(begin)) body.push(k);
+        for (const k of [begin, ...body, end]) {
+            if (zoneOf.has(k))
+                throw new NodeGraphError(
+                    'target',
+                    `SetGraph: '${nodes[k]!.id}' está em duas repetições ('${node.id}' e '${nodes[zones[zoneOf.get(k)!]!.end]!.id}'): repetição dentro de repetição não é aceita`,
+                    [nodes[k]!.id, node.id],
+                );
+            zoneOf.set(k, zones.length);
+        }
+        zones.push({ begin, body, end });
+    });
+    if (zones.length === 0) return nodes.map((_, node) => ({ kind: 'node' as const, node }));
+    const schedule: ScheduleStep[] = [];
+    const emitted = new Set<number>();
+    const emit = (k: number): void => {
+        if (emitted.has(k)) return;
+        const z = zoneOf.get(k);
+        if (z === undefined) {
+            for (const p of parents[k]!) emit(p);
+            emitted.add(k);
+            schedule.push({ kind: 'node', node: k });
+            return;
+        }
+        // A repetição inteira de uma vez: antes dela, tudo de que o trecho depende de fora.
+        const zone = zones[z]!;
+        const members = [zone.begin, ...zone.body, zone.end];
+        for (const m of members) emitted.add(m);
+        for (const m of members) for (const p of parents[m]!) if (zoneOf.get(p) !== z) emit(p);
+        schedule.push({ kind: 'repeat', ...zone });
+    };
+    nodes.forEach((_, k) => emit(k));
+    return schedule;
 }
 
 const isPointInput = (t: SetType | SetPointInput): t is SetPointInput => 'kind' in t;
@@ -322,7 +407,9 @@ export function compileSetGraph(
                     ?? (sameDomain ? same![0] : undefined);
                 const arrives =
                     source === undefined ? undefined : attributeInputs.get(`${source}.${domain}`);
-                const stores = def.attributes.stores.some((a) => a.domain === domain);
+                const stores =
+                    def.attributes.stores.some((a) => a.domain === domain)
+                    || def.attributes.owns.includes(domain);
                 let planned = arrives;
                 if (planned === undefined || stores) {
                     planned = {
@@ -349,5 +436,23 @@ export function compileSetGraph(
             attributeOutputs,
         });
     }
-    return { nodes, sets, slots: Math.max(1, slots), cpuCounts, animated, attributes, tags };
+    const schedule = scheduleOf(
+        nodes,
+        (id) =>
+            new Map(
+                Object.entries(graph.node(id).set!.inputs)
+                    .filter(([, type]) => !isPointInput(type))
+                    .map(([port]) => [port, graph.sourceOf(`${id}.${port}`)!.split('.')[0]!]),
+            ),
+    );
+    return {
+        nodes,
+        sets,
+        slots: Math.max(1, slots),
+        cpuCounts,
+        animated,
+        attributes,
+        tags,
+        schedule,
+    };
 }

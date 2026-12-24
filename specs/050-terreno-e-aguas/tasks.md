@@ -9,19 +9,24 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 ## Fase A — O campo em grade no Grafo de Geometria (P1)
 
-- [ ] T001 O tipo de conjunto `GRID` (largura, altura, célula, origem em bloco + local) e o domínio "célula" no layout de atributos, em `src/scene/graph/SetNode.ts` e `src/scene/graph/AttributeLayout.ts`
-- [ ] T002 [P] Testes do tipo e do layout por célula em `src/scene/graph/__tests__/gridSet.test.ts`
-- [ ] T003 Os buffers do campo (um por atributo de célula, pela arena) e a alocação em `src/elements/nodes/set/schemas.ts` e `src/scene/graph/GraphFlow.ts`
-- [ ] T004 O nó `grid.create` (campo vazio ou de um grafo de ponto por célula, com a posição no mundo em bloco + local) em `src/elements/nodes/set/grid/create.ts`, kernels em `src/elements/gpu/wgsl/nodes/set/grid/`
-- [ ] T005 O nó de ponto `grid.neighbor` (o atributo de uma célula vizinha por deslocamento inteiro, com a borda declarada) em `src/elements/nodes/grid/index.ts`, resolvido pelo compilador em `src/scene/graph/compileSetGraph.ts`
-- [ ] T006 O nó `grid.rule` (regra por célula, lendo de um buffer e gravando em outro) em `src/elements/nodes/set/grid/rule.ts`
-- [ ] T007 A repetição `grid.repeat` (N vezes, ou até o contador de mudanças zerar, com teto; o contador lido na GPU) em `src/scene/graph/compileSetGraph.ts` e `src/elements/nodes/set/grid/repeat.ts`
-- [ ] T008 A saída `grid.pagesOutput` (o campo gravado nas páginas de um Resource de destino, com `produced`) em `src/elements/nodes/set/grid/output.ts`
-- [ ] T009 [P] A referência em precisão dupla (regra com vizinhos, repetição) em `src/elements/nodes/reference/grid.ts` e os testes em `src/elements/nodes/__tests__/setGrid.test.ts`
-- [ ] T010 A serialização dos nós novos no `NodeRegistry` e os sub-grafos com campo em grade, em `src/scene/graph/`
-- [ ] T011 O caso `grade` em `src/__smokes__/geometryGraph.ts`: difusão de um pico por 50 repetições contra a referência; repetição até convergir
-- [ ] T012 A seção "Campo em grade" em `clay-engine-doc/docs/guides/node-graphs.md`
-- [ ] T013 Ponto de controle da fase A em `specs/050-terreno-e-aguas/checkpoints.md`
+- [x] T001 O tipo de conjunto do campo em grade e o domínio "célula" no layout de atributos, em `src/elements/nodes/set/schemas.ts` e `src/scene/graph/AttributeLayout.ts`
+      Feito: `CELLS` (as células e o registro da grade: largura, altura, lado da célula, canto em bloco + local) e o domínio `cell`
+- [x] T002 [P] Testes do tipo e do layout por célula em `src/elements/nodes/__tests__/setCells.test.ts`
+- [x] T003 Os buffers do campo (um registro do layout por célula) pela alocação que o grafo já faz por domínio
+      Feito sem código novo na alocação: o domínio `cell` entra em `ATTRIBUTE_DOMAINS` e o plano aloca o buffer como nos outros
+- [x] T004 O nó `set.cells` (o campo vazio, com a grade) em `src/elements/nodes/set/cells.ts`, kernel em `src/elements/gpu/wgsl/nodes/set/set_cells.wgsl`
+- [x] T005 O nó de ponto `cellNeighbor` (o atributo de uma célula vizinha por deslocamento inteiro; fora da grade, a célula da borda) em `src/elements/nodes/set/cells.ts`
+      Feito: a leitura é um ponto vinculável por atributo; o programa do nó que avalia a regra põe no lugar a leitura do buffer de entrada, gerada do layout
+- [x] T006 A regra por célula: `storeAttribute(nome, tipo, 'cell', 'cells')`, lendo de um buffer e gravando em outro, em `src/elements/nodes/set/attributes.ts`
+      Feito pelo nó que já guarda atributos (a geometria `cells`), sem nó novo: o contexto da célula (centro, posição na grade, coluna e linha)
+- [x] T007 A repetição: `set.cellsRepeatBegin` e `set.cellsRepeatEnd` (`times` voltas, `perFrame` voltas por quadro), a ordem de gravação com trechos repetidos em `src/scene/graph/compileSetGraph.ts` (`scheduleOf`) e a gravação em `src/scene/graph/GraphFlow.ts`
+      Feito com número fixo de voltas e teto por quadro. Sem "até convergir": nenhum requisito o pede e os algoritmos da fase C têm número de passadas conhecido (log₂ do tamanho da grade)
+- [ ] T008 A saída em páginas (o campo gravado nas páginas de um Resource de destino, com `produced`) — feita junto com as páginas do relevo (T014), de que depende
+- [x] T009 [P] A referência em precisão dupla (regra com vizinhos, repetição) em `src/elements/nodes/reference/cells.ts` e os testes
+- [x] T010 A serialização dos nós novos no `NodeRegistry` (`input.cellNeighbor.*`, `set.storeAttribute.cells.cell.*`, os três nós de conjunto)
+- [x] T011 O caso `grade` em `src/__smokes__/geometryGraph.ts`: 33 × 33, a média com as quatro vizinhas 50 vezes contra a referência (erro 7,35·10⁻⁶); com 7 voltas por quadro, o mesmo resultado em 8 quadros
+- [x] T012 A seção "Campo em grade" em `clay-engine-doc/docs/guides/node-graphs.md`
+- [x] T013 Ponto de controle da fase A em `specs/050-terreno-e-aguas/checkpoints.md`
 
 ## Fase B — O relevo (US1)
 

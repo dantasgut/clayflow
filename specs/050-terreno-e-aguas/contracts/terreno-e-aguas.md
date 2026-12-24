@@ -45,21 +45,23 @@ app.world.insert(new WaterCoupling({ particles: 65_536, radius: 30, calm: 4 }));
 
 ```ts
 // O relevo por grafo do autor: um campo em grade, regras com vizinhos, repetição.
-const relief = setGraph(
-  {
-    base: nodes.grid.create.with({ cell: 8 }),
-    height: nodes.grid.rule, // recebe um grafo de ponto: a altura por célula
-    erode: nodes.grid.repeat.with({ times: 60 }), // o corpo lê as células vizinhas
-    out: nodes.grid.pagesOutput,
+const relief = new NodeGraph({
+  nodes: {
+    c: nodes.set.cells.with({ resolution: [2048, 2048], cell: 8 }),
+    height: storeAttribute('height', 'f32', 'cell', 'cells'), // a regra da altura por célula
+    open: nodes.set.cellsRepeatBegin,
+    erode: storeAttribute('height', 'f32', 'cell', 'cells'), // a regra lê as vizinhas
+    close: nodes.set.cellsRepeatEnd.with({ times: 60, perFrame: 8 }),
+    out: nodes.set.cellsOutput, // grava nas páginas do terreno
   },
-  [
+  links: [
     /* ligações */
   ],
-);
+});
 new Terrain({ graph: relief, seed: 7, extent: 16_000 });
 
 // A regra de célula: nós de ponto, com a leitura do vizinho.
-nodes.grid.neighbor.with({ attribute: 'height', offset: [1, 0] });
+cellNeighbor('height', 'f32', [1, 0]);
 
 // O espectro por grafo: energia por número de onda e direção.
 new Ocean({ spectrum: meuEspectro, level: 0 });

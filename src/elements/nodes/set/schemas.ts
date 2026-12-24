@@ -62,6 +62,32 @@ export const INSTANCES = setType(
     { instance: 'instances' },
 );
 
+/** Célula de um campo em grade (spec 050): um valor por célula; os outros são atributos com nome, por célula. */
+export const SetCellSchema = new StructSchema('SetCell', { value: FieldType.f32 });
+
+/**
+ * A grade de um campo (spec 050): a largura e a altura em células, o lado da célula (m) e a posição do canto de
+ * menor x e z — em bloco inteiro e parte local, como as posições do mundo (spec 044). A célula (x, y) tem o índice
+ * y · largura + x e o centro em (origem_x + (x + ½) · célula, origem_z + (y + ½) · célula).
+ */
+export const CellGridSchema = new StructSchema('CellGrid', {
+    width: FieldType.u32,
+    height: FieldType.u32,
+    cell: FieldType.f32,
+    _pad: FieldType.u32,
+    origin_x: FieldType.f32,
+    origin_z: FieldType.f32,
+    block_x: FieldType.i32,
+    block_z: FieldType.i32,
+});
+
+/** Porta de campo em grade: as células e a grade (um registro); atributos por célula. */
+export const CELLS = setType(
+    'cells',
+    { cells: SetCellSchema, grid: CellGridSchema },
+    { cell: 'cells' },
+);
+
 /** Porta de conjunto u32 (entrada e saída das primitivas: soma de prefixos, ordenação, compactação, redução). */
 export const U32S = setType('u32s', { values: SetU32Schema });
 
@@ -71,6 +97,29 @@ const uniform = { addressSpace: 'uniform' } as const;
 export const GridParamsSchema = new StructSchema(
     'GridParams',
     { nu: FieldType.u32, nv: FieldType.u32, size_u: FieldType.f32, size_v: FieldType.f32 },
+    uniform,
+);
+
+/** Parâmetros de `set.cells`: a grade do campo. */
+export const CellsParamsSchema = new StructSchema(
+    'CellsParams',
+    {
+        width: FieldType.u32,
+        height: FieldType.u32,
+        cell: FieldType.f32,
+        _pad: FieldType.u32,
+        origin_x: FieldType.f32,
+        origin_z: FieldType.f32,
+        block_x: FieldType.i32,
+        block_z: FieldType.i32,
+    },
+    uniform,
+);
+
+/** Parâmetros da cópia dos atributos por célula (`set.cellsRepeatBegin`, `set.cellsRepeatEnd`). */
+export const CellCopyParamsSchema = new StructSchema(
+    'CellCopyParams',
+    { elements_slot: FieldType.u32 },
     uniform,
 );
 

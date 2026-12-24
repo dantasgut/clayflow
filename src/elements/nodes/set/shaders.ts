@@ -20,6 +20,8 @@ import { noise, sampling } from '../../gpu/shaders/math';
 import { attributesLoad, attributesMix } from './attributeShaders';
 import { originWrite, SetOriginSchema } from './origin';
 import commonSource from '../../gpu/wgsl/nodes/set/set_common.wgsl?raw';
+import cellsSource from '../../gpu/wgsl/nodes/set/set_cells.wgsl?raw';
+import cellFrameSource from '../../gpu/wgsl/nodes/set/set_cell_frame.wgsl?raw';
 import gridSource from '../../gpu/wgsl/nodes/set/set_grid.wgsl?raw';
 import displaceReadySource from '../../gpu/wgsl/nodes/set/set_displace_ready.wgsl?raw';
 import displaceSource from '../../gpu/wgsl/nodes/set/set_displace.wgsl?raw';
@@ -40,6 +42,9 @@ import compactSource from '../../gpu/wgsl/nodes/set/set_compact.wgsl?raw';
 import meshOutputSource from '../../gpu/wgsl/nodes/set/set_mesh_output.wgsl?raw';
 import pointsOutputSource from '../../gpu/wgsl/nodes/set/set_points_output.wgsl?raw';
 import {
+    CellGridSchema,
+    CellsParamsSchema,
+    SetCellSchema,
     DisplaceParamsSchema,
     DistributeParamsSchema,
     GridParamsSchema,
@@ -96,6 +101,11 @@ export const setResources = Object.freeze({
         schema: SetInstanceSchema,
         array: true,
     }),
+    cellsIn: storage('set_cells_in', 'read', { schema: SetCellSchema, array: true }),
+    cellsOut: storage('set_cells_out', 'read_write', { schema: SetCellSchema, array: true }),
+    cellGridIn: storage('cell_grid_in', 'read', { schema: CellGridSchema, array: true }),
+    cellGridOut: storage('cell_grid_out', 'read_write', { schema: CellGridSchema, array: true }),
+    cellsParams: params('cells_params', CellsParamsSchema),
     u32In: storage('set_u32_in', 'read', { wgsl: 'u32', array: true }),
     u32Out: storage('set_u32_out', 'read_write', { wgsl: 'u32', array: true }),
     /** Registros `SetCount` do grafo, em leitura (`set_count_level`, kernels despachados pelo mesmo registro). */
@@ -135,6 +145,17 @@ export const setCommon = wgslModule({
     source: commonSource,
     requires: [SCAN_GROUP.module],
 });
+
+/** `set.cells` (spec 050). */
+export const setCells = wgslModule({
+    name: 'set_cells',
+    source: cellsSource,
+    requires: [setCommon, R.cellsParams, R.cellsOut, R.cellGridOut],
+    structs: [CellsParamsSchema, SetCellSchema, CellGridSchema],
+});
+
+/** A célula em avaliação e o índice das vizinhas (spec 050). */
+export const cellFrame = wgslModule({ name: 'set_cell_frame', source: cellFrameSource });
 
 /** `set.grid`. */
 export const setGrid = wgslModule({

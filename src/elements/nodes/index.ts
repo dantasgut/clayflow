@@ -2,6 +2,7 @@ import type { NodeDefinition } from '../../scene/graph/NodeDefinition';
 import type { AttributeDomain, AttributeType } from '../../scene/graph/AttributeLayout';
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
+import { cellNeighbor } from './set/cells';
 import { instanceOnPoints } from './set/instances';
 import { instancesOutput } from './set/instancesOutput';
 import { nearest, raycast } from './set/query';
@@ -47,6 +48,9 @@ import {
     joinGeometry,
     subdivide,
     realizeCopies,
+    cells,
+    cellsRepeatBegin,
+    cellsRepeatEnd,
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
@@ -61,6 +65,7 @@ export {
     MESH,
     POINTS,
     INSTANCES,
+    CELLS,
     U32S,
     MeshTriangleSchema,
     SetPointSchema,
@@ -91,6 +96,13 @@ export {
     instancesOutput,
     type CarriedAttribute,
 } from './set';
+/**
+ * O campo em grade (spec 050): `cellNeighbor(nome, tipo, [colunas, linhas])` é o nó de ponto que lê, na regra de uma
+ * célula, o atributo de uma célula vizinha. O campo nasce em `nodes.set.cells`, os valores entram com
+ * `storeAttribute(nome, tipo, 'cell', 'cells')` e um trecho se repete entre `nodes.set.cellsRepeatBegin` e
+ * `nodes.set.cellsRepeatEnd`.
+ */
+export { cellNeighbor } from './set/cells';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';
@@ -122,6 +134,9 @@ const set = {
     subdivide,
     instanceOnPoints: instanceOnPoints(),
     realizeCopies,
+    cells,
+    cellsRepeatBegin,
+    cellsRepeatEnd,
 } as const;
 
 /**
@@ -194,7 +209,7 @@ export const defaultNodeRegistry = new NodeRegistry([
 // Os nós de atributo são criados por função, com o nome, o tipo e o domínio do atributo no nome do nó (spec 049): o
 // registro os refaz pelo nome.
 const ATTRIBUTE_TYPES: readonly string[] = ['f32', 'vec3f', 'color', 'i32', 'bool'];
-const ATTRIBUTE_DOMAINS: readonly string[] = ['point', 'face', 'instance'];
+const ATTRIBUTE_DOMAINS: readonly string[] = ['point', 'face', 'instance', 'cell'];
 /** As partes de `a.b.c…` quando são exatamente `count`; senão `undefined`. */
 const parts = (rest: string, count: number): string[] | undefined => {
     const list = rest.split('.');
@@ -209,7 +224,7 @@ defaultNodeRegistry.family('input.attribute.', (rest) => {
 defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
     const p = parts(rest, 4);
     if (p === undefined || !ATTRIBUTE_TYPES.includes(p[3]!)) return undefined;
-    const known = ['mesh.point', 'mesh.face', 'points.point', 'instances.instance'];
+    const known = ['mesh.point', 'mesh.face', 'points.point', 'instances.instance', 'cells.cell'];
     if (!known.includes(`${p[0]}.${p[1]}`)) return undefined;
     return storeAttribute(
         p[2]!,
@@ -217,6 +232,14 @@ defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
         p[1] as AttributeDomain,
         p[0] as AttributeCarrier,
     );
+});
+// O nó que lê uma célula vizinha leva o atributo, o tipo e o deslocamento no nome (spec 050).
+defaultNodeRegistry.family('input.cellNeighbor.', (rest) => {
+    const p = parts(rest, 4);
+    if (p === undefined || !ATTRIBUTE_TYPES.includes(p[1]!)) return undefined;
+    const offset = [Number(p[2]), Number(p[3])] as const;
+    if (!offset.every(Number.isInteger)) return undefined;
+    return cellNeighbor(p[0]!, p[1] as AttributeType, offset);
 });
 defaultNodeRegistry.family('set.instanceOnPoints.carry.', (rest) => {
     const list = rest.split('.');

@@ -2,21 +2,23 @@ import { FieldType } from '../descriptors/FieldType';
 import { StructSchema } from '../descriptors/StructSchema';
 import { NodeGraphError } from './NodeGraphError';
 
-// Atributos com nome na geometria de um grafo de conjunto (spec 049, D2): cada domínio (ponto, face, cópia) leva um
+// Atributos com nome na geometria de um grafo de conjunto (spec 049, D2): cada domínio (ponto, face, cópia; a célula de
+// um campo em grade, spec 050) leva um
 // buffer só, de registro gerado — a união dos atributos que o grafo guarda naquele domínio. O compilador do grafo
 // infere o layout e confere as leituras; os kernels leem e escrevem os campos pelo nome.
 
 /** Tipo de um atributo; `color` é um `vec3f` (a distinção é do autor) e `bool` é guardado como `u32`. */
 export type AttributeType = 'f32' | 'vec3f' | 'color' | 'i32' | 'bool';
 
-/** Onde o atributo mora: por ponto, por face ou por cópia. */
-export type AttributeDomain = 'point' | 'face' | 'instance';
+/** Onde o atributo mora: por ponto, por face, por cópia ou por célula de um campo em grade (spec 050). */
+export type AttributeDomain = 'point' | 'face' | 'instance' | 'cell';
 
 /** Os domínios, na ordem em que os layouts são gerados. */
 export const ATTRIBUTE_DOMAINS: readonly AttributeDomain[] = Object.freeze([
     'point',
     'face',
     'instance',
+    'cell',
 ]);
 
 /** Um atributo: o nome (identificador WGSL), o tipo e o domínio. */
@@ -73,6 +75,7 @@ const STRUCT_NAME: Readonly<Record<AttributeDomain, string>> = Object.freeze({
     point: 'PointAttributes',
     face: 'FaceAttributes',
     instance: 'InstanceAttributes',
+    cell: 'CellAttributes',
 });
 
 /** Registros gerados, por nome: dois grafos com os mesmos atributos num domínio usam o mesmo registro. */

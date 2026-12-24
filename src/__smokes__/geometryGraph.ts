@@ -24,6 +24,7 @@ import {
     attributeChannels,
     BoxGeometry,
     attributeInput,
+    cellNeighbor,
     Camera,
     convertDomain,
     compareOps,
@@ -54,6 +55,7 @@ import {
     storeAttribute,
     Transform,
 } from 'clayflow/web';
+import { averageRule, cellRepeat } from '../elements/nodes/reference/cells';
 import { closestOnMesh } from '../elements/nodes/reference/query';
 import { fieldBuiltin } from '../elements/nodes/reference/field';
 import { FIELD_WIND } from '../elements/gpu/shaders/constants';
@@ -3403,7 +3405,124 @@ async function caseTerrain(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * O campo em grade (spec 050, fase A): 33 × 33 células com a distância ao centro guardada por célula, e a média da
+ * célula com as quatro vizinhas repetida 50 vezes — contra a referência em precisão dupla. O mesmo grafo com teto de 7
+ * voltas por quadro dá o mesmo resultado, em 8 quadros.
+ */
+async function caseCells(): Promise<void> {
+    log('caso grade');
+    const N = 33;
+    const CELL = 0.25;
+    const TIMES = 50;
+    const build = (perFrame: number): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                c: nodes.set.cells.with({ resolution: [N, N], cell: CELL }),
+                p: graphArgument('position'),
+                len: nodes.math.length,
+                seed: storeAttribute('height', 'f32', 'cell', 'cells'),
+                open: nodes.set.cellsRepeatBegin,
+                self: attributeInput('height', 'f32', 'cell').with({}),
+                left: cellNeighbor('height', 'f32', [-1, 0]).with({}),
+                right: cellNeighbor('height', 'f32', [1, 0]).with({}),
+                down: cellNeighbor('height', 'f32', [0, -1]).with({}),
+                up: cellNeighbor('height', 'f32', [0, 1]).with({}),
+                s1: nodes.math.add,
+                s2: nodes.math.add,
+                s3: nodes.math.add,
+                s4: nodes.math.add,
+                fifth: nodes.math.value.with({ value: 0.2 }),
+                mean: nodes.math.mul,
+                blur: storeAttribute('height', 'f32', 'cell', 'cells'),
+                close: nodes.set.cellsRepeatEnd.with({ times: TIMES, perFrame }),
+            },
+            links: [
+                ['c.cells', 'seed.cells'],
+                ['p.value', 'len.v'],
+                ['len.value', 'seed.value'],
+                ['seed.cells', 'open.cells'],
+                ['open.cells', 'blur.cells'],
+                ['self.value', 's1.a'],
+                ['left.value', 's1.b'],
+                ['s1.value', 's2.a'],
+                ['right.value', 's2.b'],
+                ['s2.value', 's3.a'],
+                ['down.value', 's3.b'],
+                ['s3.value', 's4.a'],
+                ['up.value', 's4.b'],
+                ['s4.value', 'mean.a'],
+                ['fifth.value', 'mean.b'],
+                ['mean.value', 'blur.value'],
+                ['blur.cells', 'close.cells'],
+                ['open.cells', 'close.begin'],
+            ],
+        });
+    // A referência: a mesma semente (a distância do centro da célula à origem, em f32) e as mesmas 50 voltas.
+    const seed = new Float64Array(N * N);
+    for (let y = 0; y < N; y++)
+        for (let x = 0; x < N; x++)
+            seed[y * N + x] = Math.fround(
+                Math.hypot((x + 0.5 - N / 2) * CELL, (y + 0.5 - N / 2) * CELL),
+            );
+    const expected = cellRepeat({ width: N, height: N, values: seed }, TIMES, averageRule).values;
+    const app = await createApp();
+    const whole = new SetGraph({ graph: build(0) });
+    const sliced = new SetGraph({ graph: build(7) });
+    // O grafo não tem saída de malha: o alvo (que o estágio pede a toda entidade com grafo) fica vazio.
+    const empty = (): GraphGeometry => new GraphGeometry({ vertexCapacity: 3, indexCapacity: 3 });
+    const a = app.world.insert(whole.add(empty()).add(new Transform()));
+    const b = app.world.insert(sliced.add(empty()).add(new Transform()));
+    await settle(app, 300);
+    for (let k = 0; k < 12; k++) app.step(1 / 60);
+    const worst = async (entity: number, label: string): Promise<number> => {
+        const out = await readBuffer(
+            app,
+            graphBuffer(app, entity, 'blur.cells.@cell') as never,
+            `geometry_graph_cells_${label}`,
+        );
+        let e = 0;
+        for (let i = 0; i < N * N; i++) e = Math.max(e, Math.abs(out[i]! - expected[i]!));
+        return e;
+    };
+    const [ea, eb] = [await worst(a, 'whole'), await worst(b, 'sliced')];
+    log(
+        `  ${N} × ${N} células, ${TIMES} voltas: maior erro contra a referência ${ea.toExponential(2)}; com 7 voltas por quadro ${eb.toExponential(2)}`,
+    );
+    check(
+        ea <= 1e-5,
+        `grade: a repetição confere com a referência (${ea.toExponential(2)} ≤ 1e-5)`,
+    );
+    check(
+        eb <= 1e-5,
+        `grade: com teto por quadro, o mesmo resultado (${eb.toExponential(2)} ≤ 1e-5)`,
+    );
+    // Um valor novo recomeça a repetição: 50 voltas a 7 por quadro são 8 quadros até o grafo ficar em dia.
+    const flow = app.flows
+        .frameOrder()
+        .find((f) => f instanceof GraphFlow && f.isStale(b) !== undefined) as GraphFlow;
+    sliced.values.close_perFrame = 7;
+    sliced.values.c_cell = CELL;
+    sliced.values.close_times = TIMES - 1;
+    app.step(1 / 60);
+    sliced.values.close_times = TIMES;
+    let frames = 0;
+    do {
+        app.step(1 / 60);
+        frames++;
+    } while (flow.isStale(b) === true && frames < 40);
+    log(`  valor editado: ${frames} quadros até o grafo ficar em dia (esperado 8)`);
+    check(frames === 8, `grade: 50 voltas a 7 por quadro levam 8 quadros (${frames})`);
+    const again = await worst(b, 'again');
+    check(
+        again <= 1e-5,
+        `grade: o resultado depois de recomeçar confere (${again.toExponential(2)})`,
+    );
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    grade: caseCells,
     atributo: caseAttribute,
     campo: caseField,
     operacoes: caseOperations,
