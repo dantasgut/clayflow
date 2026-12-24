@@ -900,7 +900,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             present.add(id);
             const levels = this.pools.bufferOf(collider, 'levels');
             const first = fields.slotOf(id);
-            if (levels === undefined || levels.subkind !== 'storage' || first === undefined) {
+            if (levels?.subkind !== 'storage' || first === undefined) {
                 this.dirty = true;
                 continue;
             }

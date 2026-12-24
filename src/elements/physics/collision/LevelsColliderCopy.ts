@@ -53,7 +53,7 @@ export class LevelsColliderCopy implements WorkPart {
         ctx.work.use(this);
         ctx.work.refresh();
         const buffer = ctx.resources.bufferOf(ctx.work, `${this.id}:params`);
-        if (buffer === undefined || buffer.subkind !== 'uniform')
+        if (buffer?.subkind !== 'uniform')
             throw new Error(`${this.id}: o trabalho do estágio não está na cena.`);
         this.params = buffer;
     }
