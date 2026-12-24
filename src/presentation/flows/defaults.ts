@@ -55,6 +55,7 @@ import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
 import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
 import { Transform } from '../../elements/scene/Transform';
 import { InstanceRange } from '../../elements/geometry/InstanceRange';
+import { OceanFlow } from '../../elements/water/OceanFlow';
 import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { GraphFlow, GraphQueryFlow, type GraphFlowOptions } from '../../scene/graph/GraphFlow';
@@ -646,6 +647,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'transformRound',
         phase: 'transform',
     });
+    // O mar por espectro (spec 050): as ondas de cada `Ocean` da cena, a cada quadro.
+    const oceanRegistration = flows.register((ctx) => new OceanFlow(ctx), {
+        type: 'ocean',
+        phase: 'transform',
+    });
     // Céu físico (spec 033): as tabelas da atmosfera e a vista do céu.
     const skyRegistration = flows.register((ctx) => new SkyFlow(ctx), {
         type: 'sky',
@@ -922,6 +928,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             graphRegistration,
             graphQueryRegistration,
             transformRoundRegistration,
+            oceanRegistration,
             skyRegistration,
             cloudNoiseRegistration,
             fluidFieldRegistration,

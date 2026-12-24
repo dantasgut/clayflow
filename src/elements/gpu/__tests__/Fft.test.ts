@@ -32,8 +32,8 @@ describe('Fft', () => {
         const rec = recordingFrame();
         fft.record(rec.frame, 'OceanFlow');
         expect(rec.passes.map((p) => [p.label, p.dispatches[0]])).toEqual([
-            ['OceanFlow', [1, 256, 4]],
-            ['OceanFlow', [1, 256, 4]],
+            ['OceanFlow', [256 * 4 * 256, 256]],
+            ['OceanFlow', [256 * 4 * 256, 256]],
         ]);
         fft.dispose();
     });

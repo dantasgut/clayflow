@@ -3,6 +3,7 @@ import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { SCAN_GROUP } from '../shaders/constants';
+import { constants } from '../shaders/math';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import scanLocalSource from './wgsl/scan_local.wgsl?raw';
@@ -694,6 +695,6 @@ export const fftResources = Object.freeze({
 export const fftKernel = wgslModule({
     name: 'fft',
     source: fftSource,
-    requires: [SCAN_GROUP.module, fftResources.params, fftResources.data],
+    requires: [SCAN_GROUP.module, constants, fftResources.params, fftResources.data],
     structs: [FftParamsSchema],
 });

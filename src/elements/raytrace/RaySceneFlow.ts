@@ -56,6 +56,8 @@ import { LOBES } from '../material/pbr/lobes';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
 import { GEOMETRY_ROUNDS } from '../../scene/graph/geometryRounds';
+import { orderGraphs } from '../../scene/graph/graphOrder';
+import { queriedEntities } from '../../scene/graph/queryRuntime';
 import { SetGraph } from '../../scene/graph/SetGraph';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { Transform } from '../scene/Transform';
@@ -220,6 +222,8 @@ interface Blas {
     index: number;
     /** Construída alguma vez com os dados atuais. */
     built: boolean;
+    /** A geometria (escrita pela GPU) já foi gravada alguma vez: pode ser construída. */
+    written: boolean;
     /** O que gravar neste quadro (decidido no `framePrepare`). */
     action: 'build' | 'refit' | 'none';
     /**
@@ -394,14 +398,17 @@ function decideConsulting(
         readonly built: boolean;
         readonly indirect: boolean;
         readonly geometry?: Geometry | undefined;
+        written: boolean;
         action: 'build' | 'refit' | 'none';
     }[],
     world: World,
     resources: ResourceDirectory,
 ): void {
     for (const b of order) {
-        if (b.geometry === undefined || !b.built || !consultingBlas(b, world)) continue;
+        if (b.geometry === undefined || !consultingBlas(b, world)) continue;
         const produced = resources.isProduced(b.geometry, 'vertices');
+        if (produced) b.written = true;
+        if (!b.built) continue;
         b.action = produced ? (b.indirect ? 'build' : 'refit') : 'none';
     }
 }
@@ -419,12 +426,36 @@ function structureChanged(
 /** Os estágios que produzem geometria antes da estrutura de raios (os `type`): o estado que ela lê. */
 const GEOMETRY_WRITERS = ['SurfaceFlow', 'SoftSurfaceFlow', 'DiffuseFlow', 'GraphFlow'] as const;
 
-/** A hierarquia de baixo é da geometria de um grafo que consulta a cena (spec 049: gravada depois, nas rodadas)? */
+/**
+ * A hierarquia de baixo é da geometria de um grafo do estágio de depois da cena — o que consulta outra geometria (spec
+ * 049) ou lê a vista (spec 050) —, gravada depois, nas rodadas?
+ */
 function consultingBlas(b: { readonly users: ReadonlySet<EntityId> }, world: World): boolean {
     for (const id of b.users)
-        for (const r of world.resourcesOf(id))
-            if (r instanceof SetGraph && r.consults.length > 0) return true;
+        for (const r of world.resourcesOf(id)) if (r instanceof SetGraph && r.late) return true;
     return false;
+}
+
+/**
+ * O nível de cada grafo tardio da cena nas rodadas da geometria (spec 049): 0 se não consulta a geometria de outro grafo
+ * tardio; senão, um a mais que o maior nível dos que consulta — a mesma ordem em que o estágio deles os grava.
+ */
+function lateGraphLevels(world: World): ReadonlyMap<EntityId, number> {
+    const reads = new Map<EntityId, EntityId[]>();
+    for (const id of world.queryBySchema(SetGraph.schema))
+        for (const r of world.resourcesOf(id))
+            if (r instanceof SetGraph && r.late) reads.set(id, queriedEntities(r.consults, world));
+    return orderGraphs(reads).levels;
+}
+
+/** O nível do grafo tardio dono da geometria da hierarquia `b` (o maior entre os donos; 0 sem dono tardio). */
+function blasLevel(
+    b: { readonly users: ReadonlySet<EntityId> },
+    levels: ReadonlyMap<EntityId, number>,
+): number {
+    let level = 0;
+    for (const id of b.users) level = Math.max(level, levels.get(id) ?? 0);
+    return level;
 }
 
 /**
@@ -652,9 +683,14 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     recordCoupling(frame: Frame, _bound: BoundFlow, slots: number): void {
         const round = this.round++;
         if (slots === 1) this.recordPart(frame, 'all');
-        else if (round === 0) this.recordPart(frame, 'early');
-        else this.recordPart(frame, round % 2 === 1 ? 'lateBlas' : 'lateTlas');
+        else if (round === 0) {
+            this.lateLevels = lateGraphLevels(this.world);
+            this.recordPart(frame, 'early');
+        } else this.recordPart(frame, round % 2 === 1 ? 'lateBlas' : 'lateTlas', (round - 1) >> 1);
     }
+
+    /** O nível de cada grafo tardio nas rodadas deste quadro (calculado na primeira rodada). */
+    private lateLevels: ReadonlyMap<EntityId, number> = new Map();
 
     /** A rodada do quadro (zerada no `framePrepare`). */
     private round = 0;
@@ -663,7 +699,11 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
      * Grava uma parte da estrutura: tudo (`all`); tudo menos as geometrias dos grafos que consultam a cena (`early`); só as
      * hierarquias de baixo delas (`lateBlas`); ou só a hierarquia de cima, reajustada (`lateTlas`).
      */
-    private recordPart(frame: Frame, part: 'all' | 'early' | 'lateBlas' | 'lateTlas'): void {
+    private recordPart(
+        frame: Frame,
+        part: 'all' | 'early' | 'lateBlas' | 'lateTlas',
+        level = 0,
+    ): void {
         const scratch = this.scratch;
         const shared = this.shared;
         if (scratch === undefined || shared === undefined || this.unsupported) return;
@@ -676,6 +716,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 b.action !== 'none'
                 && part !== 'lateTlas'
                 && (part === 'all' || consultingBlas(b, this.world) === (part === 'lateBlas'))
+                // Na rodada de um nível, só as geometrias que os grafos desse nível acabaram de gravar.
+                && (part !== 'lateBlas' || blasLevel(b, this.lateLevels) === level)
                 && (b.kind === KIND_SPHERES
                     ? b.gatherSpheres !== undefined
                     : b.gatherVertices !== undefined && b.gatherTriangles !== undefined),
@@ -954,6 +996,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     vertexBase: 0,
                     index: 0,
                     built: false,
+                    written: false,
                     action: 'none',
                     rebuild: false,
                     sources: undefined,
@@ -1018,6 +1061,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             vertexBase: 0,
             index: 0,
             built: false,
+            written: false,
             action: 'none',
             rebuild: false,
             sources: undefined,
@@ -1092,6 +1136,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 vertexBase: 0,
                 index: 0,
                 built: false,
+                written: false,
                 action: 'none',
                 rebuild: false,
                 sources: undefined,
@@ -1200,7 +1245,11 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             const geometry = b.geometry!;
             const gpuWritten = this.resources.hasGpuWriter(geometry, 'vertices');
             const produced = this.resources.isProduced(geometry, 'vertices');
-            if (b.gatherVertices === undefined || (gpuWritten && !b.built && !produced))
+            // A geometria escrita pela GPU só é construída depois de gravada uma vez — e a marca de gravação vale um
+            // quadro só: fica guardado que ela já foi gravada, para a construção acontecer quando os programas ficarem
+            // prontos (um grafo parado não grava de novo).
+            if (produced) b.written = true;
+            if (b.gatherVertices === undefined || (gpuWritten && !b.built && !b.written))
                 b.action = 'none';
             else if (!b.built || (produced && b.indirect)) b.action = 'build';
             else b.action = produced ? 'refit' : 'none';

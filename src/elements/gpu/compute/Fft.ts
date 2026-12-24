@@ -3,7 +3,11 @@ import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
 import type { WorkContext, WorkPart } from '../../../scene/flows/FlowWork';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
+import { SCAN_GROUP } from '../shaders/constants';
 import { fftKernel, FftParamsSchema, fftResources } from './shaders';
+
+/** Invocações do grupo de trabalho da transformada: uma linha inteira (até 256 elementos). */
+const FFT_GROUP = SCAN_GROUP.value;
 
 /** Opções de `Fft`. */
 export interface FftOptions {
@@ -106,7 +110,8 @@ export class Fft implements WorkPart {
             if (kernel === undefined) throw new Error(`${this.id}: record antes de prepare.`);
             frame.compute(label, (pass) => {
                 this.ctx.work.pipelines.use(pass.bind, kernel);
-                pass.dispatch.workgroups(1, this.size, this.fields);
+                // Um grupo de 256 por linha de cada campo.
+                pass.dispatch.invocations(this.size * this.fields * FFT_GROUP, FFT_GROUP);
             });
         }
     }

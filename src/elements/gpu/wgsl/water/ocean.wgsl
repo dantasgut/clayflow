@@ -1,0 +1,132 @@
+// O mar por espectro (spec 050, fase D; Tessendorf, "Simulating ocean water", 2001): a superfície é a soma de ondas
+// de todos os números de onda de uma grade, cada uma com a amplitude do espectro de vento e a fase que anda com o
+// tempo pela relação de dispersão, somadas por transformada rápida de Fourier. Em `cascades` cascatas de N × N, cada
+// uma com um lado de repetição (`lengths`) e a sua faixa de números de onda — as faixas não se sobrepõem, e nenhuma
+// energia é contada duas vezes.
+//
+//   - `ocean_spectrum_main` (quando os parâmetros mudam): a amplitude inicial de cada onda, h₀(k) — um número complexo
+//     de distribuição normal com a variância do espectro — e a conjugada da de −k.
+//   - `ocean_evolve_main` (a cada quadro): h(k, t) = h₀(k) e^(iωt) + conj(h₀(−k)) e^(−iωt), e os quatro campos que a
+//     transformada leva ao espaço — cada um junta dois campos reais (a + i b): o deslocamento horizontal (x, z); a
+//     altura e a derivada cruzada do deslocamento; as inclinações (x, z); as derivadas do deslocamento (xx, zz).
+//   - `ocean_assemble_main` (depois da transformada): as ondas de cada cascata — o deslocamento (o horizontal já com o
+//     fator `choppiness`), a altura, as inclinações e as derivadas do deslocamento horizontal (delas sai o Jacobiano:
+//     abaixo de zero a onda dobrou sobre si, a quebra).
+// A frequência de cada onda é arredondada a um múltiplo de 2π / `repeat`: o mar se repete a cada `repeat` segundos e a
+// fase é exata em f32 a qualquer hora.
+// Requer: ocean_spectrum, ocean, time, ocean_initial, fft_data (os campos), ocean_waves, WORKGROUP_SIZE.
+
+fn ocean_cmul(a: vec2f, b: vec2f) -> vec2f {
+    return vec2f(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+// O número de onda do índice (ix, iz) da cascata `c`: as frequências negativas na metade de cima da grade.
+fn ocean_wave(c: u32, n: u32) -> vec2f {
+    let size = ocean.size;
+    let half = i32(size / 2u);
+    var i = vec2i(i32(n % size), i32(n / size));
+    if (i.x >= half) { i.x -= i32(size); }
+    if (i.y >= half) { i.y -= i32(size); }
+    return vec2f(i) * (TAU / ocean.lengths[c]);
+}
+
+// A faixa de números de onda da cascata `c`: da metade do maior número de onda da cascata anterior à metade do maior
+// da própria (a última vai até o fim).
+fn ocean_band(c: u32) -> vec2f {
+    let top = 0.25 * TAU * f32(ocean.size);
+    var lo = 0.0;
+    if (c > 0u) { lo = top / ocean.lengths[c - 1u]; }
+    var hi = 3.0e38;
+    if (c + 1u < ocean.cascades) { hi = top / ocean.lengths[c]; }
+    return vec2f(lo, hi);
+}
+
+fn ocean_hash(v: u32) -> u32 {
+    var x = v;
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+// A amplitude inicial da onda de índice inteiro `i` (colunas, linhas; com sinal) da cascata `c`.
+fn ocean_initial_at(c: u32, i: vec2i) -> vec2f {
+    let dk = TAU / ocean.lengths[c];
+    let k = vec2f(i) * dk;
+    let len = length(k);
+    let band = ocean_band(c);
+    if (len < band.x || len >= band.y || len < 0.5 * dk) { return vec2f(0.0); }
+    // Dois números uniformes pela posição da onda, pela cascata e pela semente; daí dois normais (Box–Muller).
+    let seed = ocean_hash(bitcast<u32>(i.x) * 0x9e3779b1u ^ ocean_hash(bitcast<u32>(i.y) + 0x632be5abu) ^ (c * 0x85ebca6bu) ^ ocean.seed);
+    let u1 = (f32(ocean_hash(seed) >> 8u) + 1.0) / 16777217.0;
+    let u2 = f32(ocean_hash(seed ^ 0xa511e9b3u) >> 8u) / 16777216.0;
+    let r = sqrt(-2.0 * log(u1));
+    let gauss = vec2f(r * cos(TAU * u2), r * sin(TAU * u2));
+    // E|h₀|² = S(k) Δk² / 2: a metade da energia da onda (a outra está na de −k).
+    return gauss * sqrt(0.5 * ocean_energy(k)) * dk * 0.7071067811865476;
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn ocean_spectrum_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+    let per = ocean.size * ocean.size;
+    if (i >= ocean.cascades * per) { return; }
+    let c = i / per;
+    let n = i % per;
+    let size = i32(ocean.size);
+    var at = vec2i(i32(n % ocean.size), i32(n / ocean.size));
+    if (at.x >= size / 2) { at.x -= size; }
+    if (at.y >= size / 2) { at.y -= size; }
+    let here = ocean_initial_at(c, at);
+    let there = ocean_initial_at(c, -at);
+    ocean_initial[i] = vec4f(here, there.x, -there.y);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn ocean_evolve_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+    let per = ocean.size * ocean.size;
+    if (i >= ocean.cascades * per) { return; }
+    let c = i / per;
+    let n = i % per;
+    let k = ocean_wave(c, n);
+    let len = length(k);
+    var h = vec2f(0.0);
+    if (len > 1e-6) {
+        // A fase em voltas: a frequência num múltiplo de 2π / repeat, e a fração do período de repetição.
+        let turns = round(ocean_dispersion(len, ocean.depth) * ocean.repeat / TAU);
+        let phase = TAU * fract(turns * fract(time.elapsed / ocean.repeat));
+        let spin = vec2f(cos(phase), sin(phase));
+        let start = ocean_initial[i];
+        h = ocean_cmul(start.xy, spin) + ocean_cmul(start.zw, vec2f(spin.x, -spin.y));
+    }
+    let inv = select(0.0, 1.0 / len, len > 1e-6);
+    let base = c * 4u * per + n;
+    // Dx + i Dz, com D(k) = −i (k / |k|) h.
+    fft_data[base] = ocean_cmul(h, vec2f(k.y * inv, -k.x * inv));
+    // h + i ∂Dx/∂z.
+    fft_data[base + per] = ocean_cmul(h, vec2f(1.0, k.x * k.y * inv));
+    // ∂h/∂x + i ∂h/∂z.
+    fft_data[base + 2u * per] = ocean_cmul(h, vec2f(-k.y, k.x));
+    // ∂Dx/∂x + i ∂Dz/∂z.
+    fft_data[base + 3u * per] = ocean_cmul(h, vec2f(k.x * k.x * inv, k.y * k.y * inv));
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn ocean_assemble_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+    let per = ocean.size * ocean.size;
+    if (i >= ocean.cascades * per) { return; }
+    let c = i / per;
+    let n = i % per;
+    let base = c * 4u * per + n;
+    let shift = fft_data[base];
+    let rise = fft_data[base + per];
+    let slope = fft_data[base + 2u * per];
+    let stretch = fft_data[base + 3u * per];
+    let chop = ocean.choppiness;
+    ocean_waves[2u * i] = vec4f(chop * shift.x, rise.x, chop * shift.y, chop * rise.y);
+    ocean_waves[2u * i + 1u] = vec4f(slope.x, slope.y, chop * stretch.x, chop * stretch.y);
+}

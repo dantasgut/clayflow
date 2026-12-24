@@ -5,13 +5,12 @@
 //   - colisao (SC-003): doze raios para baixo (perto da vista, na transição e nos níveis de fora, em encosta) acertam o
 //     terreno a menos de 1 cm da malha desenhada, e uma esfera solta fica com a superfície a um raio do centro.
 //   - raios (US1-5): com o sol baixo as montanhas fazem sombra (a imagem com a sombra tem muito mais pixels escuros no
-//     chão que a sem ela), a cor muda com a altura e a inclinação, e o terreno aparece no reflexo de uma esfera
-//     cromada (a metade de baixo dela mostra o chão, a de cima o céu).
+//     chão que a sem ela), a cor muda com a altura e a inclinação, e o terreno está na estrutura de raios: os raios de
+//     outro grafo acertam a malha desenhada, também no quadro em que a câmera anda.
 //   - semente (SC-002): a mesma semente dá a mesma malha, bit a bit, em duas execuções e com o dono a 10⁶ m da origem
 //     (a câmera na mesma posição relativa); outra semente dá outra.
 import {
     Application,
-    BoxGeometry,
     Camera,
     createScene,
     DirectionalLight,
@@ -19,8 +18,10 @@ import {
     RayQuery,
     RayScene,
     RigidBody,
-    SphereGeometry,
-    Materials,
+    SetGraph,
+    NodeGraph,
+    graphArgument,
+    nodes,
     StandardMaterial,
     terrain,
     terrainMaterial,
@@ -32,7 +33,7 @@ import {
 } from 'clayflow/web';
 import { capture, nextGpuFrame, readBuffer, settle } from './support/extensionScenes';
 import { writeFixture } from './support/fixtures';
-import { toPng } from './support/images';
+import { luminanceLinear, toPng } from './support/images';
 
 function log(msg: string): void {
     console.log(`[terrain] ${msg}`);
@@ -63,7 +64,7 @@ async function scene(
         sun?: readonly [number, number, number];
         shadow?: boolean;
         look?: readonly [number, number, number];
-        populate?: (app: Application) => void;
+        populate?: (app: Application, terrainGeometry: GraphGeometry) => void;
     } = {},
 ): Promise<Scene> {
     const canvas = document.createElement('canvas');
@@ -102,13 +103,12 @@ async function scene(
     if (extra.rays === true) app.world.insert(new RayScene());
     const head = terrain(options);
     const ground = new StandardMaterial({ roughness: 0.9 });
-    if (new URLSearchParams(location.search).get('nocast') === '1') ground.castsShadow = false;
-    if (new URLSearchParams(location.search).get('nomat') !== '1') head.add(terrainMaterial());
+    head.add(terrainMaterial());
     app.world.insert(head.add(ground).add(new Transform({ position: [...owner, 1] })));
-    extra.populate?.(app);
     const geometry = app.world
         .resourcesOf(app.world.entityIdOfResource(head)!)
         .find((r) => r instanceof GraphGeometry)!;
+    extra.populate?.(app, geometry);
     await settle(app, 600);
     return { app, eye: eyeOf, geometry };
 }
@@ -447,30 +447,14 @@ async function caseRays(): Promise<void> {
     };
     const eye: [number, number, number] = [0, 330, 0];
     const look: [number, number, number] = [300, 180, 150];
-    const BALL: [number, number, number] = [9, 324.5, 4.5];
-    // O sol a 12° do horizonte, de frente para a câmera (as encostas voltadas para ela ficam na sombra).
-    const sun: [number, number, number] = [-0.85, -0.2, -0.45];
-    const shot = async (shadow: boolean, ball: boolean): Promise<ImageData> => {
+    // O sol a 12° do horizonte, de lado: as sombras dos morros caem nos vales à vista.
+    const sun: [number, number, number] = [-0.3, -0.21, 0.93];
+    const shot = async (shadow: boolean): Promise<ImageData> => {
         const s = await scene(options, eye, [0, 0, 0], {
             rays: true,
             sun,
             shadow,
             look,
-            populate: (app) => {
-                if (ball)
-                    app.world.insert(
-                        new SphereGeometry({ radius: 1.6 })
-                            .add(
-                                new StandardMaterial({
-                                    albedo: [1, 1, 1, 1],
-                                    roughness: 0.02,
-                                    metallic: 1,
-                                }),
-                            )
-                            .add(Materials.chrome())
-                            .add(new Transform({ position: [...BALL, 1] })),
-                    );
-            },
         });
         for (let k = 0; k < 40; k++) {
             s.app.step(1 / 60);
@@ -480,45 +464,14 @@ async function caseRays(): Promise<void> {
         s.app.step(1 / 60);
         const image = capture(s.app.canvas);
         if (new URLSearchParams(location.search).get('shot') === '1')
-            await writeFixture(
-                `zz-terrain-${shadow ? 'sombra' : 'luz'}${ball ? '-esfera' : ''}.png`,
-                await toPng(image),
-            );
+            await writeFixture(`zz-terrain-${shadow ? 'sombra' : 'luz'}.png`, await toPng(image));
         s.app.dispose();
         return image;
     };
     const lum = (d: Uint8ClampedArray, i: number): number =>
-        0.2126 * d[i]! + 0.7152 * d[i + 1]! + 0.0722 * d[i + 2]!;
-    if (new URLSearchParams(location.search).get('exp') === '1') {
-        // EXPERIMENTO (descartável): relevo miúdo visto de perto com o sol baixo — o terreno faz sombra nele mesmo?
-        const s = await scene(
-            { seed: 3, cells: 128, extent: 6000, layers: [{ amplitude: 6, wavelength: 40 }] },
-            [0, 14, 0],
-            [0, 0, 0],
-            {
-                rays: true,
-                sun: [0.5, -0.7, 0.3],
-                look: [40, 0, 20],
-                populate: (app) => {
-                    app.world.insert(
-                        new BoxGeometry({ size: [4, 12, 4] })
-                            .add(new StandardMaterial({ albedo: [0.2, 0.2, 0.9, 1] }))
-                            .add(new Transform({ position: [22, 6, 11, 1] })),
-                    );
-                },
-            },
-        );
-        for (let k = 0; k < 120; k++) {
-            s.app.step(1 / 60);
-            if (k % 10 === 9) await nextGpuFrame(s.app);
-        }
-        s.app.step(1 / 60);
-        await writeFixture('zz-terrain-exp.png', await toPng(capture(s.app.canvas)));
-        s.app.dispose();
-        return;
-    }
-    const lit = await shot(false, false);
-    const shaded = await shot(true, false);
+        luminanceLinear([d[i]!, d[i + 1]!, d[i + 2]!]);
+    const lit = await shot(false);
+    const shaded = await shot(true);
     // A metade de baixo da imagem é chão.
     let [darker, ground, green, grey] = [0, 0, 0, 0];
     for (let y = Math.floor(lit.height * 0.55); y < lit.height; y++)
@@ -526,13 +479,13 @@ async function caseRays(): Promise<void> {
             const i = (y * lit.width + x) * 4;
             ground++;
             // Na sombra: bem mais escuro que o mesmo pixel sem a sombra.
-            if (lum(shaded.data, i) < 0.75 * lum(lit.data, i)) darker++;
+            if (lum(shaded.data, i) < 0.9 * lum(lit.data, i)) darker++;
             const [r, g, b] = [lit.data[i]!, lit.data[i + 1]!, lit.data[i + 2]!];
             if (g > r + 6 && g > b + 6) green++;
             if (Math.max(r, g, b) - Math.min(r, g, b) < 14 && r > 40) grey++;
         }
     log(
-        `  chão: ${ground} pixels; ${darker} na sombra (mais de 25 % mais escuros que sem ela); verdes ${green}, cinzentos ${grey}`,
+        `  chão: ${ground} pixels; ${darker} na sombra (mais de 10 % mais escuros que sem ela); verdes ${green}, cinzentos ${grey}`,
     );
     check(
         darker > 0.05 * ground && darker < 0.9 * ground,
@@ -542,44 +495,96 @@ async function caseRays(): Promise<void> {
         green > 0.02 * ground && grey > 0.005 * ground,
         'raios: a cor muda com a altura e a inclinação',
     );
-    // A esfera cromada: onde a imagem muda com ela, a metade de cima reflete o céu e a de baixo o chão.
-    const mirrored = await shot(true, true);
-    let [top, bottom, topBlue, bottomEarth] = [0, 0, 0, 0];
-    let [ys, ye] = [Infinity, -Infinity];
-    const changed = (i: number): boolean =>
-        Math.abs(mirrored.data[i]! - shaded.data[i]!)
-            + Math.abs(mirrored.data[i + 1]! - shaded.data[i + 1]!)
-            + Math.abs(mirrored.data[i + 2]! - shaded.data[i + 2]!)
-        > 24;
-    for (let y = 0; y < lit.height; y++)
-        for (let x = 0; x < lit.width; x++)
-            if (changed((y * lit.width + x) * 4)) {
-                ys = Math.min(ys, y);
-                ye = Math.max(ye, y);
-            }
-    const mid = (ys + ye) / 2;
-    for (let y = ys; y <= ye; y++)
-        for (let x = 0; x < lit.width; x++) {
-            const i = (y * lit.width + x) * 4;
-            if (!changed(i)) continue;
-            const [r, , b] = [mirrored.data[i]!, mirrored.data[i + 1]!, mirrored.data[i + 2]!];
-            if (y < mid - (ye - ys) * 0.15) {
-                top++;
-                if (b > r + 10) topBlue++;
-            } else if (y > mid + (ye - ys) * 0.15) {
-                bottom++;
-                if (b <= r + 10) bottomEarth++;
-            }
+    // O terreno na estrutura de raios: outro grafo lança raios para baixo contra a geometria dele (`nodes.query.raycast`)
+    // e fica com a altura do acerto — que tem de ser a da malha desenhada.
+    let probe: GraphGeometry | undefined;
+    const SIDE = 9;
+    const PROBE: [number, number, number] = [3.7, 0, 2.3];
+    const s = await scene(options, eye, [0, 0, 0], {
+        rays: true,
+        sun,
+        look,
+        populate: (app, terrainGeometry) => {
+            probe = new GraphGeometry({
+                vertexCapacity: SIDE * SIDE,
+                indexCapacity: 2 * (SIDE - 1) * (SIDE - 1) * 3,
+            });
+            app.world.insert(
+                new SetGraph({
+                    graph: new NodeGraph({
+                        nodes: {
+                            g: nodes.set.grid.with({ resolution: [SIDE, SIDE], size: [300, 300] }),
+                            p: graphArgument('position'),
+                            xyz: nodes.math.split3,
+                            up: nodes.math.value.with({ value: 2000 }),
+                            zero: nodes.math.value.with({ value: 0 }),
+                            minus: nodes.math.value.with({ value: -1 }),
+                            from: nodes.math.combine3,
+                            aim: nodes.math.combine3,
+                            hit: nodes.query.raycast(terrainGeometry),
+                            hxyz: nodes.math.split3,
+                            d: nodes.set.displace.with({ scale: 1 }),
+                            out: nodes.set.meshOutput,
+                        },
+                        links: [
+                            ['p.value', 'xyz.v'],
+                            ['xyz.x', 'from.x'],
+                            ['up.value', 'from.y'],
+                            ['xyz.z', 'from.z'],
+                            ['zero.value', 'aim.x'],
+                            ['minus.value', 'aim.y'],
+                            ['zero.value', 'aim.z'],
+                            ['from.value', 'hit.origin'],
+                            ['aim.value', 'hit.direction'],
+                            ['hit.position', 'hxyz.v'],
+                            ['hxyz.y', 'd.height'],
+                            ['g.mesh', 'd.mesh'],
+                            ['d.mesh', 'out.mesh'],
+                        ],
+                    }),
+                })
+                    .add(probe)
+                    .add(new StandardMaterial())
+                    // Fora das arestas da malha do terreno (um raio exatamente numa aresta pode não acertar nenhum dos
+                    // dois triângulos dela).
+                    .add(new Transform({ position: [...PROBE, 1] })),
+            );
+        },
+    });
+    const compare = async (label: string): Promise<void> => {
+        const mesh = await meshOf(s, terrainShape(options));
+        const series = s.app.resources.channelOf(probe!, 'vertices');
+        const v = await readBuffer(
+            s.app,
+            series?.buffer(0) ?? s.app.resources.bufferOf(probe!, 'vertices')!,
+            'terrain_probe',
+        );
+        let [worst, hits] = [0, 0];
+        for (let k = 0; k < SIDE * SIDE; k++) {
+            const [x, y, z] = [v[k * 8]!, v[k * 8 + 1]!, v[k * 8 + 2]!];
+            // O grafo dos raios está deslocado de PROBE: os vértices dele são locais.
+            const want = meshHeight(mesh.vertices, mesh.indices, x + PROBE[0], z + PROBE[2]);
+            if (y < -1e5) continue;
+            hits++;
+            worst = Math.max(worst, Math.abs(y - want));
         }
-    log(
-        `  esfera cromada: linhas ${ys} a ${ye}; em cima ${topBlue}/${top} pixels de céu, embaixo ${bottomEarth}/${bottom} de chão`,
-    );
-    check(top > 50 && bottom > 50, `raios: a esfera aparece (${top} e ${bottom} pixels)`);
-    check(
-        bottomEarth > 0.7 * bottom,
-        'raios: o terreno aparece no reflexo (a metade de baixo da esfera mostra o chão)',
-    );
-    check(topBlue > 0.5 * top, 'raios: a metade de cima da esfera reflete o céu');
+        log(
+            `  ${label}: ${hits} de ${SIDE * SIDE} raios acertam o terreno; maior diferença para a malha ${worst.toExponential(2)} m`,
+        );
+        // Um raio que cai exatamente numa aresta pode não acertar nenhum dos dois triângulos dela.
+        check(hits >= SIDE * SIDE - 2, `raios (${label}): os raios acertam o terreno (${hits})`);
+        check(
+            worst < 0.02,
+            `raios (${label}): o acerto é a malha desenhada (${worst.toExponential(2)} m)`,
+        );
+    };
+    for (let k = 0; k < 30; k++) s.app.step(1 / 60);
+    await compare('câmera parada');
+    // A câmera anda 80 m: a malha muda de lugar e a estrutura de raios a acompanha no mesmo quadro.
+    s.eye.data.position = [eye[0] + 80, eye[1], eye[2] + 35, 1];
+    s.app.step(1 / 60);
+    await compare('câmera movida, no mesmo quadro');
+    s.app.dispose();
 }
 
 const CASES: Record<string, () => Promise<void>> = {

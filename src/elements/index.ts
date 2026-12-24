@@ -22,6 +22,7 @@ export * from './fields/index';
 export * from './media/index';
 export * from './geometry/index';
 export * from './terrain/index';
+export * from './water/index';
 export * from './material/index';
 export * from './physics/bodies/index';
 export * from './physics/forcefields/index';
