@@ -115,3 +115,51 @@ páginas.
 - **M4** — FFT de 256² e de 512² em WGSL no M4: uma cascata e quatro.
 - **M5** — águas rasas de 512² e 1024² no M4, um passo.
 - **M6** — mover a âncora do domínio de partículas a cada quadro: custo e o que se perde.
+
+## 6. Medidas feitas (2026-12-24, M4 Max, 1280 × 720, modo temporal)
+
+Aval do usuário às quatro peças e às medidas: "Ok" (2026-12-24).
+
+**M1 — a óptica com a água cobrindo a tela.** Lâmina de água plana de 4 km, fundo difuso, sol, câmera a 2 m olhando
+para o horizonte; tempo de relógio por quadro (os carimbos por passe se sobrepõem no M4 e somam 7× o vão: não servem).
+
+| Cena                                | baixo   | médio   | alto    |
+| ----------------------------------- | ------- | ------- | ------- |
+| Seca (só o fundo)                   | 10,1 ms | 10,8 ms | 10,9 ms |
+| Água, fundo a 2 m                   | 37,1 ms | 37,1 ms | 58,4 ms |
+| Água, fundo a 50 m                  | 38,4 ms | 37,3 ms | 58,2 ms |
+| Água, fundo a 2 m, sem espalhamento | 38,3 ms | 37,0 ms | 57,1 ms |
+
+No perfil baixo, uma parte desligada por vez: sem as cáusticas 23,4 ms; teto de 2 interfaces 37,4 ms; reflexo desligado
+37,7 ms (sem efeito: o reflexo da interface vai no mesmo pedido da refração); refração desligada 40,5 ms (o vão cai de
+29 para 19 ms mas o relógio não — não entendido, a rever ao tratar do custo).
+
+O que se conclui:
+
+- A água em tela cheia custa hoje **27 ms além da cena seca** no perfil baixo: 2,2 quadros de 60 Hz. O SC-013 não
+  fecha com a óptica como está.
+- **Metade disso são as cáusticas** (14 ms), que hoje miram a caixa inteira da água (4 km). Com fundo a 2 m ou a 50 m o
+  custo é o mesmo: elas não se limitam à água rasa perto da vista.
+- A outra metade (13 ms) é fixa por pixel — não depende da profundidade, do espalhamento nem do teto de interfaces.
+  São ~0,9 milhão de pixels (metade por quadro, no xadrez): ~28 ns por pixel traçado.
+- Logo, o trabalho da 050 inclui o custo da óptica para a água ampla: as cáusticas só onde o fundo está perto da vista
+  e raso, e o custo fixo por pixel da refração de uma interface simples (a medir por etapa quando for tratado).
+
+**M2 — a malha grande nos raios.** O caso `scale` do `rayScene`: 999 698 triângulos de uma superfície animada, reajuste
+da hierarquia **0,87 ms por quadro** (mediana); 200/200 acertos. O número de "construção" do caso (0,39 ms) é o maior
+quadro de um passe só e não mede a construção inteira — não usado.
+
+O que se conclui: uma malha de **topologia fixa** de 1 milhão de triângulos que se move todo quadro custa menos de 1 ms
+nos raios. Isso muda duas decisões:
+
+- **D4 revista** — a malha do terreno e a do mar são malhas do Grafo de Geometria em anéis de contagem fixa em volta da
+  vista (um nó de grade em anéis, com os vértices presos à grade do nível e a transição por distância), e não a malha
+  adaptativa estendida. Dez níveis de 255² a partir de 10 cm cobrem 16 km com ~1 milhão de triângulos. A malha de grafo
+  já é desenhada, faz sombra, entra nos raios (por reajuste) e nos reflexos (049).
+- **D5 revista** — a primitiva campo de altura nos raios deixa de ser necessária: os raios cruzam a mesma malha que se
+  desenha. Das quatro peças, a **P2 e a P3 saem**; ficam a P1 (o campo em grade no grafo) e a P4 (a âncora das
+  partículas), e o nó de grade em anéis entra no molde dos nós de conjunto.
+
+**M3 a M6** — ficam para a fase em que cada peça nasce (a FFT, as águas rasas, a âncora e a malha em anéis medidas no
+próprio caso de smoke), com o critério da spec; as referências dão ordens de grandeza abaixo de 1,5 ms para cada uma em
+placas mais fracas que o M4 Max.
