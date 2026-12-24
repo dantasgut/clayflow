@@ -422,3 +422,26 @@ O que estava errado na primeira entrega, e o que foi feito no lugar (pedido do u
 - Conferido: `consulta` (rodadas: B, cópias de B e C no mesmo quadro em que o chão muda; sem câmera; sem `RayScene`;
   ciclo), `espelhoAtributo`, os demais casos do `geometryGraph`, `parametricSurfaces`, `spatialQueries`, `meshCollider`,
   `transforms`, `render`, `drawCulling`, `views`, `farOrigin`, `integration`, `nodeGraphs`. 3 148 testes.
+
+## 2026-12-24 — Fechamento das rodadas: bateria final e portões
+
+- **Ordem com partículas e superfície mole.** Os leitores das matrizes de mundo anteriores à estrutura de raios nomeiam a
+  composição do quadro (`after: TransformFlow`). Os que só as leem em algumas cenas (`EmitterFlow`, `FluidSourceFlow`,
+  `SoftSurfaceFlow`) o fazem por `Flow.directions` — peça nova, pequena, na ordem do quadro: a direção vale onde o shader
+  liga o dado e não cria acesso sem ele (declarar em `uses` mudava a ordem da física e o estado do `parametricSurfaces`).
+- **Consultado que se move pela transformação.** O grafo que consulta roda de novo, no mesmo quadro, quando o `Transform`
+  do consultado ou do dono é escrito pela CPU (`poolWritten`) ou é de um corpo da GPU. Caso `consulta`: o chão sobe 0,2 só
+  pela transformação, erro 6,7·10⁻⁷.
+- **Aviso** `graphRoundsSequential` quando a ordem do quadro não deixa intercalar o grupo.
+- **Sem grafo de consulta, nenhum custo.** Um grupo sem solver não se forma (`Substeps.ts`): a estrutura de raios e a
+  composição gravam pelo `dispatch`. A composição da rodada só roda quando o estágio de consulta anuncia cópias gravadas
+  no quadro (antes recompunha todas as matrizes a cada quadro).
+- **Caso `edicao`.** O pico de relógio caía sempre na primeira edição de valor (0,5 a 1,2 ms contra a mediana 0,19), também
+  no código de antes das rodadas (1 em 6; agora 3 em 6). A primeira edição saiu da medida de tempo e é conferida à parte;
+  8 rodadas seguidas passam (mais longo 0,37 a 0,52 ms).
+- **Bateria no estado final** (um por vez): `parametricSurfaces`, `softSurface`, `particles`, `particleEffects`,
+  `spatialQueries`, `meshCollider`, `transforms`, `render`, `drawCulling`, `views`, `farOrigin`, `integration`,
+  `nodeGraphs`, `rayScene`, `caustics`, `virtualTextures`, `refraction` (597 s; 588 s antes das rodadas),
+  `globalIllumination` e os 24 casos do `geometryGraph`. Portões do workflow: lint 0 erros, formatação, ciclos, código
+  morto, tipos, 3 123 testes com cobertura, documentação, build.
+

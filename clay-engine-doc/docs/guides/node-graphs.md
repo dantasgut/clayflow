@@ -406,7 +406,9 @@ reflexos; sem `RayScene` na cena o motor avisa, `graphQueryUnavailable`) **deste
 consultam rodam depois dela, em rodadas — os que consultam o que não é de outro grafo de consulta, a cena refeita com o que
 eles gravaram (as matrizes das cópias, as hierarquias da estrutura), os do nível seguinte, e assim por diante. No mesmo
 quadro em que o chão muda, quem o consulta, as cópias dele e quem consulta a ele já têm o valor novo; com tudo parado,
-nenhuma rodada custa. A ordem é resolvida pelo motor; grafos que se consultam em ciclo são recusados (`graphCycle`, com o
+nenhuma rodada custa. O grafo que consulta roda de novo também quando o consultado ou o dono se move só pela
+transformação (o `Transform` editado, ou um corpo da física). Se a ordem do quadro não deixar intercalar as rodadas, o
+motor avisa uma vez (`graphRoundsSequential`). A ordem é resolvida pelo motor; grafos que se consultam em ciclo são recusados (`graphCycle`, com o
 caminho) e não rodam. Uma regra também amostra o campo da cena (`nodes.field.sample`) e uma imagem (`nodes.image.virtual`;
 o grafo é relido quando as páginas ficam residentes).
 
