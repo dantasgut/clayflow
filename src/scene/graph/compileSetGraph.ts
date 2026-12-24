@@ -50,6 +50,12 @@ export interface PlannedNode {
     readonly attributeOutputs: ReadonlyMap<string, PlannedSet>;
 }
 
+/**
+ * A marca do nó de ponto cujo valor muda com o tempo (spec 050: as ondas do mar): o grafo de conjunto que o usa numa
+ * regra é refeito a cada quadro.
+ */
+export const ANIMATED_TAG = 'time:animated';
+
 /** Prefixo da marca de um nó de ponto que lê um atributo: `attribute:<domínio>:<nome>:<tipo>` (spec 049). */
 export const ATTRIBUTE_TAG = 'attribute:';
 
@@ -436,6 +442,8 @@ export function compileSetGraph(
             attributeOutputs,
         });
     }
+    // Uma regra que muda com o tempo: o grafo é refeito a cada quadro.
+    if (tags.has(ANIMATED_TAG)) animated = true;
     const schedule = scheduleOf(
         nodes,
         (id) =>

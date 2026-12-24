@@ -18,6 +18,7 @@ import {
 import {
     cellsCenter,
     cellsMeshHeight,
+    cellsMeshShift,
     setCells,
     setCellsMesh,
     setCellsMeshTriangles,
@@ -59,8 +60,9 @@ const centerTarget = elementFieldTarget(
  * Com `levels` > 1, o campo tem vários níveis em volta do mesmo centro, o nível l com a célula dobrada l vezes (o
  * detalhe perto, a extensão longe), e o centro de cada um fica preso à grade dele: as amostras caem sempre nos mesmos
  * pontos do plano, e o nível só é refeito quando o centro anda duas células dele. A entrada `center` aceita uma regra
- * (o centro que acompanha a vista: `nodes.input.viewPosition`); ela recebe o parâmetro `center` em `position` e o
- * nível em `index`.
+ * (o centro que acompanha a vista: `nodes.view.position`); ela recebe o parâmetro `center` em `position` e o
+ * nível em `index`. Um nível que não mudou de lugar não é refeito pelos nós seguintes — a menos que o conteúdo mude com
+ * o tempo (`animated: 1`: as ondas de um mar).
  */
 export const cells = defineSetNode({
     name: 'set.cells',
@@ -71,6 +73,7 @@ export const cells = defineSetNode({
         cell: { type: 'f32', default: 1 },
         center: { type: 'vec2f', default: [0, 0] },
         levels: { type: 'u32', default: 1 },
+        animated: { type: 'u32', default: 0 },
     },
     capacity: ({ values }) => {
         const [w, h] = cellsResolution(values);
@@ -103,7 +106,7 @@ export const cells = defineSetNode({
                     center_x: center[0] ?? 0,
                     center_z: center[1] ?? 0,
                     generation,
-                    _pad: 0,
+                    always: ((values.animated as number | undefined) ?? 0) > 0 ? 1 : 0,
                 });
             },
             record: (frame) => {
@@ -296,12 +299,33 @@ export function cellHeightReader(layout: AttributeLayout, name: string): WgslMod
     return module;
 }
 
+const shiftReaders = new Map<string, WgslModule>();
+
+/** A leitura do atributo de deslocamento `name` (um `vec3f`) por célula, para o layout do grafo. */
+function cellShiftReader(layout: AttributeLayout, name: string): WgslModule {
+    const schema = layout.schema('cell')!;
+    const key = `${schema.name}:${name}`;
+    let module = shiftReaders.get(key);
+    if (module === undefined) {
+        const buffer = attributeBuffer(schema, 'cell', 'in');
+        module = wgslModule({
+            name: `cells_mesh_shift_${name}_${schema.name}`,
+            source: `// O deslocamento da amostra \`index\`: o atributo '${name}' por célula (spec 050; gerado do layout).\nfn cells_mesh_shift(index: u32) -> vec3f {\n    return ${buffer.name}[index].${name};\n}`,
+            requires: [buffer],
+            structs: [schema],
+        });
+        shiftReaders.set(key, module);
+    }
+    return module;
+}
+
 const meshes = new Map<string, ReturnType<typeof defineSetNode>>();
 
 /**
- * `cellsMesh(altura)`: a malha em anéis de um campo em grade (spec 050) — o nível 0 inteiro e, de cada nível seguinte, o
+ * `cellsMesh(altura, deslocamento?)`: a malha em anéis de um campo em grade (spec 050) — o nível 0 inteiro e, de cada nível seguinte, o
  * anel em volta do anterior, com a altura do atributo por célula `height` (um `f32`), a normal pela inclinação e, como
- * coordenada de textura, a posição no plano em metros. Sem fresta entre níveis: junto à borda de fora de um nível os
+ * coordenada de textura, a posição no plano em metros. Com `shift` (um atributo `vec3f` por célula: as ondas de um mar),
+ * o vértice sai do lugar em x e em z pelo deslocamento; a coordenada de textura segue sendo o ponto do plano de antes. Sem fresta entre níveis: junto à borda de fora de um nível os
  * vértices e as alturas passam aos do nível seguinte.
  *
  * A contagem de vértices e de triângulos e os índices são fixos — não dependem de onde o campo está —, então quem lê a
@@ -310,8 +334,9 @@ const meshes = new Map<string, ReturnType<typeof defineSetNode>>();
  *
  * @throws RangeError na criação do grafo se a resolução do campo não serve.
  */
-export function cellsMesh(height = 'height'): ReturnType<typeof defineSetNode> {
-    const known = meshes.get(height);
+export function cellsMesh(height = 'height', shift?: string): ReturnType<typeof defineSetNode> {
+    const key = shift === undefined ? height : `${height}.${shift}`;
+    const known = meshes.get(key);
     if (known !== undefined) return known;
     /** As células por lado e os níveis do campo de entrada, pelas capacidades dele. */
     const shape = (samples: number, levels: number): [number, number] => {
@@ -324,10 +349,15 @@ export function cellsMesh(height = 'height'): ReturnType<typeof defineSetNode> {
         return [n, levels];
     };
     const node = defineSetNode({
-        name: `set.cellsMesh.${height}`,
+        name: `set.cellsMesh.${key}`,
         inputs: { cells: CELLS },
         outputs: { mesh: MESH },
-        attributes: { reads: [{ name: height, domain: 'cell' }] },
+        attributes: {
+            reads: [
+                { name: height, domain: 'cell' },
+                ...(shift === undefined ? [] : [{ name: shift, domain: 'cell' as const }]),
+            ],
+        },
         capacity: ({ input }) => {
             const [n, levels] = shape(input('cells', 'cells'), input('cells', 'grid'));
             return {
@@ -346,7 +376,14 @@ export function cellsMesh(height = 'height'): ReturnType<typeof defineSetNode> {
                     ? setCellsMesh
                     : bindPoints(
                           setCellsMesh,
-                          new Map([[cellsMeshHeight, cellHeightReader(c.layout, height)]]),
+                          new Map([
+                              [cellsMeshHeight, cellHeightReader(c.layout, height)],
+                              ...(shift === undefined
+                                  ? []
+                                  : ([
+                                        [cellsMeshShift, cellShiftReader(c.layout, shift)],
+                                    ] as const)),
+                          ]),
                       );
             const vertices = c.output('mesh', 'vertices');
             const triangles = c.output('mesh', 'triangles');
@@ -376,6 +413,6 @@ export function cellsMesh(height = 'height'): ReturnType<typeof defineSetNode> {
             };
         },
     });
-    meshes.set(height, node);
+    meshes.set(key, node);
     return node;
 }

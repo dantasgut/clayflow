@@ -33,16 +33,26 @@ fn ocean_cascade(c: u32, xz: vec2f, word: u32) -> vec4f {
     );
 }
 
-// As ondas no ponto `xz` do plano: a soma das cascatas. O Jacobiano é o das derivadas somadas.
-fn ocean_sample(xz: vec2f) -> OceanSample {
+// Quanto da cascata `c` entra numa amostra de largura `footprint` (m): as ondas mais curtas dela têm L/64 de
+// comprimento — com a amostra maior que isso a cascata sai aos poucos (o que a amostra não representa não entra).
+fn ocean_cascade_weight(c: u32, footprint: f32) -> f32 {
+    let shortest = ocean.lengths[c] / 64.0;
+    return 1.0 - smoothstep(0.5 * shortest, 2.0 * shortest, footprint);
+}
+
+// As ondas no ponto `xz` do plano, para uma amostra de largura `footprint` (m; 0 = todas as ondas): a soma das
+// cascatas. O Jacobiano é o das derivadas somadas.
+fn ocean_sample(xz: vec2f, footprint: f32) -> OceanSample {
     var shift = vec3f(0.0);
     var slope = vec2f(0.0);
     var stretch = vec2f(0.0);
     var cross = 0.0;
     for (var c = 0u; c < 4u; c++) {
         if (c >= ocean.cascades) { break; }
-        let a = ocean_cascade(c, xz, 0u);
-        let b = ocean_cascade(c, xz, 1u);
+        let weight = ocean_cascade_weight(c, footprint);
+        if (weight <= 0.0) { continue; }
+        let a = ocean_cascade(c, xz, 0u) * weight;
+        let b = ocean_cascade(c, xz, 1u) * weight;
         shift += a.xyz;
         slope += b.xy;
         stretch += b.zw;
@@ -51,12 +61,9 @@ fn ocean_sample(xz: vec2f) -> OceanSample {
     return OceanSample(shift, slope, (1.0 + stretch.x) * (1.0 + stretch.y) - cross * cross, stretch);
 }
 
-// A altura da água acima do nível do mar no ponto `xz` (sem desfazer o deslocamento horizontal).
-fn ocean_height(xz: vec2f) -> f32 {
-    var h = 0.0;
-    for (var c = 0u; c < 4u; c++) {
-        if (c >= ocean.cascades) { break; }
-        h += ocean_cascade(c, xz, 0u).y;
-    }
-    return h;
+// A normal da superfície do mar no ponto `xz` (o ponto do plano antes do deslocamento horizontal), para uma amostra
+// de largura `footprint`: as inclinações corrigidas pelo deslocamento.
+fn ocean_normal(xz: vec2f, footprint: f32) -> vec3f {
+    let s = ocean_sample(xz, footprint);
+    return normalize(vec3f(-s.slope.x / max(0.1, 1.0 + s.stretch.x), 1.0, -s.slope.y / max(0.1, 1.0 + s.stretch.y)));
 }

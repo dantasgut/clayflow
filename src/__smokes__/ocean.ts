@@ -4,15 +4,28 @@
 //     média da energia, pela transformada da superfície lida de volta.
 //   - dispersao (SC-005): a velocidade de fase — a fase de cada onda forte anda ω(k) Δt entre dois instantes —, em água
 //     funda e em água rasa, contra a relação de dispersão.
+//   - superficie (US3): a peça `ocean(...)` com o material `seaWater()` — a malha em anéis do mar com a altura das ondas
+//     em cada vértice (contra as ondas lidas de volta), a imagem com céu e água, e o tempo do quadro.
+//   - repeticao (SC-006): visto de 2 km de altura, o mar não mostra padrão repetido (a autocorrelação da imagem).
 //   - repetivel (FR-018): o mesmo tempo e os mesmos parâmetros dão a mesma superfície, bit a bit; outra semente, outra.
 import {
     Application,
+    BoxGeometry,
     Camera,
     createScene,
+    DirectionalLight,
+    GraphGeometry,
     Ocean,
+    ocean,
     OCEAN_SIZE,
+    oceanSurfaceShape,
+    RayScene,
+    seaWater,
+    StandardMaterial,
     Transform,
+    type GpuFrameTimedPayload,
     type OceanOptions,
+    type OceanSurfaceOptions,
 } from 'clayflow/web';
 import { inverseFft2 } from '../elements/water/reference/fft';
 import {
@@ -22,7 +35,9 @@ import {
     waveNumber,
     type SeaState,
 } from '../elements/water/reference/spectrum';
-import { nextGpuFrame, readBuffer } from './support/extensionScenes';
+import { capture, nextGpuFrame, readBuffer } from './support/extensionScenes';
+import { writeFixture } from './support/fixtures';
+import { luminanceLinear, toPng } from './support/images';
 
 function log(msg: string): void {
     console.log(`[ocean] ${msg}`);
@@ -244,7 +259,231 @@ async function caseRepeatable(): Promise<void> {
     check(differ(first, other) > first.length / 4, 'repetivel: outra semente, outra superfície');
 }
 
+interface Sea {
+    readonly app: Application;
+    readonly sea: Ocean;
+    readonly geometry: GraphGeometry;
+    readonly eye: Transform;
+}
+
+/** A cena do mar pela peça pronta: o mar, o sol e a câmera em `eye` olhando para `look`. */
+async function seaScene(
+    options: OceanSurfaceOptions,
+    eye: readonly [number, number, number],
+    look: readonly [number, number, number],
+    size: readonly [number, number] = [640, 360],
+    profiling = false,
+): Promise<Sea> {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = size;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        ...(profiling ? { profiling: 'passes' as const, profilingCapacity: 1024 } : {}),
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
+    const eyeOf = new Transform({
+        position: [...eye, 1],
+        rotation: Transform.lookRotation([...eye], [...look], [0, 1, 0]),
+    });
+    app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.1, far: 60_000 }).add(eyeOf));
+    app.world.insert(new DirectionalLight({ direction: [-0.5, -0.45, -0.3, 0], intensity: 3 }));
+    app.world.insert(new RayScene());
+    const sea = ocean(options);
+    // EXPERIMENTO (descartável): variantes para medir de onde vem o custo do quadro.
+    const variant = new URLSearchParams(location.search).get('v');
+    const renderer = app.defaults.renderer as unknown as {
+        caustics: { enabled: boolean };
+        lightPaths: { refraction: boolean; reflection: boolean };
+        profile: string;
+    };
+    if (variant?.includes('nocaustics') === true) renderer.caustics.enabled = false;
+    if (variant?.includes('norefr') === true) renderer.lightPaths.refraction = false;
+    if (variant?.includes('low') === true) renderer.profile = 'low';
+    if (variant?.includes('nocaustics') === true) renderer.caustics.enabled = false;
+    if (variant?.includes('floor') === true)
+        app.world.insert(
+            new BoxGeometry({ size: [60_000, 1, 60_000] })
+                .add(new StandardMaterial({ albedo: [0.5, 0.45, 0.35, 1] }))
+                .add(new Transform({ position: [0, -30, 0, 1] })),
+        );
+    app.world.insert(
+        sea
+            .add(new StandardMaterial())
+            .add(seaWater(variant?.includes('noscatter') === true ? { scatter: [0, 0, 0] } : {}))
+            .add(new Transform()),
+    );
+    const geometry = app.world
+        .resourcesOf(app.world.entityIdOfResource(sea)!)
+        .find((r) => r instanceof GraphGeometry)!;
+    await app.whenReady({ timeoutMs: 180_000 });
+    for (let k = 0; k < 60; k++) {
+        app.step(1 / 60);
+        if (k % 5 === 4) await nextGpuFrame(app);
+    }
+    return { app, sea, geometry, eye: eyeOf };
+}
+
+/** O peso da cascata de lado `length` numa amostra de largura `footprint` (como `ocean_cascade_weight`). */
+function cascadeWeight(length: number, footprint: number): number {
+    const shortest = length / 64;
+    const t = Math.min(1, Math.max(0, (footprint - 0.5 * shortest) / (1.5 * shortest)));
+    return 1 - t * t * (3 - 2 * t);
+}
+
+/** A altura das ondas lidas de volta no ponto (x, z), para uma amostra de largura `footprint` (como `ocean_sample`). */
+function waveHeight(
+    waves: Float32Array,
+    lengths: readonly number[],
+    x: number,
+    z: number,
+    footprint: number,
+): number {
+    let h = 0;
+    lengths.forEach((length, c) => {
+        const weight = cascadeWeight(length, footprint);
+        if (weight <= 0) return;
+        const [gx, gz] = [(x / length) * N, (z / length) * N];
+        const [bx, bz] = [Math.floor(gx), Math.floor(gz)];
+        const [fx, fz] = [gx - bx, gz - bz];
+        const at = (ix: number, iz: number): number =>
+            heightAt(waves, c, (((iz % N) + N) % N) * N + (((ix % N) + N) % N));
+        h +=
+            weight
+            * ((at(bx, bz) * (1 - fx) + at(bx + 1, bz) * fx) * (1 - fz)
+                + (at(bx, bz + 1) * (1 - fx) + at(bx + 1, bz + 1) * fx) * fz);
+    });
+    return h;
+}
+
+async function caseSurface(): Promise<void> {
+    log('caso superficie');
+    const lengths = [4096, 419, 43, 4.4];
+    const options: OceanSurfaceOptions = { wind: 9, fetch: 150_000, level: 2, seed: 2, lengths };
+    const shape = oceanSurfaceShape(options);
+    const s = await seaScene(options, [0, 5, 0], [40, 1, 22], [1280, 720], true);
+    log(
+        `  malha do mar: ${shape.levels} níveis de ${shape.cells}² células, ${shape.cell} m sob a vista, ${shape.vertices} vértices, ${shape.triangles} triângulos`,
+    );
+    // No mesmo quadro: as ondas e a malha.
+    const waves = await wavesOf(s.app, s.sea);
+    const series = s.app.resources.channelOf(s.geometry, 'vertices');
+    const v = await readBuffer(
+        s.app,
+        series?.buffer(0) ?? s.app.resources.bufferOf(s.geometry, 'vertices')!,
+        'ocean_vertices',
+    );
+    // O miolo do nível 0 (fora da transição): a altura do vértice é o nível mais a onda no ponto do plano dele (o uv).
+    const n = shape.cells;
+    let [worst, tallest, widest] = [0, 0, 0];
+    for (let gz = n / 4; gz <= (3 * n) / 4; gz += 3)
+        for (let gx = n / 4; gx <= (3 * n) / 4; gx += 3) {
+            const k = (gz * (n + 1) + gx) * 8;
+            const [x, y, z, u, w] = [v[k]!, v[k + 1]!, v[k + 2]!, v[k + 6]!, v[k + 7]!];
+            const want = 2 + waveHeight(waves, lengths, u, w, shape.cell);
+            worst = Math.max(worst, Math.abs(y - want));
+            tallest = Math.max(tallest, Math.abs(y - 2));
+            widest = Math.max(widest, Math.hypot(x - u, z - w));
+        }
+    log(
+        `  nível 0: maior diferença entre o vértice e a onda ${worst.toExponential(2)} m; a maior onda ${tallest.toFixed(2)} m, o maior deslocamento horizontal ${widest.toFixed(2)} m`,
+    );
+    check(worst < 2e-3, `superficie: a malha tem a altura das ondas (${worst.toExponential(2)} m)`);
+    check(
+        tallest > 0.2 && widest > 0.05,
+        'superficie: o mar tem ondas, com deslocamento horizontal',
+    );
+    // A imagem: céu em cima, água embaixo, sem pixel inválido.
+    const timings: GpuFrameTimedPayload[] = [];
+    const off = s.app.events.on('gpuFrameTimed', (e) => timings.push(e));
+    const t0 = performance.now();
+    for (let k = 0; k < 60; k++) {
+        s.app.step(1 / 60);
+        await nextGpuFrame(s.app);
+    }
+    const wall = (performance.now() - t0) / 60;
+    off();
+    s.app.step(1 / 60);
+    const image = capture(s.app.canvas);
+    if (new URLSearchParams(location.search).get('shot') === '1')
+        await writeFixture('zz-ocean-superficie.png', await toPng(image));
+    let [waterLum, waterMin, waterMax, count] = [0, Infinity, -Infinity, 0];
+    for (let y = Math.floor(image.height * 0.6); y < image.height; y++)
+        for (let x = 0; x < image.width; x += 3) {
+            const i = (y * image.width + x) * 4;
+            const l = luminanceLinear([image.data[i]!, image.data[i + 1]!, image.data[i + 2]!]);
+            waterLum += l;
+            waterMin = Math.min(waterMin, l);
+            waterMax = Math.max(waterMax, l);
+            count++;
+        }
+    const last = timings.slice(-40);
+    const mean = (f: (t: GpuFrameTimedPayload) => number): number =>
+        last.reduce((a, t) => a + f(t), 0) / Math.max(1, last.length);
+    log(
+        `  imagem 1280 × 720: luminância da água ${(waterLum / count).toFixed(1)} (de ${waterMin.toFixed(1)} a ${waterMax.toFixed(1)}); quadro: relógio ${wall.toFixed(1)} ms, vão da GPU ${mean((t) => t.spanMs).toFixed(2)} ms`,
+    );
+    check(waterMax - waterMin > 8, 'superficie: a água tem relevo na imagem (não é uma cor só)');
+    s.app.dispose();
+}
+
+async function caseRepetition(): Promise<void> {
+    log('caso repeticao');
+    const options: OceanSurfaceOptions = { wind: 10, fetch: 200_000, seed: 4 };
+    // De 2 km de altura, olhando para baixo: ~2,3 km de mar na largura da imagem.
+    const s = await seaScene(options, [0, 2000, 0], [0.01, 0, 0], [512, 512]);
+    s.app.step(1 / 60);
+    const image = capture(s.app.canvas);
+    if (new URLSearchParams(location.search).get('shot') === '1')
+        await writeFixture('zz-ocean-repeticao.png', await toPng(image));
+    const [w, h] = [image.width, image.height];
+    const lum = new Float64Array(w * h);
+    let meanLum = 0;
+    for (let i = 0; i < w * h; i++) {
+        lum[i] = luminanceLinear([
+            image.data[i * 4]!,
+            image.data[i * 4 + 1]!,
+            image.data[i * 4 + 2]!,
+        ]);
+        meanLum += lum[i]! / (w * h);
+    }
+    let variance = 0;
+    for (let i = 0; i < w * h; i++) variance += (lum[i]! - meanLum) ** 2 / (w * h);
+    // A autocorrelação nos deslocamentos de 12 % a 60 % da largura, nas duas direções: um padrão repetido daria perto de 1.
+    let peak = 0;
+    let at = 0;
+    for (let shift = Math.floor(0.12 * w); shift <= Math.floor(0.6 * w); shift += 2)
+        for (const [dx, dy] of [
+            [shift, 0],
+            [0, shift],
+        ] as const) {
+            let [sum, count] = [0, 0];
+            for (let y = 0; y + dy < h; y += 2)
+                for (let x = 0; x + dx < w; x += 2) {
+                    sum += (lum[y * w + x]! - meanLum) * (lum[(y + dy) * w + x + dx]! - meanLum);
+                    count++;
+                }
+            const r = sum / count / Math.max(variance, 1e-9);
+            if (r > peak) [peak, at] = [r, shift];
+        }
+    const metres = (2 * 2000 * Math.tan(Math.PI / 6)) / w;
+    log(
+        `  de 2 km de altura (${(metres * w).toFixed(0)} m na largura): desvio padrão da luminância ${Math.sqrt(variance).toFixed(2)}; maior autocorrelação ${peak.toFixed(3)} no deslocamento de ${(at * metres).toFixed(0)} m`,
+    );
+    check(variance > 1, 'repeticao: o mar aparece na imagem de cima');
+    check(
+        peak < 0.3,
+        `repeticao: nenhum padrão repetido (autocorrelação ${peak.toFixed(3)} < 0,3; SC-006)`,
+    );
+    s.app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    superficie: caseSurface,
+    repeticao: caseRepetition,
     espectro: caseSpectrum,
     dispersao: caseDispersion,
     repetivel: caseRepeatable,

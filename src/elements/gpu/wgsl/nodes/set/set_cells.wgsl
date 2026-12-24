@@ -5,7 +5,8 @@
 // origem + (x, y) · célula e tem o índice l · largura · altura + y · largura + x.
 //
 // Uma invocação por nível grava o registro da grade dele: `fresh` = 1 se o nível mudou de lugar desde a última
-// gravação ou se os valores do grafo mudaram (`generation`), senão 0 — os nós seguintes pulam o nível que não mudou.
+// gravação, se os valores do grafo mudaram (`generation`) ou se o campo muda com o tempo (`always`), senão 0 — os nós
+// seguintes pulam o nível que não mudou.
 // Requer: set_common, cells_params, cell_grid_out, cells_center.
 
 @compute @workgroup_size(SCAN_GROUP)
@@ -21,7 +22,7 @@ fn cells_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups
     let before = cell_grid_out[level];
     let same = before.width == cells_params.width && before.height == cells_params.height
         && before.cell == cell && before.origin_x == origin.x && before.origin_z == origin.y
-        && before.generation == cells_params.generation;
+        && before.generation == cells_params.generation && cells_params.always == 0u;
     cell_grid_out[level] = CellGrid(
         cells_params.width, cells_params.height, cell, select(1u, 0u, same),
         origin.x, origin.y, cells_params.generation, level,

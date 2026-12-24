@@ -57,6 +57,7 @@ import {
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
+import { water } from './water';
 
 export { compareOps } from './condition';
 export { SetNodeKernels } from './set/SetNodeKernels';
@@ -176,6 +177,8 @@ export const nodes = {
     query: { raycast, nearest },
     /** A vista ativa numa regra (spec 050): `position`, a câmera no espaço local do dono do grafo. */
     view: { position: viewPosition },
+    /** As ondas do mar da cena numa regra (spec 050). */
+    water,
     /** Na regra de um campo em grade (spec 050): `size`, o lado da célula do nível em avaliação. */
     cell: { size: cellSize },
     set,
@@ -211,6 +214,7 @@ export const defaultNodeRegistry = new NodeRegistry([
     // O nó da imagem de uma vista é criado por nome de vista (`image.view(nome)`): fora do registro.
     image.virtual,
     viewPositionNode,
+    ...Object.values(water),
     deleteGeometry('point'),
     deleteGeometry('face'),
     meshToPoints('vertices'),
@@ -245,9 +249,13 @@ defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
     );
 });
 // A malha em anéis leva o nome do atributo de altura no nome (spec 050).
-defaultNodeRegistry.family('set.cellsMesh.', (rest) =>
-    /^[A-Za-z_][A-Za-z0-9_]*$/.test(rest) ? cellsMesh(rest) : undefined,
-);
+defaultNodeRegistry.family('set.cellsMesh.', (rest) => {
+    const [height, shift, ...more] = rest.split('.');
+    const ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
+    if (height === undefined || !ident.test(height) || more.length > 0) return undefined;
+    if (shift !== undefined && !ident.test(shift)) return undefined;
+    return cellsMesh(height, shift);
+});
 // O nó que lê uma célula vizinha leva o atributo, o tipo e o deslocamento no nome (spec 050).
 defaultNodeRegistry.family('input.cellNeighbor.', (rest) => {
     const p = parts(rest, 4);

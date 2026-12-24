@@ -30,8 +30,9 @@ export interface OceanOptions {
     /** O período de repetição do mar no tempo (s). Padrão 1 000. */
     readonly repeat?: number;
     /**
-     * O lado de repetição de cada cascata (m), do maior ao menor — de 1 a 4. Padrão [1024, 128, 16, 2]: ondas de
-     * centímetros a centenas de metros.
+     * O lado de repetição de cada cascata (m), do maior ao menor — de 1 a 4. Padrão [4096, 419, 43, 4,4]: ondas de
+     * centímetros a centenas de metros, com lados que não são múltiplos uns dos outros (o desenho do conjunto não se
+     * repete) e o maior além do que se vê de uma vez de 2 km de altura.
      */
     readonly lengths?: readonly number[];
 }
@@ -95,7 +96,7 @@ export class Ocean extends Entity<OceanData> implements Resource {
      */
     constructor(options: OceanOptions = {}) {
         super();
-        const lengths = [...(options.lengths ?? [1024, 128, 16, 2])];
+        const lengths = [...(options.lengths ?? [4096, 419, 43, 4.4])];
         const positive = (name: string, value: number): number => {
             if (!(value > 0) || !Number.isFinite(value))
                 throw new RangeError(`Ocean: ${name} ${value} tem de ser positivo.`);

@@ -1,5 +1,6 @@
 // Os vértices de `set.cellsMesh` (spec 050; a descrição da malha em anéis está em `set_cells_mesh_common`).
-// Requer: set_common, set_cells_mesh_common, cells_mesh, cell_grid_in, mesh_vertices_out, cells_mesh_height.
+// Requer: set_common, set_cells_mesh_common, cells_mesh, cell_grid_in, mesh_vertices_out, cells_mesh_height,
+// cells_mesh_shift.
 
 // Onde o nível anterior caiu dentro do nível `level`: 0 ou 1 em cada eixo (0 no nível 0).
 fn ring_shift(level: u32, n: u32) -> vec2u {
@@ -15,6 +16,13 @@ fn ring_height(level: u32, g: vec2i, n: u32) -> f32 {
     let s = n + 1u;
     let c = clamp(g, vec2i(0), vec2i(i32(n)));
     return cells_mesh_height(level * s * s + u32(c.y) * s + u32(c.x));
+}
+
+// O deslocamento horizontal (x, —, z) do ponto (gx, gy) da grade do nível `level`.
+fn ring_offset(level: u32, g: vec2i, n: u32) -> vec3f {
+    let s = n + 1u;
+    let c = clamp(g, vec2i(0), vec2i(i32(n)));
+    return cells_mesh_shift(level * s * s + u32(c.y) * s + u32(c.x));
 }
 
 // A altura e a inclinação (dh/dx, dh/dz) no ponto (gx, gy) do nível `level`.
@@ -63,6 +71,7 @@ fn cells_mesh_vertices_main(@builtin(global_invocation_id) gid: vec3u, @builtin(
     let own = ring_sample(level, vec2i(g), n);
     var p = vec2f(grid.origin_x, grid.origin_z) + vec2f(g) * grid.cell;
     var value = own;
+    var offset = ring_offset(level, vec2i(g), n);
     if (level + 1u < levels) {
         // A transição para o nível seguinte, na faixa junto à borda de fora.
         let edge = min(min(g.x, n - g.x), min(g.y, n - g.y));
@@ -76,8 +85,10 @@ fn cells_mesh_vertices_main(@builtin(global_invocation_id) gid: vec3u, @builtin(
             // O ponto e a altura pela conta do nível seguinte: na borda (alpha = 1) o vértice é, bit a bit, o dele.
             p = mix(p, vec2f(next.origin_x, next.origin_z) + vec2f(at) * next.cell, alpha);
             value = mix(own, ring_sample(level + 1u, at, n), alpha);
+            offset = mix(offset, ring_offset(level + 1u, at, n), alpha);
         }
     }
     let normal = normalize(vec3f(-value.y, 1.0, -value.z));
-    mesh_vertices_out[ring_first_vertex(level, n) + local] = MeshVertex(p.x, value.x, p.y, normal.x, normal.y, normal.z, p.x, p.y);
+    // A coordenada de textura é o ponto do plano antes do deslocamento horizontal (quem pinta lê as ondas ali).
+    mesh_vertices_out[ring_first_vertex(level, n) + local] = MeshVertex(p.x + offset.x, value.x, p.y + offset.z, normal.x, normal.y, normal.z, p.x, p.y);
 }

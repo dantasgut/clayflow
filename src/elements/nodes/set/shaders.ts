@@ -177,6 +177,15 @@ export const cellsMeshHeight: BindablePoint = Object.freeze({
     }),
 });
 
+/** O deslocamento horizontal da amostra `index` do campo, para `set.cellsMesh`: pronto, nenhum. */
+export const cellsMeshShift: BindablePoint = Object.freeze({
+    name: 'cells_mesh_shift',
+    ready: wgslModule({
+        name: 'cells_mesh_shift_ready',
+        source: '// Sem atributo de deslocamento no campo: o vértice fica no ponto da grade (spec 050).\nfn cells_mesh_shift(index: u32) -> vec3f {\n    return vec3f(0.0);\n}',
+    }),
+});
+
 /** Os retângulos e as contagens da malha em anéis (spec 050). */
 const cellsMeshCommon = wgslModule({
     name: 'set_cells_mesh_common',
@@ -194,6 +203,7 @@ export const setCellsMesh = wgslModule({
         R.cellGridIn,
         R.verticesOut,
         cellsMeshHeight.ready,
+        cellsMeshShift.ready,
     ],
     structs: [CellsMeshParamsSchema, CellGridSchema, MeshVertexSchema],
 });
