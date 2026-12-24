@@ -2,6 +2,7 @@ import { NodeGraph, graphArgument } from '../../scene/graph/NodeGraph';
 import { SetGraph } from '../../scene/graph/SetGraph';
 import { GraphGeometry } from '../geometry/GraphGeometry';
 import { nodes, storeAttribute, cellsMesh } from '../nodes';
+import { TerrainCollider, terrainColliderOutput } from './collider';
 
 // O terreno procedural (spec 050, US1): um relevo gerado na GPU por regra e semente, como malha em anéis em volta da
 // vista — o detalhe perto de quem olha, a extensão até o horizonte. É um grafo de geometria: um campo em grade de vários
@@ -39,6 +40,8 @@ export interface TerrainOptions {
     readonly layers?: readonly TerrainLayer[];
     /** A regra de altura do autor, no lugar das camadas. */
     readonly height?: TerrainHeightRule;
+    /** O terreno é colisor (corpos, fluidos e consultas). Padrão `true`. */
+    readonly collider?: boolean;
 }
 
 /** As dimensões de um terreno: células por lado, níveis, a célula de perto e as contagens da malha. */
@@ -145,6 +148,9 @@ export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
             terrain_height: storeAttribute('height', 'f32', 'cell', 'cells'),
             terrain_mesh: cellsMesh('height'),
             terrain_out: nodes.set.meshOutput,
+            ...(options.collider === false
+                ? {}
+                : { terrain_collider: terrainColliderOutput('height') }),
         },
         links: [
             ...rule.links,
@@ -153,6 +159,9 @@ export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
             [rule.output, 'terrain_height.value'],
             ['terrain_height.cells', 'terrain_mesh.cells'],
             ['terrain_mesh.mesh', 'terrain_out.mesh'],
+            ...(options.collider === false
+                ? []
+                : ([['terrain_height.cells', 'terrain_collider.cells']] as const)),
         ],
     });
 }
@@ -165,10 +174,13 @@ export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
  */
 export function terrain(options: TerrainOptions = {}): SetGraph {
     const shape = terrainShape(options);
-    return new SetGraph({ graph: terrainGraph(options) }).add(
+    const head = new SetGraph({ graph: terrainGraph(options) }).add(
         new GraphGeometry({
             vertexCapacity: shape.vertices,
             indexCapacity: shape.triangles * 3,
         }),
     );
+    if (options.collider !== false)
+        head.add(new TerrainCollider({ samples: shape.cells + 1, levels: shape.levels }));
+    return head;
 }

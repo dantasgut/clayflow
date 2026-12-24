@@ -1,3 +1,4 @@
+export { TerrainCollider, terrainColliderOutput, type TerrainColliderOptions } from './collider';
 export {
     terrain,
     terrainGraph,

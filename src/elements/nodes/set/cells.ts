@@ -275,8 +275,11 @@ function ringVertices(n: number): number {
 
 const heightReaders = new Map<string, WgslModule>();
 
-/** A leitura do atributo de altura `name` no buffer de atributos por célula, para o layout do grafo. */
-function heightReader(layout: AttributeLayout, name: string): WgslModule {
+/**
+ * A leitura do atributo de altura `name` no buffer de atributos por célula, para o layout do grafo: a implementação
+ * do ponto `cellsMeshHeight` (`cells_mesh_height(índice)`), para quem lê as alturas de um campo em grade.
+ */
+export function cellHeightReader(layout: AttributeLayout, name: string): WgslModule {
     const schema = layout.schema('cell')!;
     const key = `${schema.name}:${name}`;
     let module = heightReaders.get(key);
@@ -343,7 +346,7 @@ export function cellsMesh(height = 'height'): ReturnType<typeof defineSetNode> {
                     ? setCellsMesh
                     : bindPoints(
                           setCellsMesh,
-                          new Map([[cellsMeshHeight, heightReader(c.layout, height)]]),
+                          new Map([[cellsMeshHeight, cellHeightReader(c.layout, height)]]),
                       );
             const vertices = c.output('mesh', 'vertices');
             const triangles = c.output('mesh', 'triangles');

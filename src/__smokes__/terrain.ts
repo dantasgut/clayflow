@@ -2,6 +2,8 @@
 //   - aneis (SC-001): o terreno de 16 km com células de 10 cm sob a vista, num voo: em quadros do voo a malha lida de
 //     volta não tem fresta (toda aresta de dentro é de dois triângulos), cobre o quadrado do último nível e tem os
 //     mesmos índices; os tempos do grafo, da estrutura de raios e do desenho por quadro do voo.
+//   - colisao (SC-003): doze raios para baixo (perto da vista, na transição e nos níveis de fora, em encosta) acertam o
+//     terreno a menos de 1 cm da malha desenhada, e uma esfera solta fica com a superfície a um raio do centro.
 //   - semente (SC-002): a mesma semente dá a mesma malha, bit a bit, em duas execuções e com o dono a 10⁶ m da origem
 //     (a câmera na mesma posição relativa); outra semente dá outra.
 import {
@@ -10,12 +12,15 @@ import {
     createScene,
     DirectionalLight,
     GraphGeometry,
+    RayQuery,
     RayScene,
+    RigidBody,
     StandardMaterial,
     terrain,
     terrainShape,
     Transform,
     type GpuFrameTimedPayload,
+    type RayQueryHit,
     type TerrainOptions,
 } from 'clayflow/web';
 import { nextGpuFrame, readBuffer, settle } from './support/extensionScenes';
@@ -77,7 +82,7 @@ async function scene(
     );
     const geometry = app.world
         .resourcesOf(app.world.entityIdOfResource(head)!)
-        .find((r) => r instanceof GraphGeometry) as GraphGeometry;
+        .find((r) => r instanceof GraphGeometry)!;
     await settle(app, 600);
     return { app, eye: eyeOf, geometry };
 }
@@ -245,7 +250,166 @@ async function caseSeed(): Promise<void> {
     check(differ(first, other) > shape.vertices, 'semente: outra semente, outro relevo');
 }
 
+/** A altura da malha no ponto (x, z): o triângulo não nulo que o contém em planta, pelas baricêntricas. */
+function meshHeight(vertices: Float32Array, indices: Uint32Array, x: number, z: number): number {
+    for (let t = 0; t < indices.length; t += 3) {
+        const [a, b, c] = [indices[t]! * 8, indices[t + 1]! * 8, indices[t + 2]! * 8];
+        const [ax, az, bx, bz, cx, cz] = [
+            vertices[a]!,
+            vertices[a + 2]!,
+            vertices[b]!,
+            vertices[b + 2]!,
+            vertices[c]!,
+            vertices[c + 2]!,
+        ];
+        const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+        if (Math.abs(det) < 1e-12) continue;
+        const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / det;
+        const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / det;
+        const w = 1 - u - v;
+        if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
+        return u * vertices[a + 1]! + v * vertices[b + 1]! + w * vertices[c + 1]!;
+    }
+    return NaN;
+}
+
+/** A menor distância do ponto `p` aos triângulos da malha. */
+function meshDistance(vertices: Float32Array, indices: Uint32Array, p: readonly number[]): number {
+    const sub = (a: number[], b: readonly number[]): number[] => [
+        a[0]! - b[0]!,
+        a[1]! - b[1]!,
+        a[2]! - b[2]!,
+    ];
+    const dot = (a: number[], b: number[]): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+    let best = Infinity;
+    for (let t = 0; t < indices.length; t += 3) {
+        const at = (k: number): number[] => {
+            const o = indices[t + k]! * 8;
+            return [vertices[o]!, vertices[o + 1]!, vertices[o + 2]!];
+        };
+        const [a, b, c] = [at(0), at(1), at(2)];
+        if (Math.max(Math.abs(a[0]! - p[0]!), Math.abs(a[2]! - p[2]!)) > 2) continue;
+        // O ponto mais perto do triângulo (Ericson, "Real-Time Collision Detection", 5.1.5).
+        const [ab, ac, ap] = [sub(b, a), sub(c, a), sub([...p], a)];
+        const [d1, d2] = [dot(ab, ap), dot(ac, ap)];
+        let q: number[];
+        const bp = sub([...p], b);
+        const [d3, d4] = [dot(ab, bp), dot(ac, bp)];
+        const cp = sub([...p], c);
+        const [d5, d6] = [dot(ab, cp), dot(ac, cp)];
+        const [vc, vb, va] = [d1 * d4 - d3 * d2, d5 * d2 - d1 * d6, d3 * d6 - d5 * d4];
+        const along = (o: number[], d: number[], s: number): number[] => [
+            o[0]! + d[0]! * s,
+            o[1]! + d[1]! * s,
+            o[2]! + d[2]! * s,
+        ];
+        if (d1 <= 0 && d2 <= 0) q = a;
+        else if (d3 >= 0 && d4 <= d3) q = b;
+        else if (vc <= 0 && d1 >= 0 && d3 <= 0) q = along(a, ab, d1 / (d1 - d3));
+        else if (d6 >= 0 && d5 <= d6) q = c;
+        else if (vb <= 0 && d2 >= 0 && d6 <= 0) q = along(a, ac, d2 / (d2 - d6));
+        else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0)
+            q = along(b, sub(c, b), (d4 - d3) / (d4 - d3 + (d5 - d6)));
+        else {
+            const denom = 1 / (va + vb + vc);
+            q = along(along(a, ab, vb * denom), ac, vc * denom);
+        }
+        best = Math.min(best, Math.hypot(...sub([...p], q)));
+    }
+    return best;
+}
+
+async function caseCollision(): Promise<void> {
+    log('caso colisao');
+    const options: TerrainOptions = {
+        seed: 7,
+        cells: 64,
+        extent: 1500,
+        layers: [
+            { amplitude: 20, wavelength: 200 },
+            { amplitude: 0.6, wavelength: 8 },
+        ],
+    };
+    const shape = terrainShape(options);
+    const s = await scene(options, [0, 40, 0]);
+    // Perto da vista (nível 0), na transição do nível 0, e nos níveis 1, 2 e 4.
+    const points: (readonly [number, number])[] = [
+        [0.31, 0.17],
+        [-1.23, 0.84],
+        [1.77, -1.42],
+        [-2.05, -2.21],
+        [2.33, 1.96],
+        [0.04, -2.37],
+        [2.95, 0.12],
+        [-0.4, 3.02],
+        [4.7, -3.9],
+        [-8.3, 6.1],
+        [15.2, 11.7],
+        [-44, 37],
+    ];
+    const queries = points.map(
+        // De perto: a consulta por raio encosta com folga de 10⁻⁴ da distância andada (2,5 mm a 25 m).
+        ([x, z]) => new RayQuery({ origin: [x, 25, z], direction: [0, -1, 0], maxDistance: 60 }),
+    );
+    for (const q of queries) s.app.world.insert(q);
+    const RADIUS = 0.25;
+    const ball = new RigidBody({
+        shape: 'sphere',
+        radius: RADIUS,
+        mass: 1,
+        position: [0.6, 30, 0.4],
+    });
+    s.app.world.insert(ball);
+    await s.app.whenReady({ timeoutMs: 120_000 });
+    for (let i = 0; i < 60; i++) {
+        s.app.step(1 / 60);
+        if (i % 30 === 29) await new Promise((r) => setTimeout(r, 0));
+    }
+    const mesh = await meshOf(s, shape);
+    let worst = 0;
+    let steepest = 0;
+    for (let i = 0; i < points.length; i++) {
+        const [x, z] = points[i]!;
+        const hit = (await s.app.resources.read(queries[i]!, 'hit')) as unknown as RayQueryHit;
+        const want = meshHeight(mesh.vertices, mesh.indices, x, z);
+        const error = Math.abs(hit.point[1]! - want);
+        worst = Math.max(worst, error);
+        steepest = Math.max(steepest, Math.acos(Math.min(1, hit.normal[1]!)));
+        log(
+            `  (${x}, ${z}): o raio acerta a ${hit.point[1]!.toFixed(4)} m, a malha está a ${want.toFixed(4)} m (${(error * 1000).toFixed(2)} mm); normal y ${hit.normal[1]!.toFixed(3)}`,
+        );
+    }
+    check(
+        worst < 0.01,
+        `colisao: o colisor a menos de 1 cm da malha desenhada (${(worst * 1000).toFixed(2)} mm; SC-003)`,
+    );
+    check(
+        steepest > 0.1,
+        `colisao: há pontos em encosta (${((steepest * 180) / Math.PI).toFixed(1)}°)`,
+    );
+    // A esfera: solta a 30 m, rola até parar ou não — a superfície fica a um raio do centro.
+    for (let i = 0; i < 600; i++) {
+        s.app.step(1 / 60);
+        if (i % 30 === 29) await new Promise((r) => setTimeout(r, 0));
+    }
+    const body = (await s.app.resources.read(ball, 'body')) as { pos: number[] };
+    const after = await meshOf(s, shape);
+    const gap = meshDistance(after.vertices, after.indices, body.pos);
+    log(
+        `  esfera de ${RADIUS} m: centro em (${body.pos
+            .slice(0, 3)
+            .map((v) => v.toFixed(3))
+            .join(', ')}), a ${gap.toFixed(4)} m da malha`,
+    );
+    check(
+        Math.abs(gap - RADIUS) < 0.01,
+        `colisao: a esfera pousa na malha desenhada (${((gap - RADIUS) * 1000).toFixed(2)} mm; SC-003)`,
+    );
+    s.app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    colisao: caseCollision,
     aneis: caseRings,
     semente: caseSeed,
 };

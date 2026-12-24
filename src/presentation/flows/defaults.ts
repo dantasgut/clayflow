@@ -55,6 +55,7 @@ import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
 import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
 import { Transform } from '../../elements/scene/Transform';
 import { InstanceRange } from '../../elements/geometry/InstanceRange';
+import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { GraphFlow, GraphQueryFlow, type GraphFlowOptions } from '../../scene/graph/GraphFlow';
 import { RaySceneFlow } from '../../elements/raytrace/RaySceneFlow';
@@ -604,6 +605,13 @@ function createPresentationDefaults(flows: FlowRegistry): {
             use.descriptor(VirtualTextures.schema, 'requests', {
                 access: 'readWrite',
                 after: requestsAfter,
+            }),
+            // Os níveis de altura do colisor do terreno (spec 050): o grafo do relevo os grava; o estágio dos colisores os
+            // leva ao campo no quadro seguinte, antes da física.
+            use.resource(SurfaceCollider, 'levels', {
+                access: 'write',
+                scope: 'entities',
+                ...(writesAfter === undefined ? {} : { after: writesAfter }),
             }),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined

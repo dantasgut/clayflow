@@ -6,6 +6,7 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { linalg, noise, xformAffine, positionBlock } from '../../gpu/shaders/math';
+import surfaceColliderLevelsSource from '../../gpu/wgsl/kernels/surface_collider_levels.wgsl?raw';
 import surfaceColliderBuildSource from '../../gpu/wgsl/kernels/surface_collider_build.wgsl?raw';
 import surfaceColliderCommonSource from '../../gpu/wgsl/kernels/surface_collider_common.wgsl?raw';
 import surfaceColliderPointsSource from '../../gpu/wgsl/kernels/surface_collider_points.wgsl?raw';
@@ -238,4 +239,49 @@ export const surfaceMeshBoxes = wgslModule({
         lbvhResources.aabbs,
     ],
     structs: [MeshCollider.vertexSchema],
+});
+
+/** Parâmetros da cópia dos níveis de altura (spec 050): o início do campo, as amostras, os níveis, o dono e a folga. */
+export const SurfaceLevelsCopyParamsSchema = new StructSchema(
+    'SurfaceLevelsCopyParams',
+    {
+        first: FieldType.u32,
+        samples: FieldType.u32,
+        levels: FieldType.u32,
+        world_slot: FieldType.u32,
+        margin: FieldType.f32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+        _pad2: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Recursos da cópia dos níveis de altura para o campo do colisor (spec 050). */
+export const surfaceLevelsResources = Object.freeze({
+    params: wgslResource({
+        name: 'levels_copy',
+        binding: { uniform: true },
+        type: { schema: SurfaceLevelsCopyParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    levels: bakeBuffer('levels_in', 'read', { wgsl: 'f32', array: true }),
+});
+
+/** O colisor de níveis de altura (spec 050): os níveis gravados pelo grafo, levados ao campo, e o cabeçalho. */
+export const surfaceColliderLevels = wgslModule({
+    name: 'surface_collider_levels',
+    source: surfaceColliderLevelsSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        NONE.module,
+        xformAffine,
+        positionBlock,
+        surfaceLevelsResources.params,
+        surfaceLevelsResources.levels,
+        B.field,
+        B.worlds,
+    ],
+    structs: [SurfaceLevelsCopyParamsSchema],
 });

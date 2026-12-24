@@ -322,6 +322,9 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
+            // Os níveis de altura do colisor do terreno (spec 050): o grafo os grava; o estágio dos colisores lê os do
+            // quadro anterior.
+            'GraphFlow → GraphQueryFlow: desc:Collider.levels',
             'GraphFlow → GraphQueryFlow: desc:Geometry.indices',
             'GraphFlow → GraphQueryFlow: desc:Geometry.indirect',
             'GraphFlow → GraphQueryFlow: desc:Geometry.vertices',
@@ -352,6 +355,7 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'SPHFlow[SPHSchema] → BodySleepFlow: pool:SPHSchema',
             'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
             'SurfaceColliderFlow[SurfaceCollider] → GasFlow: pool:SurfaceColliderCell',
+            'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Collider.levels',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indices',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indirect',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.vertices',
