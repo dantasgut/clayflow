@@ -104,11 +104,11 @@ export function queriedEntities(subjects: readonly Resource[], world: World): En
     return out;
 }
 
-/**
- * Os objetos da cena que as regras de um grafo de conjunto consultam (spec 049): os `subject` dos nós de ponto das regras
- * ligadas às entradas de ponto dos nós de conjunto. Vazio: o grafo não lê nada fora dele.
- */
-export function consultedBy(graph: NodeGraph): Resource[] {
+/** A marca do nó de ponto que lê a vista ativa (spec 050: a posição da câmera no espaço do dono do grafo). */
+export const VIEW_TAG = 'scene:view';
+
+/** As regras ligadas às entradas de ponto dos nós de conjunto de `graph`. */
+function rulesOf(graph: NodeGraph): NodeGraph[] {
     const rules: NodeGraph[] = [];
     for (const id of graph.setOrder())
         for (const [port, type] of Object.entries(graph.node(id).set!.inputs)) {
@@ -116,7 +116,23 @@ export function consultedBy(graph: NodeGraph): Resource[] {
             const rule = graph.pointGraphFor(`${id}.${port}`);
             if (rule !== undefined) rules.push(rule);
         }
-    return subjectsOf(rules);
+    return rules;
+}
+
+/**
+ * Alguma regra do grafo lê a vista ativa (spec 050)? O grafo roda então depois de a câmera do quadro estar composta, e
+ * de novo quando ela ou o dono dele se movem.
+ */
+export function readsView(graph: NodeGraph): boolean {
+    return rulesOf(graph).some((rule) => rule.tags().has(VIEW_TAG));
+}
+
+/**
+ * Os objetos da cena que as regras de um grafo de conjunto consultam (spec 049): os `subject` dos nós de ponto das regras
+ * ligadas às entradas de ponto dos nós de conjunto. Vazio: o grafo não lê nada fora dele.
+ */
+export function consultedBy(graph: NodeGraph): Resource[] {
+    return subjectsOf(rulesOf(graph));
 }
 
 /**

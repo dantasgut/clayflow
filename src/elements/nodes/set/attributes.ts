@@ -31,7 +31,7 @@ import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslReso
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
 import { fixedPoint, setCount } from '../../gpu/compute/shaders';
-import { cellNeighborBindings } from './cells';
+import { cellNeighborBindings } from './cellNeighbor';
 import {
     CELLS,
     CellGridSchema,
@@ -157,18 +157,23 @@ export const ELEMENT_CONTEXT: Readonly<
         requires: [R.instancesIn],
         structs: [SetInstanceSchema],
     },
-    // A célula de um campo em grade (spec 050): o centro dela no plano y = 0, a normal +y e, como coordenada de
-    // textura, a posição na grade em [0, 1]². A coluna, a linha e o tamanho da grade ficam à mão das leituras das
-    // células vizinhas.
+    // A amostra de um campo em grade (spec 050): o ponto dela no plano y = 0, a normal +y e, como coordenada de
+    // textura, a posição na grade em [0, 1]². O nível, a coluna, a linha e o tamanho da grade ficam à mão das
+    // leituras das vizinhas.
     'cells.cell': {
         code: [
-            '    let grid = cell_grid_in[0];',
+            '    let layer = cell_grid_in[0].width * cell_grid_in[0].height;',
+            '    cell_level = i / layer;',
+            '    cell_base = cell_level * layer;',
+            '    let grid = cell_grid_in[cell_level];',
+            '    // O nível que não mudou de lugar desde a última gravação fica como está.',
+            '    if (grid.fresh == 0u) { return; }',
+            '    let within = i - cell_base;',
             '    cell_extent = vec2i(i32(grid.width), i32(grid.height));',
-            '    cell_coord = vec2i(i32(i % grid.width), i32(i / grid.width));',
-            '    let center = (vec2f(cell_coord) + vec2f(0.5)) * grid.cell;',
-            '    let position = vec3f(grid.origin_x + center.x, 0.0, grid.origin_z + center.y);',
+            '    cell_coord = vec2i(i32(within % grid.width), i32(within / grid.width));',
+            '    let position = vec3f(grid.origin_x + f32(cell_coord.x) * grid.cell, 0.0, grid.origin_z + f32(cell_coord.y) * grid.cell);',
             '    let normal = vec3f(0.0, 1.0, 0.0);',
-            '    let uv = (vec2f(cell_coord) + vec2f(0.5)) / vec2f(cell_extent);',
+            '    let uv = vec2f(cell_coord) / vec2f(max(cell_extent - vec2i(1), vec2i(1)));',
         ].join('\n'),
         requires: [R.cellGridIn, cellFrame],
         structs: [CellGridSchema, SetCellSchema],

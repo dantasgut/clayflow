@@ -1,17 +1,31 @@
 import type { ExtensionParamValue } from '../../../scene/contracts/ExtensionParams';
-import type { AttributeLayout, AttributeType } from '../../../scene/graph/AttributeLayout';
-import { attributeTag } from '../../../scene/graph/compileSetGraph';
-import { defineNode, type NodeDefinition } from '../../../scene/graph/NodeDefinition';
-import { defineSetNode } from '../../../scene/graph/SetNode';
-import type { BindablePoint } from '../../../scene/shaders/bindPoints';
+import type { AttributeLayout } from '../../../scene/graph/AttributeLayout';
+import { defineSetNode, setPointInput } from '../../../scene/graph/SetNode';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { attributeBuffer, VALUE_TYPE, ZERO } from './attributeShaders';
+import { attributeBuffer } from './attributeShaders';
 import { setCount } from '../../gpu/compute/shaders';
 import type { SetNodeContext } from '../../../scene/graph/SetNode';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
-import { CELLS, CellCopyParamsSchema, CellsParamsSchema } from './schemas';
-import { cellFrame, setCells, setCommon, setResources as R } from './shaders';
+import { bindPoints } from '../../../scene/shaders/bindPoints';
+import {
+    CELLS,
+    CellCopyParamsSchema,
+    CellsMeshParamsSchema,
+    CellsParamsSchema,
+    MESH,
+} from './schemas';
+import {
+    cellsCenter,
+    cellsMeshHeight,
+    setCells,
+    setCellsMesh,
+    setCellsMeshTriangles,
+    setCommon,
+    setResources as R,
+} from './shaders';
+import { fusedKernel } from './mesh';
+import { elementFieldTarget } from './attributes';
 import { SetNodeKernels } from './SetNodeKernels';
 
 // O campo em grade do Grafo de Geometria (spec 050, P1): um conjunto de células numa grade regular do plano xz, com
@@ -19,58 +33,81 @@ import { SetNodeKernels } from './SetNodeKernels';
 // de qualquer atributo (`set.storeAttribute` na geometria `cells`), e lê também as células vizinhas (`cellNeighbor`).
 
 /** A resolução (largura, altura) do campo: inteiros ≥ 1. */
-function cellsResolution(
-    values: Readonly<Record<string, ExtensionParamValue>>,
-): [number, number] {
+function cellsResolution(values: Readonly<Record<string, ExtensionParamValue>>): [number, number] {
     const r = (values.resolution as readonly number[] | undefined) ?? [64, 64];
     return [Math.max(1, Math.floor(r[0] ?? 1)), Math.max(1, Math.floor(r[1] ?? 1))];
 }
 
+/** Os níveis do campo: inteiro de 1 a 16. */
+function cellsLevels(values: Readonly<Record<string, ExtensionParamValue>>): number {
+    return Math.min(16, Math.max(1, Math.floor((values.levels as number | undefined) ?? 1)));
+}
+
+const centerTarget = elementFieldTarget(
+    'set.cells.center',
+    'cells_center_graph',
+    'CellsCenterParams',
+    'vec3f',
+);
+
 /**
- * `set.cells`: o campo em grade vazio — `resolution` células (padrão 64 × 64) de lado `cell` (m, padrão 1) no plano
- * y = 0, com o centro em `center` (x, z; padrão a origem), no referencial do dono do grafo. A célula (x, y) tem o índice
- * y · largura + x. Os valores entram como atributos por célula (`set.storeAttribute(nome, tipo, 'cell', 'cells')`).
+ * `set.cells`: o campo em grade vazio — `resolution` amostras (padrão 64 × 64) de lado `cell` (m, padrão 1) no plano
+ * y = 0, em volta de `center` (x, z; padrão a origem), no referencial do dono do grafo. A amostra (x, y) fica em
+ * origem + (x, y) · célula. Os valores entram como atributos por célula
+ * (`storeAttribute(nome, tipo, 'cell', 'cells')`).
+ *
+ * Com `levels` > 1, o campo tem vários níveis em volta do mesmo centro, o nível l com a célula dobrada l vezes (o
+ * detalhe perto, a extensão longe), e o centro de cada um fica preso à grade dele: as amostras caem sempre nos mesmos
+ * pontos do plano, e o nível só é refeito quando o centro anda duas células dele. A entrada `center` aceita uma regra
+ * (o centro que acompanha a vista: `nodes.input.viewPosition`); ela recebe o parâmetro `center` em `position` e o
+ * nível em `index`.
  */
 export const cells = defineSetNode({
     name: 'set.cells',
+    inputs: { center: setPointInput(centerTarget, cellsCenter, 'cells_center') },
     outputs: { cells: CELLS },
     params: {
         resolution: { type: 'vec2u', default: [64, 64] },
         cell: { type: 'f32', default: 1 },
         center: { type: 'vec2f', default: [0, 0] },
+        levels: { type: 'u32', default: 1 },
     },
     capacity: ({ values }) => {
         const [w, h] = cellsResolution(values);
-        return { 'cells.cells': w * h, 'cells.grid': 1 };
+        const levels = cellsLevels(values);
+        return { 'cells.cells': w * h * levels, 'cells.grid': levels };
     },
     create: (c) => {
         const k = new SetNodeKernels(c, CellsParamsSchema);
-        k.kernel('cells', setCells, 'cells_main', [
+        const { shader, bindings } = fusedKernel(setCells, cellsCenter, c.point('center'));
+        k.kernel('cells', shader, 'cells_main', [
+            ...bindings,
             [R.cellsParams, k.params],
-            [R.cellsOut, c.output('cells', 'cells').buffer],
             [R.cellGridOut, c.output('cells', 'grid').buffer],
         ]);
-        let count = 1;
+        let levels = 1;
+        let generation = 0;
         return {
             update: () => {
                 const values = c.values();
                 const [width, height] = cellsResolution(values);
-                const cell = Math.max(1e-6, (values.cell as number | undefined) ?? 1);
                 const center = (values.center as readonly number[] | undefined) ?? [0, 0];
-                count = width * height;
+                levels = cellsLevels(values);
+                // Valores novos no grafo: todos os níveis são refeitos na próxima gravação.
+                generation = (generation + 1) >>> 0;
                 k.write({
                     width,
                     height,
-                    cell,
+                    cell: Math.max(1e-6, (values.cell as number | undefined) ?? 1),
+                    levels,
+                    center_x: center[0] ?? 0,
+                    center_z: center[1] ?? 0,
+                    generation,
                     _pad: 0,
-                    origin_x: (center[0] ?? 0) - 0.5 * width * cell,
-                    origin_z: (center[1] ?? 0) - 0.5 * height * cell,
-                    block_x: 0,
-                    block_z: 0,
                 });
             },
             record: (frame) => {
-                k.direct(frame, 'set.cells', 'cells', count);
+                k.direct(frame, 'set.cells', 'cells', levels);
             },
             dispose: () => {
                 k.dispose();
@@ -78,119 +115,6 @@ export const cells = defineSetNode({
         };
     },
 });
-
-const neighborPoints = new Map<string, BindablePoint>();
-
-/**
- * O ponto em que a regra de uma célula lê o atributo `name` de uma vizinha: pronto, o valor nulo; o programa do nó que
- * avalia a regra põe no lugar a leitura do buffer de atributos de entrada (gerada do layout do grafo).
- */
-function cellNeighborPoint(name: string, type: AttributeType): BindablePoint {
-    const wgsl = VALUE_TYPE[type];
-    const key = `${name}:${wgsl}`;
-    let point = neighborPoints.get(key);
-    if (point === undefined) {
-        point = Object.freeze({
-            name: `cell_neighbor_${name}_${wgsl}`,
-            ready: wgslModule({
-                name: `cell_neighbor_${name}_${wgsl}_ready`,
-                source: `// Fora de uma regra de célula: o atributo '${name}' da vizinha vale o nulo (spec 050).\nfn cell_neighbor_${name}(offset: vec2i) -> ${wgsl} {\n    return ${ZERO[wgsl]!};\n}`,
-            }),
-        });
-        neighborPoints.set(key, point);
-    }
-    return point;
-}
-
-const neighborReaders = new Map<string, WgslModule>();
-
-/** A leitura do atributo `name` de uma célula vizinha no buffer de atributos de entrada, para o layout do grafo. */
-function neighborReader(layout: AttributeLayout, name: string): WgslModule {
-    const schema = layout.schema('cell')!;
-    const spec = layout.get(name, 'cell')!;
-    const key = `${schema.name}:${name}`;
-    let module = neighborReaders.get(key);
-    if (module === undefined) {
-        const buffer = attributeBuffer(schema, 'cell', 'in');
-        const field = `${buffer.name}[cell_neighbor_index(offset)].${name}`;
-        module = wgslModule({
-            name: `cell_neighbor_${name}_${schema.name}`,
-            source: [
-                `// O atributo '${name}' da célula vizinha a \`offset\` colunas e linhas (spec 050; gerado do layout).`,
-                `fn cell_neighbor_${name}(offset: vec2i) -> ${VALUE_TYPE[spec.type]} {`,
-                `    return ${spec.type === 'bool' ? `f32(${field} != 0u)` : field};`,
-                '}',
-            ].join('\n'),
-            requires: [cellFrame, buffer],
-            structs: [schema],
-        });
-        neighborReaders.set(key, module);
-    }
-    return module;
-}
-
-/** `root` tem `target` na árvore de dependências. */
-function contains(root: WgslModule, target: WgslModule): boolean {
-    const seen = new Set<WgslModule>();
-    const walk = (m: WgslModule): boolean => {
-        if (m === target) return true;
-        if (seen.has(m)) return false;
-        seen.add(m);
-        return m.requires.some(walk);
-    };
-    return walk(root);
-}
-
-/**
- * As trocas que dão à regra `rule` (o módulo de um grafo de ponto fundido) as leituras de células vizinhas que ela
- * usa: ponto de leitura → a leitura no buffer de atributos por célula do layout. Vazio se a regra não lê vizinhas.
- */
-export function cellNeighborBindings(
-    rule: WgslModule,
-    layout: AttributeLayout,
-): Map<BindablePoint, WgslModule> {
-    const out = new Map<BindablePoint, WgslModule>();
-    for (const a of layout.domain('cell')) {
-        const point = cellNeighborPoint(a.name, a.type);
-        if (contains(rule, point.ready)) out.set(point, neighborReader(layout, a.name));
-    }
-    return out;
-}
-
-const neighbors = new Map<string, NodeDefinition>();
-
-/**
- * O nó de ponto que lê o atributo `name` de uma célula vizinha (spec 050): na regra de uma célula de um campo em grade,
- * o valor da célula a `offset` (colunas, linhas) dela, como estava antes do nó que avalia a regra; fora da grade, o da
- * célula da borda mais perto. O compilador do grafo recusa a leitura de um atributo que nenhum nó antes guardou.
- */
-export function cellNeighbor(
-    name: string,
-    type: AttributeType,
-    offset: readonly [number, number],
-): NodeDefinition {
-    const [dx, dy] = [Math.trunc(offset[0]), Math.trunc(offset[1])];
-    const key = `${name}:${type}:${dx}:${dy}`;
-    let node = neighbors.get(key);
-    if (node === undefined) {
-        const wgsl = VALUE_TYPE[type];
-        const tag = (v: number): string => (v < 0 ? `m${-v}` : `${v}`);
-        const fn = `read_cell_neighbor_${name}_${tag(dx)}_${tag(dy)}`;
-        node = defineNode({
-            name: `input.cellNeighbor.${name}.${type}.${dx}.${dy}`,
-            outputs: { value: wgsl },
-            code: wgslModule({
-                name: `${fn}_${wgsl}`,
-                source: `fn ${fn}() -> ${wgsl} { return cell_neighbor_${name}(vec2i(${dx}, ${dy})); }`,
-                requires: [cellNeighborPoint(name, type).ready],
-            }),
-            fn,
-            tags: [attributeTag('cell', name, type)],
-        });
-        neighbors.set(key, node);
-    }
-    return node;
-}
 
 const copyParams = wgslResource({
     name: 'cell_copy',
@@ -335,3 +259,120 @@ export const cellsRepeatEnd = defineSetNode({
         };
     },
 });
+
+/** Os vértices de um anel da malha em anéis de `n` células por lado (o mesmo número do kernel). */
+function ringVertices(n: number): number {
+    const [q, h] = [n / 4, n / 2];
+    return (
+        (n + 1) * (q + 1)
+        + (n + 1) * q
+        + (q + 1) * (h + 2)
+        + q * (h + 2)
+        + 2 * (h + 2)
+        + 2 * (h + 1)
+    );
+}
+
+const heightReaders = new Map<string, WgslModule>();
+
+/** A leitura do atributo de altura `name` no buffer de atributos por célula, para o layout do grafo. */
+function heightReader(layout: AttributeLayout, name: string): WgslModule {
+    const schema = layout.schema('cell')!;
+    const key = `${schema.name}:${name}`;
+    let module = heightReaders.get(key);
+    if (module === undefined) {
+        const buffer = attributeBuffer(schema, 'cell', 'in');
+        module = wgslModule({
+            name: `cells_mesh_height_${name}_${schema.name}`,
+            source: `// A altura da amostra \`index\`: o atributo '${name}' por célula (spec 050; gerado do layout).\nfn cells_mesh_height(index: u32) -> f32 {\n    return ${buffer.name}[index].${name};\n}`,
+            requires: [buffer],
+            structs: [schema],
+        });
+        heightReaders.set(key, module);
+    }
+    return module;
+}
+
+const meshes = new Map<string, ReturnType<typeof defineSetNode>>();
+
+/**
+ * `cellsMesh(altura)`: a malha em anéis de um campo em grade (spec 050) — o nível 0 inteiro e, de cada nível seguinte, o
+ * anel em volta do anterior, com a altura do atributo por célula `height` (um `f32`), a normal pela inclinação e, como
+ * coordenada de textura, a posição no plano em metros. Sem fresta entre níveis: junto à borda de fora de um nível os
+ * vértices e as alturas passam aos do nível seguinte.
+ *
+ * A contagem de vértices e de triângulos e os índices são fixos — não dependem de onde o campo está —, então quem lê a
+ * malha a cada quadro (a estrutura de raios) só a reajusta. O campo tem de ser quadrado, com n + 1 amostras por lado e
+ * n múltiplo de 8 (n ≥ 16): com `resolution: [257, 257]` e 10 níveis, cerca de 1 milhão de triângulos.
+ *
+ * @throws RangeError na criação do grafo se a resolução do campo não serve.
+ */
+export function cellsMesh(height = 'height'): ReturnType<typeof defineSetNode> {
+    const known = meshes.get(height);
+    if (known !== undefined) return known;
+    /** As células por lado e os níveis do campo de entrada, pelas capacidades dele. */
+    const shape = (samples: number, levels: number): [number, number] => {
+        const side = Math.round(Math.sqrt(samples / levels));
+        const n = side - 1;
+        if (side * side * levels !== samples || n < 16 || n % 8 !== 0)
+            throw new RangeError(
+                `set.cellsMesh: o campo tem de ser quadrado com n + 1 amostras por lado, n múltiplo de 8 e ≥ 16 (${samples} amostras em ${levels} níveis).`,
+            );
+        return [n, levels];
+    };
+    const node = defineSetNode({
+        name: `set.cellsMesh.${height}`,
+        inputs: { cells: CELLS },
+        outputs: { mesh: MESH },
+        attributes: { reads: [{ name: height, domain: 'cell' }] },
+        capacity: ({ input }) => {
+            const [n, levels] = shape(input('cells', 'cells'), input('cells', 'grid'));
+            return {
+                'mesh.vertices': (n + 1) * (n + 1) + (levels - 1) * ringVertices(n),
+                'mesh.triangles': 2 * n * n + (levels - 1) * ((3 * n * n) / 2),
+            };
+        },
+        create: (c) => {
+            const k = new SetNodeKernels(c, CellsMeshParamsSchema);
+            const cellsIn = c.input('cells', 'cells');
+            const [n, levels] = shape(cellsIn.capacity, c.input('cells', 'grid').capacity);
+            const attributes = c.attributes('input', 'cells', 'cell');
+            const schema = c.layout.schema('cell');
+            const shader =
+                attributes === undefined || schema === undefined
+                    ? setCellsMesh
+                    : bindPoints(
+                          setCellsMesh,
+                          new Map([[cellsMeshHeight, heightReader(c.layout, height)]]),
+                      );
+            const vertices = c.output('mesh', 'vertices');
+            const triangles = c.output('mesh', 'triangles');
+            k.kernel('vertices', shader, 'cells_mesh_vertices_main', [
+                [R.cellsMesh, k.params],
+                [R.cellGridIn, c.input('cells', 'grid').buffer],
+                ...(attributes === undefined || schema === undefined
+                    ? []
+                    : [[attributeBuffer(schema, 'cell', 'in'), attributes.buffer] as const]),
+                [R.verticesOut, vertices.buffer],
+            ]);
+            k.kernel('triangles', setCellsMeshTriangles, 'cells_mesh_triangles_main', [
+                [R.cellsMesh, k.params],
+                [R.trianglesOut, triangles.buffer],
+            ]);
+            return {
+                update: () => {
+                    k.write({ cells: n, levels });
+                },
+                record: (frame) => {
+                    k.direct(frame, 'set.cellsMesh', 'vertices', vertices.capacity);
+                    k.direct(frame, 'set.cellsMesh', 'triangles', triangles.capacity / 2);
+                },
+                dispose: () => {
+                    k.dispose();
+                },
+            };
+        },
+    });
+    meshes.set(height, node);
+    return node;
+}

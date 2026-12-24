@@ -33,6 +33,7 @@ import { GEOMETRY_ROUNDS } from './geometryRounds';
 import { orderGraphs, type GraphOrder } from './graphOrder';
 import {
     consultedChanged,
+    VIEW_TAG,
     movedByCpu,
     movedByGpu,
     queriedEntities,
@@ -173,6 +174,8 @@ interface Running {
     waiting: boolean;
     /** Os objetos da cena que as regras do grafo consultam (os `subject` dos nós de ponto). */
     queries: Resource[];
+    /** Alguma regra lê a vista ativa (spec 050): o grafo roda de novo quando a câmera ou o dono se movem. */
+    viewer: boolean;
     /** O último excesso avisado (`chave:pedido;…`): o mesmo excesso não avisa de novo. */
     warned: string;
 }
@@ -280,10 +283,32 @@ function markMoved(
     poolKey: string,
     ranges: readonly (readonly [number, number])[],
     env: QueryEnvironment,
+    camera: Resource | undefined,
 ): void {
-    for (const r of running.values())
-        if (r.queries.length > 0 && movedByCpu(r.queries, r.entity, poolKey, ranges, env))
+    for (const r of running.values()) {
+        const watched = watchedBy(r, camera);
+        if (watched !== undefined && movedByCpu(watched, r.entity, poolKey, ranges, env))
             r.stale = true;
+    }
+}
+
+/**
+ * Os objetos cuja transformação faz o grafo `r` rodar de novo (com a do dono): os que ele consulta e, se lê a vista, a
+ * câmera ativa. `undefined`: o grafo não depende de transformação nenhuma.
+ */
+function watchedBy(r: Running, camera: Resource | undefined): readonly Resource[] | undefined {
+    if (r.viewer) return camera === undefined ? r.queries : [...r.queries, camera];
+    return r.queries.length > 0 ? r.queries : undefined;
+}
+
+/** O grafo `r` roda de novo neste quadro pelo que lê da cena (spec 049, spec 050)? */
+function sceneChanged(r: Running, camera: Resource | undefined, env: QueryEnvironment): boolean {
+    const watched = watchedBy(r, camera);
+    if (watched === undefined) return false;
+    return (
+        (r.queries.length > 0 && consultedChanged(r.queries, env))
+        || movedByGpu(watched, r.entity, env)
+    );
 }
 
 /** A ordem de execução dos grafos (o consultado antes) e os grafos de um ciclo (spec 049, FR-023). */
@@ -333,6 +358,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private blocked = new Set<EntityId>();
     private cycleKey = '';
     private readonly reference: GraphFlowOptions['reference'];
+    /** A câmera ativa (o Resource do slot), para os grafos que leem a vista. */
+    private camera: Resource | undefined;
     /** O estágio escreve depois do dono dos dados (o de consulta). */
     private readonly late: boolean;
     private hasCamera = true;
@@ -441,6 +468,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                         this.bound = c.bound.slots.pools;
                         this.hasCamera =
                             c.bound.slots.camera !== undefined || this.reference === undefined;
+                        this.camera = c.bound.slots.camera?.resource;
                         this.track(
                             c.bound.slots.graphs.entries.map((e) => e.entityId),
                             [],
@@ -463,7 +491,13 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     run: (e, c) => {
                         // A transformação de um consultado (ou do dono) escrita pela CPU: os grafos que o consultam rodam.
                         if (e.type === 'poolWritten' && e.schema !== SetGraph.schema) {
-                            markMoved(this.running, e.poolKey, e.ranges, this.environment);
+                            markMoved(
+                                this.running,
+                                e.poolKey,
+                                e.ranges,
+                                this.environment,
+                                this.camera,
+                            );
                             return;
                         }
                         this.refresh();
@@ -482,12 +516,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                         for (const r of this.running.values()) {
                             if (r.plan.animated) r.stale = true;
                             // O que o grafo consulta foi gravado neste quadro: ele roda de novo, depois (spec 049).
-                            if (
-                                r.queries.length > 0
-                                && (consultedChanged(r.queries, this.environment)
-                                    || movedByGpu(r.queries, r.entity, this.environment))
-                            )
-                                r.stale = true;
+                            if (sceneChanged(r, this.camera, this.environment)) r.stale = true;
                             // Quem lê a geometria escrita (a estrutura de raios, spec 033) a refaz nos quadros em que
                             // o grafo a escreve.
                             if (
@@ -598,7 +627,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
      * (depois de a estrutura de raios do quadro ter o que eles leem).
      */
     protected belongs(graph: SetGraph): boolean {
-        return graph.consults.length === 0;
+        return !graph.late;
     }
 
     /** Avisa que as rodadas não foram intercaladas (o estágio de consulta, fora do grupo). */
@@ -745,6 +774,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private rebindPools(ctx: Ctx): void {
         this.bound = ctx.bound.slots.pools;
         this.hasCamera = ctx.bound.slots.camera !== undefined || this.reference === undefined;
+        this.camera = ctx.bound.slots.camera?.resource;
         const pooled = Object.keys(this.targetPools);
         if (pooled.length === 0 && this.rangeOptions.length === 0) return;
         for (const [id, r] of this.running) {
@@ -858,6 +888,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             queries: subjectsOf(
                 plan.nodes.flatMap((n) => [...n.points.values()].map((p) => p.graph)),
             ),
+            viewer: plan.tags.has(VIEW_TAG),
             warned: '',
         };
         this.writeInputs(r);
@@ -1040,7 +1071,7 @@ export class GraphQueryFlow extends GraphFlow implements SubstepSolver {
     readonly substepGroup = GEOMETRY_ROUNDS;
 
     protected override belongs(graph: SetGraph): boolean {
-        return graph.consults.length > 0;
+        return graph.late;
     }
 
     private warnedSequential = false;

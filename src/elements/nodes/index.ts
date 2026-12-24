@@ -2,10 +2,13 @@ import type { NodeDefinition } from '../../scene/graph/NodeDefinition';
 import type { AttributeDomain, AttributeType } from '../../scene/graph/AttributeLayout';
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
-import { cellNeighbor } from './set/cells';
+import { cellNeighbor } from './set/cellNeighbor';
+import { cellsMesh } from './set/cells';
+import { viewPosition as viewPositionNode } from './set/view';
 import { instanceOnPoints } from './set/instances';
 import { instancesOutput } from './set/instancesOutput';
 import { nearest, raycast } from './set/query';
+import { viewPosition } from './set/view';
 import { meshOutputWith } from './set/output';
 import { attributeChannels } from '../geometry/AttributeChannels';
 import { deleteGeometry, meshToPoints } from './set/meshOps';
@@ -102,7 +105,9 @@ export {
  * `storeAttribute(nome, tipo, 'cell', 'cells')` e um trecho se repete entre `nodes.set.cellsRepeatBegin` e
  * `nodes.set.cellsRepeatEnd`.
  */
-export { cellNeighbor } from './set/cells';
+export { cellNeighbor } from './set/cellNeighbor';
+/** `cellsMesh(altura)`: a malha em anéis de um campo em grade de vários níveis (spec 050). */
+export { cellsMesh } from './set/cells';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';
@@ -169,6 +174,8 @@ export const nodes = {
     image,
     /** As consultas a outra geometria nas regras de um grafo de geometria (spec 049). */
     query: { raycast, nearest },
+    /** A vista ativa numa regra (spec 050): `position`, a câmera no espaço local do dono do grafo. */
+    view: { position: viewPosition },
     set,
 } as const;
 
@@ -200,6 +207,7 @@ export const defaultNodeRegistry = new NodeRegistry([
     ...Object.values(height),
     // O nó da imagem de uma vista é criado por nome de vista (`image.view(nome)`): fora do registro.
     image.virtual,
+    viewPositionNode,
     deleteGeometry('point'),
     deleteGeometry('face'),
     meshToPoints('vertices'),
@@ -233,6 +241,10 @@ defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
         p[0] as AttributeCarrier,
     );
 });
+// A malha em anéis leva o nome do atributo de altura no nome (spec 050).
+defaultNodeRegistry.family('set.cellsMesh.', (rest) =>
+    /^[A-Za-z_][A-Za-z0-9_]*$/.test(rest) ? cellsMesh(rest) : undefined,
+);
 // O nó que lê uma célula vizinha leva o atributo, o tipo e o deslocamento no nome (spec 050).
 defaultNodeRegistry.family('input.cellNeighbor.', (rest) => {
     const p = parts(rest, 4);

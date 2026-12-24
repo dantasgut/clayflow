@@ -64,6 +64,7 @@ export {
     type CarriedAttribute,
     attributeInput,
     cellNeighbor,
+    cellsMesh,
     CELLS,
     type AttributeCarrier,
     type AveragedAttributeType,

@@ -25,6 +25,7 @@ import {
     BoxGeometry,
     attributeInput,
     cellNeighbor,
+    cellsMesh,
     Camera,
     convertDomain,
     compareOps,
@@ -3458,12 +3459,12 @@ async function caseCells(): Promise<void> {
                 ['open.cells', 'close.begin'],
             ],
         });
-    // A referência: a mesma semente (a distância do centro da célula à origem, em f32) e as mesmas 50 voltas.
+    // A referência: a mesma semente (a distância da amostra à origem, em f32) e as mesmas 50 voltas.
     const seed = new Float64Array(N * N);
     for (let y = 0; y < N; y++)
         for (let x = 0; x < N; x++)
             seed[y * N + x] = Math.fround(
-                Math.hypot((x + 0.5 - N / 2) * CELL, (y + 0.5 - N / 2) * CELL),
+                Math.hypot((x - (N - 1) / 2) * CELL, (y - (N - 1) / 2) * CELL),
             );
     const expected = cellRepeat({ width: N, height: N, values: seed }, TIMES, averageRule).values;
     const app = await createApp();
@@ -3521,8 +3522,171 @@ async function caseCells(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * A malha em anéis (spec 050, fase B): um campo de 3 níveis de 16 × 16 células com a altura por regra, e a malha dele.
+ * Para cinco centros (todas as posições do nível de dentro na grade do de fora): a malha cobre o quadrado do último
+ * nível sem buraco e sem sobra (a área em planta), toda aresta de dentro é de dois triângulos (nenhuma fresta, nenhuma
+ * junção em T) e os índices são os mesmos.
+ */
+async function caseRings(): Promise<void> {
+    log('caso aneis');
+    const N = 16;
+    const LEVELS = 3;
+    const CELL = 0.25;
+    const graph = new NodeGraph({
+        nodes: {
+            c: nodes.set.cells.with({ resolution: [N + 1, N + 1], cell: CELL, levels: LEVELS }),
+            p: graphArgument('position'),
+            len: nodes.math.length,
+            tenth: nodes.math.value.with({ value: 0.3 }),
+            h: nodes.math.mul,
+            height: storeAttribute('height', 'f32', 'cell', 'cells'),
+            m: cellsMesh('height'),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['c.cells', 'height.cells'],
+            ['p.value', 'len.v'],
+            ['len.value', 'h.a'],
+            ['tenth.value', 'h.b'],
+            ['h.value', 'height.value'],
+            ['height.cells', 'm.cells'],
+            ['m.mesh', 'out.mesh'],
+        ],
+    });
+    const app = await createApp();
+    const set = new SetGraph({ graph });
+    const plan = compileSetGraph(graph, (n) => set.valuesOf(n));
+    const vertexCount = plan.nodes
+        .find((n) => n.id === 'm')!
+        .outputs.get('mesh.vertices')!.capacity;
+    const triangleCount = plan.nodes
+        .find((n) => n.id === 'm')!
+        .outputs.get('mesh.triangles')!.capacity;
+    const geometry = new GraphGeometry({
+        vertexCapacity: vertexCount,
+        indexCapacity: triangleCount * 3,
+    });
+    app.world.insert(set.add(geometry).add(new StandardMaterial()).add(new Transform()));
+    await settle(app, 300);
+    log(`  ${vertexCount} vértices, ${triangleCount} triângulos (fixos)`);
+    check(
+        triangleCount === 2 * N * N + (LEVELS - 1) * 1.5 * N * N,
+        'aneis: a contagem de triângulos',
+    );
+    const outer = N * CELL * 2 ** (LEVELS - 1);
+    let firstIndices: Uint32Array | undefined;
+    for (const center of [
+        [0.1, 0.1],
+        [0.6, 0.1],
+        [0.1, 0.6],
+        [1.6, 1.6],
+        [1.1, 0.6],
+    ] as const) {
+        set.values.c_center = [...center];
+        for (let k = 0; k < 4; k++) app.step(1 / 60);
+        const series = app.resources.channelOf(geometry, 'vertices');
+        const v = await readBuffer(
+            app,
+            series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!,
+            'geometry_graph_ring_vertices',
+        );
+        const raw = await readBuffer(
+            app,
+            app.resources.bufferOf(geometry, 'indices')!,
+            'geometry_graph_ring_indices',
+        );
+        const indices = new Uint32Array(raw.buffer, raw.byteOffset, triangleCount * 3).slice();
+        firstIndices ??= indices;
+        const sameIndices = indices.every((x, k) => x === firstIndices![k]);
+        const key = (i: number): string =>
+            `${Math.round(v[i * 8]! * 1e5)},${Math.round(v[i * 8 + 1]! * 1e5)},${Math.round(v[i * 8 + 2]! * 1e5)}`;
+        const edges = new Map<string, number>();
+        let area = 0;
+        let degenerate = 0;
+        let worstHeight = 0;
+        for (let t = 0; t < triangleCount; t++) {
+            const [a, b, c] = [indices[t * 3]!, indices[t * 3 + 1]!, indices[t * 3 + 2]!];
+            const [ka, kb, kc] = [key(a), key(b), key(c)];
+            const planar =
+                0.5
+                * ((v[c * 8]! - v[a * 8]!) * (v[b * 8 + 2]! - v[a * 8 + 2]!)
+                    - (v[b * 8]! - v[a * 8]!) * (v[c * 8 + 2]! - v[a * 8 + 2]!));
+            if (ka === kb || kb === kc || ka === kc) {
+                degenerate++;
+                continue;
+            }
+            area += planar;
+            for (const [x, y] of [
+                [ka, kb],
+                [kb, kc],
+                [kc, ka],
+            ] as const) {
+                const e = x < y ? `${x}|${y}` : `${y}|${x}`;
+                edges.set(e, (edges.get(e) ?? 0) + 1);
+            }
+        }
+        for (let i = 0; i < vertexCount; i++)
+            worstHeight = Math.max(
+                worstHeight,
+                Math.abs(v[i * 8 + 1]! - 0.3 * Math.hypot(v[i * 8]!, v[i * 8 + 2]!)),
+            );
+        // As arestas de um triângulo só: têm de estar na borda de fora (as duas pontas no contorno do último nível).
+        let xs = Infinity;
+        let xe = -Infinity;
+        let zs = Infinity;
+        let ze = -Infinity;
+        for (let i = 0; i < vertexCount; i++) {
+            xs = Math.min(xs, v[i * 8]!);
+            xe = Math.max(xe, v[i * 8]!);
+            zs = Math.min(zs, v[i * 8 + 2]!);
+            ze = Math.max(ze, v[i * 8 + 2]!);
+        }
+        const onRim = (k: string): boolean => {
+            const [x, , z] = k.split(',').map((n) => Number(n) / 1e5);
+            return (
+                Math.abs(x! - xs) < 1e-4
+                || Math.abs(x! - xe) < 1e-4
+                || Math.abs(z! - zs) < 1e-4
+                || Math.abs(z! - ze) < 1e-4
+            );
+        };
+        let open = 0;
+        let crowded = 0;
+        for (const [e, count] of edges) {
+            const [x, y] = e.split('|');
+            if (count === 1 && !(onRim(x!) && onRim(y!))) open++;
+            if (count > 2) crowded++;
+        }
+        log(
+            `  centro (${center.join(', ')}): área em planta ${area.toFixed(4)} (esperada ${(outer * outer).toFixed(4)}), ${degenerate} triângulos nulos, ${open} arestas abertas, ${crowded} com mais de dois, maior desvio da altura ${worstHeight.toExponential(2)}`,
+        );
+        check(
+            Math.abs(area - outer * outer) < 1e-3,
+            `aneis (${center.join(', ')}): a malha cobre o quadrado do último nível, sem buraco nem sobra`,
+        );
+        check(open === 0, `aneis (${center.join(', ')}): nenhuma fresta (${open} arestas abertas)`);
+        check(
+            crowded === 0,
+            `aneis (${center.join(', ')}): nenhuma aresta de três triângulos (${crowded})`,
+        );
+        check(sameIndices, `aneis (${center.join(', ')}): os índices são os mesmos`);
+        check(
+            Math.abs(xe - xs - outer) < 1e-4 && Math.abs(ze - zs - outer) < 1e-4,
+            `aneis (${center.join(', ')}): a extensão é a do último nível`,
+        );
+        // A regra é um cone (0,3 × distância): a malha fica nele a menos da curvatura numa célula do nível de fora.
+        check(
+            worstHeight < 0.2,
+            `aneis (${center.join(', ')}): a altura segue a regra (${worstHeight.toExponential(2)})`,
+        );
+    }
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     grade: caseCells,
+    aneis: caseRings,
     atributo: caseAttribute,
     campo: caseField,
     operacoes: caseOperations,

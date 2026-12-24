@@ -20,7 +20,8 @@ import { recordingFrame } from '../../physics/__tests__/helpers/recordingFrame';
 import { defaultNodeRegistry, nodes } from '../index';
 import { storeAttribute } from '../set/attributes';
 import { averageRule, cellAt, cellRepeat } from '../reference/cells';
-import { cellNeighbor, cells, cellsRepeatBegin, cellsRepeatEnd } from '../set/cells';
+import { cellNeighbor } from '../set/cellNeighbor';
+import { cells, cellsRepeatBegin, cellsRepeatEnd } from '../set/cells';
 
 // O campo em grade (spec 050, fase A): o conjunto de células, a regra por célula e a leitura das vizinhas. Aqui se
 // confere a montagem dos programas, os passes e o plano; os números, contra a referência, em `setCellsReference`.
@@ -106,15 +107,21 @@ describe('set.cells (spec 050, T001–T004)', () => {
     it('cria largura × altura células e o registro da grade, num despacho', () => {
         const h = workHarness();
         const passes = run(cells, context(h, layout, { resolution: [8, 4], cell: 2 }));
-        expect(passes).toEqual([['set.cells', [32, 256]]]);
+        expect(passes).toEqual([['set.cells', [1, 256]]]);
         const source = sourceOf(h.core, 'n:cells_pipeline');
-        expect(source).toContain('cell_grid_out[0] = CellGrid(');
-        expect(source).toContain('set_cells_out[i] = SetCell(0.0);');
+        expect(source).toContain('cell_grid_out[level] = CellGrid(');
+        // Sem regra ligada, o centro é o do parâmetro.
+        expect(source).toMatch(/fn cells_center\([^)]*\) -> vec3f \{\s*return position;/);
     });
 
     it('a capacidade é a da resolução, e a grade tem um registro', () => {
         const capacity = cells.capacity({ values: { resolution: [8, 4] }, input: () => 0 });
         expect(capacity).toEqual({ 'cells.cells': 32, 'cells.grid': 1 });
+        const leveled = cells.capacity({
+            values: { resolution: [8, 4], levels: 3 },
+            input: () => 0,
+        });
+        expect(leveled).toEqual({ 'cells.cells': 96, 'cells.grid': 3 });
     });
 });
 
@@ -124,8 +131,11 @@ describe('a regra por célula (spec 050, T005–T006)', () => {
         const store = storeAttribute('height', 'f32', 'cell', 'cells');
         expect(run(store, context(h, layout)).map((p) => p[0])).toEqual(['set.storeAttribute']);
         const source = sourceOf(h.core, 'n:store_pipeline');
-        expect(source).toContain('let grid = cell_grid_in[0];');
-        expect(source).toContain('cell_coord = vec2i(i32(i % grid.width), i32(i / grid.width));');
+        expect(source).toContain('let grid = cell_grid_in[cell_level];');
+        expect(source).toContain('if (grid.fresh == 0u) { return; }');
+        expect(source).toContain(
+            'cell_coord = vec2i(i32(within % grid.width), i32(within / grid.width));',
+        );
         expect(source).toContain('var a = cell_attributes_in[i];');
         expect(source).toContain('a.height = store_attribute_value(position, normal, uv, i);');
         expect(source).toContain('cell_attributes_out[i] = a;');

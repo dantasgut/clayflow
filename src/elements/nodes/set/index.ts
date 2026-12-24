@@ -8,7 +8,8 @@ export { setPosition, setPointsPosition } from './position';
 export { box, sphere, cylinder, cone, disc, transform } from './primitives3d';
 export { joinGeometry, deleteGeometry, subdivide, meshToPoints } from './meshOps';
 export { instancesOutput } from './instancesOutput';
-export { cells, cellNeighbor, cellsRepeatBegin, cellsRepeatEnd } from './cells';
+export { cells, cellsMesh, cellsRepeatBegin, cellsRepeatEnd } from './cells';
+export { cellNeighbor } from './cellNeighbor';
 export { instanceOnPoints, realizeCopies, type CarriedAttribute } from './instances';
 export {
     MESH,
