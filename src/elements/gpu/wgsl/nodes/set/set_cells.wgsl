@@ -6,15 +6,21 @@
 //
 // Uma invocação por nível grava o registro da grade dele: `fresh` = 1 se o nível mudou de lugar desde a última
 // gravação, se os valores do grafo mudaram (`generation`) ou se o campo muda com o tempo (`always`), senão 0 — os nós
-// seguintes pulam o nível que não mudou.
+// seguintes pulam o nível que não mudou. Com `reach` > 0 a célula cresce com a altura do centro sobre o plano do campo.
 // Requer: set_common, cells_params, cell_grid_out, cells_center.
 
 @compute @workgroup_size(SCAN_GROUP)
 fn cells_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let level = set_invocation(gid, nwg);
     if (level >= cells_params.levels) { return; }
-    let cell = cells_params.cell * f32(1u << level);
     let center = cells_center(vec3f(cells_params.center_x, 0.0, cells_params.center_z), vec3f(0.0, 1.0, 0.0), vec2f(0.0), level);
+    // O detalhe pela altura: a cada vez que a altura do centro sobre o plano do campo dobra além de `reach`, a célula de
+    // todos os níveis dobra.
+    var coarser = 0u;
+    if (cells_params.reach > 0.0) {
+        coarser = u32(clamp(floor(log2(max(abs(center.y - cells_params.ground) / cells_params.reach, 1.0))), 0.0, 12.0));
+    }
+    let cell = cells_params.cell * f32(1u << (level + coarser));
     // Com um nível só o centro fica onde foi dado; com vários, preso à grade do nível (os de cima encaixam nos de baixo).
     var snapped = center.xz;
     if (cells_params.levels > 1u) { snapped = floor(center.xz / (2.0 * cell)) * (2.0 * cell); }

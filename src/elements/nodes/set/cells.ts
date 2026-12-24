@@ -62,7 +62,9 @@ const centerTarget = elementFieldTarget(
  * pontos do plano, e o nível só é refeito quando o centro anda duas células dele. A entrada `center` aceita uma regra
  * (o centro que acompanha a vista: `nodes.view.position`); ela recebe o parâmetro `center` em `position` e o
  * nível em `index`. Um nível que não mudou de lugar não é refeito pelos nós seguintes — a menos que o conteúdo mude com
- * o tempo (`animated: 1`: as ondas de um mar).
+ * o tempo (`animated: 1`: as ondas de um mar). Com `reach` > 0 o detalhe acompanha também a altura: com o centro a mais
+ * de `reach` do plano do campo (y = `ground`), a célula de todos os níveis dobra a cada vez que a altura dobra — de
+ * cima se vê mais longe e com menos detalhe.
  */
 export const cells = defineSetNode({
     name: 'set.cells',
@@ -74,6 +76,8 @@ export const cells = defineSetNode({
         center: { type: 'vec2f', default: [0, 0] },
         levels: { type: 'u32', default: 1 },
         animated: { type: 'u32', default: 0 },
+        reach: { type: 'f32', default: 0 },
+        ground: { type: 'f32', default: 0 },
     },
     capacity: ({ values }) => {
         const [w, h] = cellsResolution(values);
@@ -107,6 +111,10 @@ export const cells = defineSetNode({
                     center_z: center[1] ?? 0,
                     generation,
                     always: ((values.animated as number | undefined) ?? 0) > 0 ? 1 : 0,
+                    reach: (values.reach as number | undefined) ?? 0,
+                    ground: (values.ground as number | undefined) ?? 0,
+                    _pad0: 0,
+                    _pad1: 0,
                 });
             },
             record: (frame) => {

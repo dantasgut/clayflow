@@ -80,6 +80,9 @@ export function oceanSurfaceGraph(options: OceanSurfaceOptions = {}): NodeGraph 
                 cell: shape.cell,
                 levels: shape.levels,
                 animated: 1,
+                // De cima se vê mais longe e com menos detalhe: a célula dobra a cada vez que a altura da vista dobra.
+                reach: 128 * shape.cell,
+                ground: options.level ?? 0,
             }),
             sea_at: graphArgument('position'),
             sea_size: nodes.cell.size,

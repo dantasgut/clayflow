@@ -112,6 +112,10 @@ export const CellsParamsSchema = new StructSchema(
         center_z: FieldType.f32,
         generation: FieldType.u32,
         always: FieldType.u32,
+        reach: FieldType.f32,
+        ground: FieldType.f32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
     },
     uniform,
 );
