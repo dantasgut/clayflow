@@ -40,3 +40,39 @@
   fase C têm número de passadas conhecido. Repetição dentro de repetição é recusada na montagem.
 - **Mudou de lugar**: a saída em páginas (T008) é feita com as páginas do relevo (T014), de que depende.
 - **A seguir**: fase B (o relevo): o Resource `Terrain`, as páginas por níveis, a malha em anéis.
+
+## 2026-12-26 — Fase B (o relevo) quase toda, e o mar por espectro da fase D
+
+Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relatar a cada fase.
+
+- **O relevo** (`terrain(options)`): um grafo de geometria — a vista numa regra (`nodes.view.position`), o campo em grade
+  de vários níveis em volta dela (`set.cells` com `levels`: o nível l com a célula dobrada l vezes, preso à grade
+  dele), a altura por camadas de ruído filtradas pelo lado da célula do nível, e a malha em anéis de contagem fixa
+  (`cellsMesh`). Não há Resource de terreno nem estágio de terreno: o grafo que lê a vista roda no estágio dos grafos
+  tardios, de novo quando a câmera ou o dono se movem, e cada nível só é refeito quando muda de lugar.
+- **Medido** (smoke `terrain`): 11 níveis de 256², 10 cm sob a vista, 26,2 km de lado, 1 114 112 triângulos fixos; num
+  voo a 83 m/s, nenhuma aresta aberta e relógio de 9,8 ms por quadro (o grafo 0,56 ms). A mesma semente dá a mesma
+  malha bit a bit, também com o dono a 10⁶ m. O colisor a menos de 2 mm da malha desenhada em 12 pontos (níveis 0 a 4,
+  transições e encosta); uma esfera pousa a 2,8 mm. Raios de outro grafo acertam a malha a 0,3 mm, também no quadro em
+  que a câmera anda. Com o sol a 12°, 14,7 % do chão à vista fica na sombra dos morros.
+- **Colisor**: um modo a mais do colisor de superfície (níveis de altura). O grafo grava os níveis num descritor do
+  colisor e o estágio dos colisores os leva ao campo antes da física do quadro seguinte, como já faz o colisor de malha
+  de grafo. Tentei gravar o campo direto do grafo: a física roda antes dos grafos tardios no quadro, e a sequência
+  pedida virava ciclo na ordem do quadro — desfeito.
+- **Estrutura de raios**: três defeitos corrigidos — a geometria do grafo que lê a vista era tratada como a de um grafo
+  comum (construída antes de ele gravar); a construção dependia do único quadro em que a marca de gravação vale (com
+  os programas ainda compilando, nunca acontecia); e nas rodadas a mesma hierarquia era refeita em todos os níveis.
+- **Engano meu, registrado**: passei várias rodadas achando que o terreno não recebia sombra. O bloco do meu experimento
+  escondia a própria sombra (o sol e a câmera quase na mesma direção); o agente que pus a investigar mostrou isso com o
+  sol de lado. Depois achei que os raios erravam o terreno: a medida contava como erro os raios que caíam exatamente
+  em arestas da malha.
+- **O mar** (`Ocean`, `OceanFlow`): o espectro de vento (JONSWAP com o fator de profundidade e o espalhamento em
+  direção), 4 cascatas de 256² com faixas de onda disjuntas, a transformada de Fourier como kernel genérico (`Fft`).
+  Smoke `ocean`: altura significativa +1,2 %, período de pico −0,3 %, direção −0,1°; velocidade de fase a 0,1 % em água
+  funda e em água rasa; repetível bit a bit (SC-005).
+- **Referências em precisão dupla**: águas rasas (o esquema escolhido conserva massa e momento: Ritter e Stoker abaixo de
+  3 %, lago em repouso exato), espectro, transformada, rede de água.
+- **Defeito aberto, do motor**: com o plano distante da câmera a dezenas de quilômetros, a profundidade do mapa de
+  sombra virtual perde resolução perto da câmera (passo de 2,4 a 4,8 mm contra um viés de 1 texel de 0,5 a 3,9 mm) e
+  aparece ruído de sombra no chão junto dela. A corrigir nesta spec (o terreno pede esse alcance).
+- **A seguir**: a malha do mar e o material da água; a edição do relevo sem quadro longo; a rede de água (fase C).

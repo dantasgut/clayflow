@@ -21,7 +21,8 @@ contorno e nenhum limite declarado no lugar de corrigir.
       Feito pelo nó que já guarda atributos (a geometria `cells`), sem nó novo: o contexto da célula (centro, posição na grade, coluna e linha)
 - [x] T007 A repetição: `set.cellsRepeatBegin` e `set.cellsRepeatEnd` (`times` voltas, `perFrame` voltas por quadro), a ordem de gravação com trechos repetidos em `src/scene/graph/compileSetGraph.ts` (`scheduleOf`) e a gravação em `src/scene/graph/GraphFlow.ts`
       Feito com número fixo de voltas e teto por quadro. Sem "até convergir": nenhum requisito o pede e os algoritmos da fase C têm número de passadas conhecido (log₂ do tamanho da grade)
-- [ ] T008 A saída em páginas (o campo gravado nas páginas de um Resource de destino, com `produced`) — feita junto com as páginas do relevo (T014), de que depende
+- [x] T008 A saída em páginas (o campo gravado nas páginas de um Resource de destino, com `produced`) — feita junto com as páginas do relevo (T014), de que depende
+      Feito de outro jeito: não há um Resource de páginas. Os níveis do relevo são o próprio campo em grade do grafo (`set.cells` com `levels`); quem precisa deles fora do grafo recebe por um nó de saída próprio — o colisor por `terrainColliderOutput` (descritor `levels` do `SurfaceCollider`)
 - [x] T009 [P] A referência em precisão dupla (regra com vizinhos, repetição) em `src/elements/nodes/reference/cells.ts` e os testes
 - [x] T010 A serialização dos nós novos no `NodeRegistry` (`input.cellNeighbor.*`, `set.storeAttribute.cells.cell.*`, os três nós de conjunto)
 - [x] T011 O caso `grade` em `src/__smokes__/geometryGraph.ts`: 33 × 33, a média com as quatro vizinhas 50 vezes contra a referência (erro 7,35·10⁻⁶); com 7 voltas por quadro, o mesmo resultado em 8 quadros
@@ -30,20 +31,31 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 ## Fase B — O relevo (US1)
 
-- [ ] T014 [US1] O Resource `Terrain` (grafo, semente, extensão, resolução de perto, nível do mar) e as páginas do relevo (atlas por níveis, `pageAlloc`) em `src/elements/terrain/Terrain.ts` e `src/elements/terrain/TerrainPages.ts`
-- [ ] T015 [US1] Os nós de relevo por camadas (fbm, cristas, terraços, máscara por altura) como grupos de nós em `src/elements/nodes/terrain/layers.ts`, com a posição no mundo em bloco + local (repetível a 10⁶ m)
-- [ ] T016 [US1] O `TerrainFlow`: o nível grosso do domínio gerado uma vez; os anéis finos por vista gerados pelo grafo quando a vista anda, determinísticos pela posição; estados e o evento `terrainReady`, em `src/elements/terrain/TerrainFlow.ts`
+- [x] T014 [US1] O Resource `Terrain` (grafo, semente, extensão, resolução de perto, nível do mar) e as páginas do relevo (atlas por níveis, `pageAlloc`) em `src/elements/terrain/Terrain.ts` e `src/elements/terrain/TerrainPages.ts`
+      Feito sem Resource `Terrain`: `terrain(options)` (`src/elements/terrain/terrain.ts`) devolve o grafo do relevo com a `GraphGeometry` e o `TerrainCollider`; os níveis são o campo em grade do grafo, em volta da vista
+- [x] T015 [US1] Os nós de relevo por camadas (fbm, cristas, terraços, máscara por altura) como grupos de nós em `src/elements/nodes/terrain/layers.ts`, com a posição no mundo em bloco + local (repetível a 10⁶ m)
+      Feito: as camadas são `noise.fbm3` filtradas pelo lado da célula do nível (`nodes.cell.size`); a regra vale no espaço local do dono (repetível a 10⁶ m, SC-002)
+- [x] T016 [US1] O `TerrainFlow`: o nível grosso do domínio gerado uma vez; os anéis finos por vista gerados pelo grafo quando a vista anda, determinísticos pela posição; estados e o evento `terrainReady`, em `src/elements/terrain/TerrainFlow.ts`
+      Feito sem estágio novo: o grafo lê a vista (`nodes.view.position`), roda no estágio dos grafos tardios e só refaz o nível que mudou de lugar (`CellGrid.fresh`)
 - [ ] T017 [US1] A amostragem das páginas (altura, derivadas, atributos) como módulo WGSL com a mistura entre níveis, em `src/elements/terrain/shaders.ts`
-- [ ] T018 [US1] O nó `set.ringGrid` (N níveis de n² vértices em volta de uma vista, contagem fixa, vértices presos à grade, transição do ímpar para o par) em `src/elements/nodes/set/rings.ts`
-- [ ] T019 [P] [US1] Testes do `set.ringGrid` (sem junção em T: as bordas de dois níveis coincidem em toda a faixa de transição) em `src/elements/nodes/__tests__/setRings.test.ts`
-- [ ] T020 [US1] A malha do terreno: `set.ringGrid` + altura das páginas + normais das derivadas, como grafo padrão do `Terrain`; uma por vista que a pede
-- [ ] T021 [US1] Os atributos do relevo até o material (altura, inclinação, sedimento, umidade, marca) e `Materials.terrain()` em `src/elements/material/`
-- [ ] T022 [US1] O colisor lendo as páginas (o colisor de altura com a fonte no atlas, resolução do nível em que o corpo está) em `src/elements/physics/colliders/` e `src/elements/physics/flows/SurfaceColliderFlow.ts`
-- [ ] T023 [US1] A malha do terreno nos raios por reajuste (topologia fixa) e na sombra; conferir o reajuste quando a vista salta de célula, em `src/elements/raytrace/RaySceneFlow.ts`
+- [x] T018 [US1] O nó `set.ringGrid` (N níveis de n² vértices em volta de uma vista, contagem fixa, vértices presos à grade, transição do ímpar para o par) em `src/elements/nodes/set/rings.ts`
+      Feito como `cellsMesh(altura)` (`set.cellsMesh.<nome>`): seis retângulos por anel, contagem e índices fixos
+- [x] T019 [P] [US1] Testes do `set.ringGrid` (sem junção em T: as bordas de dois níveis coincidem em toda a faixa de transição) em `src/elements/nodes/__tests__/setRings.test.ts`
+      Conferido na GPU (caso `aneis` do `geometryGraph`: cinco posições do buraco, área em planta exata, nenhuma aresta aberta, índices iguais)
+- [x] T020 [US1] A malha do terreno: `set.ringGrid` + altura das páginas + normais das derivadas, como grafo padrão do `Terrain`; uma por vista que a pede
+- [x] T021 [US1] Os atributos do relevo até o material (altura, inclinação, sedimento, umidade, marca) e `Materials.terrain()` em `src/elements/material/`
+      Feito: `terrainMaterial()` pinta pela altura e pela inclinação, por pixel, da posição de mundo e da normal. O sedimento, a umidade e a marca de leito e margem entram com a fase C
+- [x] T022 [US1] O colisor lendo as páginas (o colisor de altura com a fonte no atlas, resolução do nível em que o corpo está) em `src/elements/physics/colliders/` e `src/elements/physics/flows/SurfaceColliderFlow.ts`
+      Feito: modo `'levels'` do `SurfaceCollider` (`TerrainCollider`); o grafo grava os níveis e o estágio dos colisores os leva ao campo antes da física do quadro seguinte (`previous`, como o colisor de malha de grafo); a consulta usa os mesmos triângulos da malha, também na transição entre níveis
+- [x] T023 [US1] A malha do terreno nos raios por reajuste (topologia fixa) e na sombra; conferir o reajuste quando a vista salta de célula, em `src/elements/raytrace/RaySceneFlow.ts`
+      Feito, com três correções no `RaySceneFlow` (a geometria de todo grafo tardio na rodada do nível dele; a construção depois de a geometria ter sido gravada uma vez; nada refeito duas vezes no quadro)
 - [ ] T024 [US1] A edição: valor do relevo editado refaz em segundo plano com o anterior valendo (canal temporal), sem quadro longo
-- [ ] T025 [US1] As consultas espaciais contra o terreno (o colisor das páginas na `CollisionScene`)
+- [x] T025 [US1] As consultas espaciais contra o terreno (o colisor das páginas na `CollisionScene`)
+      Conferido pelos raios do caso `colisao` (a consulta por raio contra o colisor do terreno)
 - [ ] T026 [US1] O smoke `src/__smokes__/terrain.ts`: casos `aneis` (SC-001), `semente` (SC-002), `colisao` (SC-003), `raios`, `edicao`
-- [ ] T027 [US1] Medir a malha em anéis de 16 km (triângulos, tempo do grafo, reajuste, desenho, sombra) e gravar em `research.md` (M3)
+      Feitos e passando: `aneis`, `semente`, `colisao`, `raios`. Falta `edicao` (T024)
+- [x] T027 [US1] Medir a malha em anéis de 16 km (triângulos, tempo do grafo, reajuste, desenho, sombra) e gravar em `research.md` (M3)
+      Medido (research.md, M3): 26 km, 1,1 milhão de triângulos; voo a 83 m/s com relógio de 9,8 ms por quadro
 - [ ] T028 Ponto de controle da fase B
 
 ## Fase C — A rede de água e a erosão (US2)
@@ -63,16 +75,19 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 ## Fase D — O mar por espectro (US3)
 
-- [ ] T041 [US3] O kernel genérico `Fft` (Stockham, a linha inteira por despacho, 2D por linhas e colunas) em `src/elements/gpu/compute/Fft.ts`, com teste contra a transformada em precisão dupla
-- [ ] T042 [P] [US3] A referência do espectro (JONSWAP, TMA, espalhamento, swell, dispersão com profundidade) em `src/elements/water/reference/spectrum.ts` e os testes
-- [ ] T043 [US3] O Resource `Ocean` (vento, direção, pista, profundidade, nível, swell) em `src/elements/water/Ocean.ts`
-- [ ] T044 [US3] O `OceanFlow`: amplitudes iniciais por cascata (faixas disjuntas), evolução no tempo, FFT, deslocamento, derivadas e Jacobiano, em `src/elements/water/OceanFlow.ts`
-- [ ] T045 [US3] A amostragem das cascatas como módulo WGSL (altura, deslocamento, normal, quebra), em `src/elements/water/shaders.ts`
+- [x] T041 [US3] O kernel genérico `Fft` (Stockham, a linha inteira por despacho, 2D por linhas e colunas) em `src/elements/gpu/compute/Fft.ts`, com teste contra a transformada em precisão dupla
+      `src/elements/gpu/compute/Fft.ts` e `compute/wgsl/fft.wgsl`: um grupo de 256 por linha, despacho linear; conferida no smoke `ocean` pelo espectro
+- [x] T042 [P] [US3] A referência do espectro (JONSWAP, TMA, espalhamento, swell, dispersão com profundidade) em `src/elements/water/reference/spectrum.ts` e os testes
+- [x] T043 [US3] O Resource `Ocean` (vento, direção, pista, profundidade, nível, swell) em `src/elements/water/Ocean.ts`
+- [x] T044 [US3] O `OceanFlow`: amplitudes iniciais por cascata (faixas disjuntas), evolução no tempo, FFT, deslocamento, derivadas e Jacobiano, em `src/elements/water/OceanFlow.ts`
+- [x] T045 [US3] A amostragem das cascatas como módulo WGSL (altura, deslocamento, normal, quebra), em `src/elements/water/shaders.ts`
+      `oceanSample` (`water/shaders.ts`, `wgsl/water/ocean_sample.wgsl`)
 - [ ] T046 [US3] A malha do mar: `set.ringGrid` + deslocamento das cascatas, por vista, até o horizonte
 - [ ] T047 [US3] O material da água ampla (`Materials.seaWater()`, `Materials.freshWater()`): interface transmissiva com absorção e espalhamento, e a camada de espuma, pelos nós que existem
 - [ ] T048 [US3] A atenuação do espectro pela profundidade local (do relevo), por cascata
 - [ ] T049 [US3] O espectro por grafo do autor (FR-043)
 - [ ] T050 [US3] O smoke `src/__smokes__/ocean.ts`: casos `espectro`, `dispersao` (SC-005), `repeticao` (SC-006)
+      Feitos e passando: `espectro` (altura +1,2 %, período −0,3 %, direção −0,1°), `dispersao` (0,1 % em água funda e rasa), `repetivel`. Falta `repeticao` (com a malha do mar, T046)
 - [ ] T051 [US3] Medir a FFT (uma e quatro cascatas) e gravar em `research.md` (M4)
 - [ ] T052 Ponto de controle da fase D
 
