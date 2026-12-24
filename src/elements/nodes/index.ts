@@ -2,7 +2,7 @@ import type { NodeDefinition } from '../../scene/graph/NodeDefinition';
 import type { AttributeDomain, AttributeType } from '../../scene/graph/AttributeLayout';
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
-import { cellNeighbor } from './set/cellNeighbor';
+import { cellNeighbor, cellSize } from './set/cellNeighbor';
 import { cellsMesh } from './set/cells';
 import { viewPosition as viewPositionNode } from './set/view';
 import { instanceOnPoints } from './set/instances';
@@ -176,6 +176,8 @@ export const nodes = {
     query: { raycast, nearest },
     /** A vista ativa numa regra (spec 050): `position`, a câmera no espaço local do dono do grafo. */
     view: { position: viewPosition },
+    /** Na regra de um campo em grade (spec 050): `size`, o lado da célula do nível em avaliação. */
+    cell: { size: cellSize },
     set,
 } as const;
 
@@ -202,6 +204,7 @@ export const pointNodes: readonly NodeDefinition[] = Object.freeze(
 export const defaultNodeRegistry = new NodeRegistry([
     ...pointNodes,
     ...Object.values(set),
+    cellSize,
     ...Object.values(material),
     ...Object.values(relief),
     ...Object.values(height),

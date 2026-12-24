@@ -194,6 +194,18 @@ function isCompiled(r: Running): boolean {
     return r.tracked.every((t) => t.ready());
 }
 
+/** O módulo `root` tem `target` na árvore de dependências. */
+function requiresModule(root: WgslModule, target: WgslModule): boolean {
+    const seen = new Set<WgslModule>();
+    const walk = (m: WgslModule): boolean => {
+        if (m === target) return true;
+        if (seen.has(m)) return false;
+        seen.add(m);
+        return m.requires.some(walk);
+    };
+    return walk(root);
+}
+
 /** As voltas e o teto por quadro da repetição que o nó `end` fecha. */
 function repeatsOf(r: Running, end: number): { times: number; perFrame: number } {
     const declared = r.instances[end]!.repeats?.() ?? { times: 1, perFrame: 0 };
@@ -619,6 +631,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         const reference = this.reference;
         if (reference === undefined || this.hasCamera || !r.plan.tags.has(reference.tag))
             return module;
+        // Só a regra que lê o referencial o tem na árvore (as outras regras do mesmo grafo ficam como estão).
+        if (!requiresModule(module, reference.point.ready)) return module;
         return bindPoints(module, new Map([[reference.point, reference.origin]]));
     }
 

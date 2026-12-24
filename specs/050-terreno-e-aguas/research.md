@@ -163,3 +163,15 @@ nos raios. Isso muda duas decisões:
 **M3 a M6** — ficam para a fase em que cada peça nasce (a FFT, as águas rasas, a âncora e a malha em anéis medidas no
 próprio caso de smoke), com o critério da spec; as referências dão ordens de grandeza abaixo de 1,5 ms para cada uma em
 placas mais fracas que o M4 Max.
+
+**M3 — a malha em anéis em tamanho real** (2026-12-25, smoke `terrain`, caso `aneis`; 640 × 360, com sombra e estrutura
+de raios). O terreno de 11 níveis de 256² células, 10 cm sob a vista e 26,2 km de lado: 570 459 vértices e 1 114 112
+triângulos, fixos. Num voo a 83 m/s (a câmera anda 1,4 m por quadro): relógio de 9,8 ms por quadro (com as leituras de
+volta do caso); o vão da GPU 6,6 ms; por estágio (somas com sobreposição, servem de ordem de grandeza): a estrutura de
+raios 3,4 ms, o desenho 2,1 ms, a sombra 2,1 ms, o grafo 0,56 ms. O grafo é barato porque cada nível só é refeito
+quando a vista anda duas células dele (os outros são pulados). Nenhuma aresta aberta nos três quadros conferidos, e os
+índices não mudam.
+
+O colisor de malha de grafo que existe (`MeshCollider.fromGraph`) não serve a esta malha: guarda 40 palavras por
+triângulo (178 MB para 1,1 milhão) e refaz a árvore a cada gravação do grafo. O colisor do terreno lê as alturas dos
+níveis (um modo a mais do colisor de superfície, com os dados gravados pelo grafo na faixa dele no pool).

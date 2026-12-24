@@ -9,7 +9,7 @@ export { box, sphere, cylinder, cone, disc, transform } from './primitives3d';
 export { joinGeometry, deleteGeometry, subdivide, meshToPoints } from './meshOps';
 export { instancesOutput } from './instancesOutput';
 export { cells, cellsMesh, cellsRepeatBegin, cellsRepeatEnd } from './cells';
-export { cellNeighbor } from './cellNeighbor';
+export { cellNeighbor, cellSize } from './cellNeighbor';
 export { instanceOnPoints, realizeCopies, type CarriedAttribute } from './instances';
 export {
     MESH,

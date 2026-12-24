@@ -121,3 +121,18 @@ export function cellNeighbor(
     }
     return node;
 }
+
+/**
+ * `cellSize`: o lado da célula (m) do nível da célula em avaliação (spec 050). Num campo de vários níveis, a regra o usa
+ * para não pôr num nível grosso o detalhe que ele não representa (a largura de filtro de um ruído).
+ */
+export const cellSize = defineNode({
+    name: 'input.cellSize',
+    outputs: { value: 'f32' },
+    code: wgslModule({
+        name: 'read_cell_size',
+        source: 'fn read_cell_size() -> f32 { return cell_size; }',
+        requires: [cellFrame],
+    }),
+    fn: 'read_cell_size',
+});

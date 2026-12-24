@@ -170,6 +170,7 @@ export const ELEMENT_CONTEXT: Readonly<
             '    if (grid.fresh == 0u) { return; }',
             '    let within = i - cell_base;',
             '    cell_extent = vec2i(i32(grid.width), i32(grid.height));',
+            '    cell_size = grid.cell;',
             '    cell_coord = vec2i(i32(within % grid.width), i32(within / grid.width));',
             '    let position = vec3f(grid.origin_x + f32(cell_coord.x) * grid.cell, 0.0, grid.origin_z + f32(cell_coord.y) * grid.cell);',
             '    let normal = vec3f(0.0, 1.0, 0.0);',
