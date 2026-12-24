@@ -79,6 +79,6 @@ export const oceanKernel = wgslModule({
 export const oceanSample = wgslModule({
     name: 'ocean_sample',
     source: oceanSampleSource,
-    requires: [oceanParamsResource, oceanWavesResource],
+    requires: [oceanSpectrum, oceanParamsResource, oceanWavesResource],
     structs: [Ocean.schema],
 });

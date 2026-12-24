@@ -139,7 +139,7 @@ export interface SeaWaterOptions {
 /**
  * O material da água do mar: a interface (reflexo e refração pelo índice), a absorção pela distância percorrida na
  * água, o espalhamento do meio, e a normal das ondas do `Ocean` por pixel (todas as ondas que o pixel representa — as
- * menores que ele ficam de fora). Vai na entidade do mar com um `StandardMaterial`.
+ * menores que ele entram como rugosidade da interface, pela variância das inclinações delas no espectro). Vai na entidade do mar com um `StandardMaterial`.
  */
 export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
     const ior = options.ior ?? 1.34;
@@ -158,6 +158,7 @@ export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
                     options.scatter === undefined ? {} : { scatter: [...options.scatter] },
                 ),
                 waves: nodes.water.oceanNormal,
+                rough: nodes.water.oceanRoughness,
                 bent: nodes.closure.normal,
                 out: nodes.output.closure,
             },
@@ -167,7 +168,11 @@ export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
                 ['surface.value', 'medium.c'],
                 // As ondas no ponto do plano de antes do deslocamento (a coordenada de textura da malha do mar).
                 ['s.uv', 'waves.at'],
+                // As ondas menores que a largura da amostra saem da normal e entram na rugosidade.
                 ['s.footprint', 'waves.footprint'],
+                ['s.footprint', 'rough.footprint'],
+                ['rough.value', 'reflect.roughness'],
+                ['rough.value', 'transmit.roughness'],
                 ['medium.value', 'bent.c'],
                 ['waves.value', 'bent.normal'],
                 ['bent.value', 'out.closure'],

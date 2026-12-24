@@ -7,6 +7,7 @@
 //   - superficie (US3): a peça `ocean(...)` com o material `seaWater()` — a malha em anéis do mar com a altura das ondas
 //     em cada vértice (contra as ondas lidas de volta), a imagem com céu e água, e o tempo do quadro.
 //   - repeticao (SC-006): visto de 2 km de altura, o mar não mostra padrão repetido (a autocorrelação da imagem).
+//   - custo (SC-013): a costa — o relevo, o mar e o céu, com a câmera andando — dentro do quadro de 60 Hz.
 //   - repetivel (FR-018): o mesmo tempo e os mesmos parâmetros dão a mesma superfície, bit a bit; outra semente, outra.
 import {
     Application,
@@ -21,7 +22,10 @@ import {
     oceanSurfaceShape,
     RayScene,
     seaWater,
+    Sky,
     StandardMaterial,
+    terrain,
+    terrainMaterial,
     Transform,
     type GpuFrameTimedPayload,
     type OceanOptions,
@@ -446,6 +450,107 @@ async function caseSurface(): Promise<void> {
     s.app.dispose();
 }
 
+/** A cena da costa: o relevo, o mar no nível `level` e o céu físico com o sol. */
+async function coastScene(
+    eye: readonly [number, number, number],
+    look: readonly [number, number, number],
+    level: number,
+): Promise<{ app: Application; eye: Transform }> {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [1280, 720];
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        profiling: 'passes',
+        profilingCapacity: 1024,
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
+    const eyeOf = new Transform({
+        position: [...eye, 1],
+        rotation: Transform.lookRotation([...eye], [...look], [0, 1, 0]),
+    });
+    app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.1, far: 60_000 }).add(eyeOf));
+    const back = new URLSearchParams(location.search).get('sun') === 'back';
+    const sun = new DirectionalLight({
+        direction: back ? [0.5, -0.45, 0.3, 0] : [-0.5, -0.45, -0.3, 0],
+        intensity: 3,
+    });
+    app.world.insert(sun);
+    app.world.insert(new Sky({ sun }));
+    const zv = new URLSearchParams(location.search).get('v') ?? '';
+    const zr = app.defaults.renderer as unknown as {
+        caustics: { enabled: boolean };
+        lightPaths: { refraction: boolean };
+        profile: string;
+    };
+    if (zv.includes('nocaustics')) zr.caustics.enabled = false;
+    if (zv.includes('norefr')) zr.lightPaths.refraction = false;
+    if (zv.includes('noreflect'))
+        (zr.lightPaths as unknown as { reflection: boolean }).reflection = false;
+    if (zv.includes('low')) zr.profile = 'low';
+    if (zv.includes('medium')) zr.profile = 'medium';
+    app.world.insert(new RayScene());
+    app.world.insert(
+        terrain({ seed: 7 })
+            .add(new StandardMaterial())
+            .add(terrainMaterial())
+            .add(new Transform()),
+    );
+    app.world.insert(
+        ocean({ wind: 9, fetch: 150_000, level, seed: 2 })
+            .add(new StandardMaterial())
+            // EXPERIMENTO (descartável): variantes para medir de onde vem o custo.
+            .add(seaWater(zv.includes('noscatter') ? { scatter: [0, 0, 0] } : {}))
+            .add(new Transform()),
+    );
+    await app.whenReady({ timeoutMs: 240_000 });
+    for (let k = 0; k < 90; k++) {
+        app.step(1 / 60);
+        if (k % 5 === 4) await nextGpuFrame(app);
+    }
+    return { app, eye: eyeOf };
+}
+
+async function caseCost(): Promise<void> {
+    log('caso custo');
+    const query = new URLSearchParams(location.search);
+    const level = Number(query.get('level') ?? '0');
+    const height = Number(query.get('h') ?? '12');
+    const s = await coastScene([0, level + height, 0], [60, level + height - 6, 35], level);
+    const timings: GpuFrameTimedPayload[] = [];
+    const off = s.app.events.on('gpuFrameTimed', (e) => timings.push(e));
+    // A câmera anda ao longo da costa: nada fica parado de um quadro para o outro.
+    for (let k = 0; k < 120; k++) {
+        s.eye.data.position = [k * 0.05, level + height, k * 0.03, 1];
+        s.app.step(1 / 60);
+        await nextGpuFrame(s.app);
+    }
+    off();
+    s.app.step(1 / 60);
+    const image = capture(s.app.canvas);
+    if (query.get('shot') === '1') await writeFixture('zz-ocean-custo.png', await toPng(image));
+    const last = timings.slice(-60);
+    const mean = (f: (t: GpuFrameTimedPayload) => number): number =>
+        last.reduce((a, t) => a + f(t), 0) / Math.max(1, last.length);
+    const flows = [...new Set(last.flatMap((t) => Object.keys(t.flowsMs)))]
+        .map((k) => [k, mean((t) => t.flowsMs[k] ?? 0)] as const)
+        .filter(([, v]) => v >= 0.1)
+        .sort((a, b) => b[1] - a[1])
+        .map(([k, v]) => `${k} ${v.toFixed(2)}`);
+    const span = mean((t) => t.spanMs);
+    log(
+        `  costa a 1280 × 720, câmera andando: vão da GPU ${span.toFixed(2)} ms; por estágio: ${flows.join(', ')}`,
+    );
+    check(
+        span < 1000 / 60,
+        `custo: a costa dentro do quadro de 60 Hz (${span.toFixed(2)} ms; SC-013)`,
+    );
+    s.app.dispose();
+}
+
 async function caseRepetition(): Promise<void> {
     log('caso repeticao');
     const options: OceanSurfaceOptions = { wind: 10, fetch: 200_000, seed: 4 };
@@ -500,6 +605,7 @@ async function caseRepetition(): Promise<void> {
 const CASES: Record<string, () => Promise<void>> = {
     superficie: caseSurface,
     repeticao: caseRepetition,
+    custo: caseCost,
     espectro: caseSpectrum,
     dispersao: caseDispersion,
     repetivel: caseRepeatable,

@@ -42,13 +42,29 @@ fn refraction_microfacet(d: vec3f, nf: vec3f, alpha: f32, u: vec2f) -> vec3f {
 /**
  * A normal de sombreamento na face `nf` (a geométrica voltada para o raio `d`; `ng` a de fora): a do material `own`
  * (0 = sem, a geométrica) no sentido de `nf`; se o raio a vê por trás, inclinada até ele vê-la de frente (a mesma
- * correção de `closure_lobe_normal`).
+ * correção de `closure_lobe_normal`); e se o reflexo especular nela cairia atrás da face geométrica — a onda fina sobre
+ * a malha lisa vista de raspão —, inclinada para a geométrica o mínimo que deixa o reflexo sair rente à face (a normal
+ * de reflexo válido, como no Cycles): sem isso o caminho se perdia e o pixel saía preto.
  */
 fn refraction_shading_normal(own: vec3f, ng: vec3f, nf: vec3f, d: vec3f) -> vec3f {
     if (dot(own, own) <= 1e-12) { return nf; }
-    let ns = normalize(own) * select(1.0, -1.0, dot(ng, nf) < 0.0);
+    let raw = normalize(own) * select(1.0, -1.0, dot(ng, nf) < 0.0);
     let v = -d;
-    return select(ns, normalize(ns - v * (dot(ns, v) - 1e-3)), dot(ns, v) <= 0.0);
+    let ns = select(raw, normalize(raw - v * (dot(raw, v) - 1e-3)), dot(raw, v) <= 0.0);
+    let iz = max(dot(v, nf), 0.0);
+    let threshold = min(0.9 * iz, 0.01);
+    if (dot(nf, ns * (2.0 * dot(ns, v)) - v) >= threshold) { return ns; }
+    // No plano de `nf` (z) e `ns` (x–z): a normal cujo reflexo de `v` tem cosseno `threshold` com a face.
+    let side = ns - nf * dot(ns, nf);
+    if (dot(side, side) <= 1e-12) { return nf; }
+    let x = normalize(side);
+    let ix = dot(v, x);
+    let a = max(ix * ix + iz * iz, 1e-12);
+    let b = 2.0 * (a + iz * threshold);
+    let c = (threshold + iz) * (threshold + iz);
+    let root = sqrt(max(b * b - 4.0 * a * c, 0.0));
+    let nz2 = clamp(0.25 * select(b - root, b + root, ix < 0.0) / a, 0.0, 1.0);
+    return normalize(x * sqrt(1.0 - nz2) + nf * sqrt(nz2));
 }
 
 /** Fresnel exato da interface n1 → n2 para o cosseno de chegada `cos_i` na microfaceta. */

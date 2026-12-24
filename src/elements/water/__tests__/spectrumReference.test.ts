@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GRAVITY } from '../reference/shallowWater';
 import {
+    equilibriumSlopeVariance,
+    slopeVariance,
     depthFactor,
     dispersion,
     dispersionDerivative,
@@ -98,5 +100,21 @@ describe('a relação de dispersão', () => {
                     (dispersion(k * 1.0001, depth) - dispersion(k * 0.9999, depth)) / (k * 0.0002);
                 expect(dispersionDerivative(k, depth)).toBeCloseTo(d, 5);
             }
+    });
+
+    it('a variância das inclinações acima do pico é a do espectro de equilíbrio, (α / 2) ln(hi / lo)', () => {
+        const sea = { wind: 9, fetch: 150_000, depth: 2000 };
+        // As faixas das cascatas menores do mar padrão (0,96 a 9,35 e 9,35 a 183 rad/m).
+        for (const [lo, hi] of [
+            [0.96, 9.35],
+            [9.35, 183],
+        ] as const) {
+            const exact = slopeVariance(sea, lo, hi);
+            const closed = equilibriumSlopeVariance(sea, lo, hi);
+            expect(Math.abs(closed - exact) / exact).toBeLessThan(0.03);
+        }
+        // Do pico para cima a forma fechada fica a menos de 25 % (o realce do pico e a subida até ele ficam de fora).
+        const all = slopeVariance(sea, 0.01, 183);
+        expect(Math.abs(equilibriumSlopeVariance(sea, 0.01, 183) - all) / all).toBeLessThan(0.25);
     });
 });

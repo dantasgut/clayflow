@@ -534,13 +534,18 @@ describe('referência da CPU — dielétricos (spec 034, R10)', { timeout: 30_00
             expect(t.dir[0] * ns[0] + t.dir[2] * ns[2]).toBeCloseTo(Math.cos(out), 12);
         });
 
-        it('vista por trás: inclinada até o raio a ver de frente; o reflexo que cairia atrás da face se perde', () => {
-            // O raio a 60° da geométrica, a de sombreamento inclinada 40° para o outro lado: cos(100°) < 0.
+        it('vista por trás: inclinada até o raio a ver de frente; o reflexo que cairia atrás da face sai rente a ela', () => {
+            // O raio a 60° da geométrica, a de sombreamento inclinada 40° para o outro lado: cos(100°) < 0. Com ela
+            // como está o reflexo iria para dentro da face e o caminho se perderia (a onda fina sobre a malha lisa
+            // vista de raspão saía em pixels pretos): a normal é inclinada para a geométrica até o reflexo sair com
+            // cosseno 0,01 da face.
             const d = norm([Math.sin(60 * DEG), 0, -Math.cos(60 * DEG)]);
             const back: Vec3 = [Math.sin(40 * DEG), 0, Math.cos(40 * DEG)];
-            expect(
-                sampleDielectricInterface(d, [0, 0, 1], 1, 1.5, 0, [0.5, 0.5, 0], back),
-            ).toBeNull();
+            const r = sampleDielectricInterface(d, [0, 0, 1], 1, 1.5, 0, [0.5, 0.5, 0], back);
+            expect(r).not.toBeNull();
+            expect(r!.transmitted).toBe(false);
+            expect(r!.dir[2]).toBeCloseTo(0.01, 9);
+            expect(Math.hypot(...r!.dir)).toBeCloseTo(1, 12);
         });
     });
 });

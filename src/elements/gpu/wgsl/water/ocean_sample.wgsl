@@ -1,7 +1,7 @@
 // A leitura das ondas do mar (spec 050): a soma das cascatas num ponto do plano (x, z). Cada cascata é uma grade de
 // N × N amostras que se repete a cada `lengths[c]` metros; a amostra tem dois `vec4f` — (deslocamento x, altura,
 // deslocamento z, ∂Dx/∂z) e (inclinação x, inclinação z, ∂Dx/∂x, ∂Dz/∂z).
-// Requer: ocean (os parâmetros), ocean_waves.
+// Requer: ocean (os parâmetros), ocean_waves, ocean_spectrum (a variância das inclinações), constants.
 
 struct OceanSample {
     // O deslocamento do ponto da superfície: (x, altura, z), em metros; a altura é acima do nível do mar.
@@ -59,6 +59,24 @@ fn ocean_sample(xz: vec2f, footprint: f32) -> OceanSample {
         cross += a.w;
     }
     return OceanSample(shift, slope, (1.0 + stretch.x) * (1.0 + stretch.y) - cross * cross, stretch);
+}
+
+// A variância das inclinações das ondas que uma amostra de largura `footprint` não representa: as das cascatas que
+// saíram dela (o que resta de cada uma depois do peso) e as ondas menores que a grade da última cascata, até as
+// capilares. É a rugosidade da superfície para essa amostra: o que não vai na normal vai no lobo.
+fn ocean_unresolved_slopes(footprint: f32) -> f32 {
+    let top = 0.25 * TAU * f32(ocean.size);
+    var sum = 0.0;
+    var lo = 0.0;
+    for (var c = 0u; c < 4u; c++) {
+        if (c >= ocean.cascades) { break; }
+        // A última cascata vai até o maior número de onda da grade dela.
+        let hi = select(2.0, 1.0, c + 1u < ocean.cascades) * top / ocean.lengths[c];
+        let weight = ocean_cascade_weight(c, footprint);
+        sum += (1.0 - weight * weight) * ocean_slope_variance(lo, hi);
+        lo = hi;
+    }
+    return sum + ocean_slope_variance(lo, OCEAN_CAPILLARY);
 }
 
 // A normal da superfície do mar no ponto `xz` (o ponto do plano antes do deslocamento horizontal), para uma amostra

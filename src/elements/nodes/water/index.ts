@@ -24,6 +24,18 @@ fn node_water_normal(at: vec2f, footprint: f32) -> vec3f {
     return ocean_normal(at, footprint);
 }
 
+// A rugosidade da superfície do mar para uma amostra de largura \`footprint\`: a das ondas que a amostra não representa
+// (as inclinações delas têm variância α², a largura do lobo; a rugosidade do material é √α).
+fn node_water_roughness(footprint: f32) -> f32 {
+    return sqrt(sqrt(ocean_unresolved_slopes(footprint)));
+}
+
+// A largura no plano da água (m) da amostra cujas derivadas da posição no plano são \`dx\` e \`dy\`: o eixo maior — de
+// raspão a amostra é comprida na direção da vista, e as ondas menores que ela não se distinguem.
+fn node_water_footprint(dx: vec2f, dy: vec2f) -> f32 {
+    return max(length(dx), length(dy));
+}
+
 // O Jacobiano do deslocamento horizontal: abaixo de zero a onda dobrou sobre si (a quebra).
 fn node_water_jacobian(at: vec2f, footprint: f32) -> f32 {
     return ocean_sample(at, footprint).jacobian;
@@ -42,6 +54,9 @@ const FOOTPRINT = { footprint: '0.0' } as const;
  * - `oceanHeight(position)`: a altura da superfície (o nível mais a onda).
  * - `oceanNormal(at)`: a normal no ponto do plano `at` (o do vértice antes do deslocamento horizontal).
  * - `oceanJacobian(at)`: abaixo de zero, a onda dobrou sobre si.
+ * - `oceanRoughness()`: a rugosidade das ondas que a amostra não representa (o que não vai na normal vai no lobo).
+ * - `planeFootprint(dx, dy)`: a largura da amostra no plano da água, das derivadas da posição no plano (`s.duvdx`,
+ *   `s.duvdy` na malha do mar): o eixo maior.
  *
  * Num grafo de geometria, o grafo que usa `oceanDisplacement` ou `oceanHeight` é refeito a cada quadro.
  */
@@ -71,6 +86,21 @@ export const water = {
         defaults: FOOTPRINT,
         code,
         fn: 'node_water_normal',
+    }),
+    oceanRoughness: defineNode({
+        name: 'water.oceanRoughness',
+        inputs: { footprint: 'f32' },
+        outputs: { value: 'f32' },
+        defaults: FOOTPRINT,
+        code,
+        fn: 'node_water_roughness',
+    }),
+    planeFootprint: defineNode({
+        name: 'water.planeFootprint',
+        inputs: { dx: 'vec2f', dy: 'vec2f' },
+        outputs: { value: 'f32' },
+        code,
+        fn: 'node_water_footprint',
     }),
     oceanJacobian: defineNode({
         name: 'water.oceanJacobian',

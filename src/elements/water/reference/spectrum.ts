@@ -140,3 +140,27 @@ export function significantHeight(sea: SeaState): number {
 export function peakPeriod(sea: SeaState): number {
     return (2 * Math.PI) / peakFrequency(sea);
 }
+
+/**
+ * A variância das inclinações (a soma dos dois eixos) das ondas de número de onda entre `lo` e `hi` (rad/m): ∫ k² S(k)
+ * dk, pela regra do ponto médio em ln k (S(k) dk = S(ω) dω).
+ */
+export function slopeVariance(sea: SeaState, lo: number, hi: number, steps = 4000): number {
+    const [a, b] = [Math.log(lo), Math.log(hi)];
+    const dl = (b - a) / steps;
+    let sum = 0;
+    for (let i = 0; i < steps; i++) {
+        const k = Math.exp(a + (i + 0.5) * dl);
+        const omega = dispersion(k, sea.depth);
+        sum += k * k * tma(sea, omega) * dispersionDerivative(k, sea.depth) * k * dl;
+    }
+    return sum;
+}
+
+/** A forma fechada do espectro de equilíbrio acima do pico (como `ocean_slope_variance`): (α / 2) ln(hi / lo). */
+export function equilibriumSlopeVariance(sea: SeaState, lo: number, hi: number): number {
+    const alpha = 0.076 * ((sea.wind * sea.wind) / (sea.fetch * GRAVITY)) ** 0.22;
+    const peak = peakFrequency(sea) ** 2 / GRAVITY;
+    const from = Math.max(lo, peak);
+    return hi <= from ? 0 : 0.5 * alpha * Math.log(hi / from);
+}

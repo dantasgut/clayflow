@@ -100,6 +100,9 @@ fn refraction_shade(c: Closure, hit: RayHit, v: vec3f, seed: u32, share: f32) ->
         direct.w);
 }
 
+/** Microfacetas candidatas por interface áspera (a escolha de cada lobo entre elas, sem traçar nada a mais). */
+const REFRACTION_FACETS: u32 = 8u;
+
 /**
  * Pontos do espalhamento simples por trecho do caminho no meio (orçamento fixo por trecho): do perfil do renderizador
  * (`transport.scatterSteps`; spec 042, T068), na preparação do kernel.
@@ -766,14 +769,47 @@ fn refraction_node_at(o: vec3f, d: vec3f, hit: RayHit, c: Closure, other: RayHit
     n.ior_before = vec3f(n1);
     n.ior_next = vec3f(n2);
     let u = vec2f(refraction_random(state), refraction_random(state));
-    let m = refraction_microfacet(d, x.ns, alpha, u);
-    let f = refraction_fresnel(dot(-d, m), n1, n2);
-    let r = refraction_reflect(d, m, x.ns, x.nf, alpha);
-    let t = refraction_transmit(d, m, x.ns, x.nf, n1, n2, alpha);
-    n.p_reflect = f;
-    n.reflect_dir = r.dir;
-    n.reflect_weight = vec3f(f * r.weight);
-    n.transmit_dir = t.dir;
-    n.transmit_weight = vec3f((1.0 - f) * t.weight);
+    if (alpha <= 1e-4) {
+        let f = refraction_fresnel(dot(-d, x.ns), n1, n2);
+        let r = refraction_reflect(d, x.ns, x.ns, x.nf, alpha);
+        let t = refraction_transmit(d, x.ns, x.ns, x.nf, n1, n2, alpha);
+        n.p_reflect = f;
+        n.reflect_dir = r.dir;
+        n.reflect_weight = vec3f(f * r.weight);
+        n.transmit_dir = t.dir;
+        n.transmit_weight = vec3f((1.0 - f) * t.weight);
+        return n;
+    }
+    // A interface áspera: `REFRACTION_FACETS` microfacetas da distribuição visível (estratificadas em volta de `u`), e
+    // de cada lobo uma delas, escolhida na proporção do que ela contribui para ele (o Fresnel dela × o peso da saída);
+    // o peso do lobo é a média das contribuições. A mesma esperança de uma microfaceta só, sem o grão dela: de raspão o
+    // Fresnel vai de 0,1 a 1 de uma microfaceta para a outra, e com uma só por pixel a água ao longe saía em grão.
+    var reflect_sum = 0.0;
+    var transmit_sum = 0.0;
+    var fresnel_sum = 0.0;
+    var reflect_dir = d;
+    var transmit_dir = d;
+    let pick = vec2f(refraction_random(state), refraction_random(state));
+    for (var k = 0u; k < REFRACTION_FACETS; k++) {
+        // Os pontos de uma rede de posto 1 (o passo de Fibonacci), deslocados de `u`.
+        let v = fract(u + vec2f((f32(k) + 0.5) / f32(REFRACTION_FACETS), f32(k) * 0.6180339887498949));
+        let m = refraction_microfacet(d, x.ns, alpha, v);
+        let f = refraction_fresnel(dot(-d, m), n1, n2);
+        let r = refraction_reflect(d, m, x.ns, x.nf, alpha);
+        let t = refraction_transmit(d, m, x.ns, x.nf, n1, n2, alpha);
+        fresnel_sum += f;
+        // A escolha com reservatório: a candidata k fica com probabilidade (a contribuição dela) / (a soma até ela).
+        let a = f * r.weight;
+        reflect_sum += a;
+        if (a > 0.0 && fract(pick.x + f32(k) * 0.7548776662466927) * reflect_sum < a) { reflect_dir = r.dir; }
+        let b = (1.0 - f) * t.weight;
+        transmit_sum += b;
+        if (b > 0.0 && fract(pick.y + f32(k) * 0.5698402909980532) * transmit_sum < b) { transmit_dir = t.dir; }
+    }
+    n.p_reflect = fresnel_sum / f32(REFRACTION_FACETS);
+    n.reflect_dir = reflect_dir;
+    n.reflect_weight = vec3f(reflect_sum / f32(REFRACTION_FACETS));
+    n.transmit_dir = transmit_dir;
+    n.transmit_weight = vec3f(transmit_sum / f32(REFRACTION_FACETS));
     return n;
 }

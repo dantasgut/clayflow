@@ -23,10 +23,29 @@ fn ocean_peak() -> f32 {
     return 22.0 * pow(OCEAN_G * OCEAN_G / (ocean.wind * ocean.fetch), 1.0 / 3.0);
 }
 
+// A constante de equilíbrio do espectro (a de Phillips), pela pista: 0,076 (U² / (F g))^0,22.
+fn ocean_alpha() -> f32 {
+    return 0.076 * pow(ocean.wind * ocean.wind / (ocean.fetch * OCEAN_G), 0.22);
+}
+
+// O número de onda em que as ondas de gravidade dão lugar às capilares (a velocidade de fase mínima): √(ρ g / σ).
+const OCEAN_CAPILLARY: f32 = 363.0;
+
+// A variância das inclinações (a soma dos dois eixos) das ondas de número de onda entre `lo` e `hi` (rad/m), ∫ k² S(k)
+// dk. Acima do pico o espectro de vento em água funda é o de equilíbrio, S(k) = α / (2 k³): a integral é
+// (α / 2) ln(hi / lo). Abaixo do pico as ondas são longas e quase não inclinam a superfície: a conta começa nele.
+fn ocean_slope_variance(lo: f32, hi: f32) -> f32 {
+    let wp = ocean_peak();
+    let first = max(lo, wp * wp / OCEAN_G);
+    let last = min(hi, OCEAN_CAPILLARY);
+    if (last <= first) { return 0.0; }
+    return 0.5 * ocean_alpha() * log(last / first);
+}
+
 // O JONSWAP com o fator de profundidade de Kitaigorodskii: S(ω), em m² s/rad.
 fn ocean_tma(omega: f32) -> f32 {
     let wp = ocean_peak();
-    let alpha = 0.076 * pow(ocean.wind * ocean.wind / (ocean.fetch * OCEAN_G), 0.22);
+    let alpha = ocean_alpha();
     let sigma = select(0.09, 0.07, omega <= wp);
     let r = exp(-(omega - wp) * (omega - wp) / (2.0 * sigma * sigma * wp * wp));
     let jonswap = alpha * OCEAN_G * OCEAN_G / pow(omega, 5.0) * exp(-1.25 * pow(wp / omega, 4.0)) * pow(3.3, r);
