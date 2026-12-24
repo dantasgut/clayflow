@@ -10,7 +10,8 @@ import { RefractionCompositeFlow } from './RefractionCompositeFlow';
 import { RefractionDenoiseFlow } from './RefractionDenoiseFlow';
 import { RefractionMotionFlow } from './RefractionMotionFlow';
 import { RayScene } from '../../elements/raytrace/RayScene';
-import { RayBvhSchema, RayGeometrySchema } from '../../elements/raytrace/schemas';
+import { rayReferencePoint, rayReferences } from '../../elements/raytrace/shaders';
+import { SCENE_REFERENCE_TAG } from '../../elements/nodes/set/query';
 import { renderableRecord } from '../../elements/scene/Renderable';
 import { MaterialFunction } from '../../elements/extension/MaterialFunction';
 import { LOBES, TRANSMISSIVE_LOBES } from '../../elements/material/pbr/lobes';
@@ -23,7 +24,7 @@ import { ShadowFlow } from './ShadowFlow';
 import { PostFlow } from './PostFlow';
 import { UIFlow } from './UIFlow';
 import { DebugFlow } from './DebugFlow';
-import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
+import { TransformFlow, TransformRoundFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
 import { CollisionScene } from '../../elements/physics/collision/CollisionScene';
@@ -55,7 +56,7 @@ import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
 import { Transform } from '../../elements/scene/Transform';
 import { InstanceRange } from '../../elements/geometry/InstanceRange';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
-import { GraphFlow } from '../../scene/graph/GraphFlow';
+import { GraphFlow, GraphQueryFlow, type GraphFlowOptions } from '../../scene/graph/GraphFlow';
 import { RaySceneFlow } from '../../elements/raytrace/RaySceneFlow';
 import { FluidField } from '../../elements/fields/FluidField';
 import { FluidFieldFlow } from '../../elements/fields/FluidFieldFlow';
@@ -562,45 +563,81 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'parametricSurface',
         phase: 'transform',
     });
-    // Grafos de nós de conjunto (spec 031): escrevem a `GraphGeometry` da entidade.
-    const graphRegistration = flows.register(
-        (ctx) =>
-            new GraphFlow(ctx, {
-                target: GraphGeometry,
-                owns: ['vertices', 'indices', 'wireEdges', 'indirect', 'attributes'],
-                pools: { attributes: VertexAttributesSchema.name },
-                ranges: [
-                    { type: InstanceRange, descId: 'transform', poolKey: Transform.schema.name },
-                    {
-                        type: InstanceRange,
-                        descId: 'attributes',
-                        poolKey: VertexAttributesSchema.name,
-                    },
-                ],
-                // A imagem virtual amostrada numa regra pede páginas como o desenho (spec 049): o estágio delas zera a
-                // fatia, e o grafo preenche por cima.
-                // A consulta de outra geometria (spec 049): o dono do grafo dá a matriz de mundo e os registros de desenho dizem
-                // onde a outra está; a estrutura de raios é lida como o quadro anterior a deixou (o grafo roda antes de ela ser
-                // refeita), e a matriz de mundo do dono também.
-                query: {
-                    owner: { type: Transform, descId: 'world' },
-                    records: renderableRecord.schema.name,
-                },
-                refreshOn: [{ event: 'virtualTextureResident', tag: VIRTUAL_IMAGE_TAG }],
-                uses: [
-                    use.pool(RayGeometrySchema.name, { previous: true }),
-                    use.pool(RayBvhSchema.name, { previous: true }),
-                    use.descriptor(RayScene.schema, 'info', { previous: true }),
-                    use.pool(Transform.worldSchema.name, { previous: true }),
-                    use.pool(Camera.matricesSchema.name, { previous: true }),
-                    use.descriptor(VirtualTextures.schema, 'requests', {
-                        access: 'readWrite',
-                        after: ['VirtualTextureFlow'],
-                    }),
-                ],
+    // Grafos de nós de conjunto (spec 031): escrevem a `GraphGeometry` da entidade. Dois estágios (spec 049): os grafos que
+    // não consultam a cena rodam antes da estrutura de raios; os que consultam (`GraphQueryFlow`), depois dela, em rodadas.
+    const graphOptions = (
+        requestsAfter: readonly string[],
+        writesAfter?: readonly string[],
+    ): GraphFlowOptions => ({
+        ...(writesAfter === undefined ? {} : { writesAfter }),
+        target: GraphGeometry,
+        owns: ['vertices', 'indices', 'wireEdges', 'indirect', 'attributes'],
+        pools: { attributes: VertexAttributesSchema.name },
+        ranges: [
+            { type: InstanceRange, descId: 'transform', poolKey: Transform.schema.name },
+            {
+                type: InstanceRange,
+                descId: 'attributes',
+                poolKey: VertexAttributesSchema.name,
+            },
+        ],
+        // A consulta de outra geometria (spec 049): o dono do grafo dá a matriz de mundo e os registros de desenho dizem
+        // onde a outra está.
+        query: {
+            owner: { type: Transform, descId: 'world' },
+            records: renderableRecord.schema.name,
+            produced: 'vertices',
+            structure: 'bvh',
+            moves: { type: Transform, descId: 'transform', schema: Transform.schema },
+        },
+        reference: {
+            tag: SCENE_REFERENCE_TAG,
+            point: rayReferencePoint,
+            origin: rayReferences.origin,
+            camera: Camera.schema,
+            scene: RayScene.schema,
+        },
+        refreshOn: [{ event: 'virtualTextureResident', tag: VIRTUAL_IMAGE_TAG }],
+        // A imagem virtual amostrada numa regra pede páginas como o desenho (spec 049): o estágio delas zera a fatia, e
+        // o grafo preenche por cima.
+        uses: [
+            use.descriptor(VirtualTextures.schema, 'requests', {
+                access: 'readWrite',
+                after: requestsAfter,
             }),
+            // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
+            ...(writesAfter === undefined
+                ? []
+                : [
+                      // A matriz de mundo do dono, como a composição do quadro a deixa.
+                      use.pool(Transform.worldSchema.name, { after: ['TransformFlow'] }),
+                      ...(['vertices', 'indices', 'wireEdges', 'indirect'] as const).map((d) =>
+                          use.resource(GraphGeometry, d, {
+                              access: 'write',
+                              after: ['GraphFlow'],
+                              scope: 'entities',
+                          }),
+                      ),
+                  ]),
+        ],
+    });
+    const graphRegistration = flows.register(
+        (ctx) => new GraphFlow(ctx, graphOptions(['VirtualTextureFlow'])),
         { type: 'setGraph', phase: 'transform' },
     );
+    const graphQueryRegistration = flows.register(
+        (ctx) =>
+            new GraphQueryFlow(
+                ctx,
+                graphOptions(['VirtualTextureFlow', 'GraphFlow'], ['GraphFlow']),
+            ),
+        { type: 'setGraphQuery', phase: 'transform' },
+    );
+    // A composição das matrizes de mundo entre as rodadas dos grafos que consultam a cena (spec 049).
+    const transformRoundRegistration = flows.register((ctx) => new TransformRoundFlow(ctx), {
+        type: 'transformRound',
+        phase: 'transform',
+    });
     // Céu físico (spec 033): as tabelas da atmosfera e a vista do céu.
     const skyRegistration = flows.register((ctx) => new SkyFlow(ctx), {
         type: 'sky',
@@ -875,6 +912,8 @@ function createPresentationDefaults(flows: FlowRegistry): {
             softSurfaceRegistration,
             surfaceRegistration,
             graphRegistration,
+            graphQueryRegistration,
+            transformRoundRegistration,
             skyRegistration,
             cloudNoiseRegistration,
             fluidFieldRegistration,

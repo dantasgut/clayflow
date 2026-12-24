@@ -7,6 +7,11 @@ import type { EntityId } from '../world/EntityId';
 export interface GraphOrder {
     readonly order: readonly EntityId[];
     readonly cycle: readonly EntityId[];
+    /**
+     * O nível de cada grafo da ordem: 0 se não consulta nenhum outro grafo da lista; senão, 1 + o maior nível dos que
+     * consulta. Os grafos de um nível rodam na mesma rodada, depois de a cena ter o que os níveis anteriores gravaram.
+     */
+    readonly levels: ReadonlyMap<EntityId, number>;
 }
 
 /**
@@ -32,7 +37,14 @@ export function orderGraphs(reads: ReadonlyMap<EntityId, readonly EntityId[]>): 
         order.push(id);
     };
     for (const id of reads.keys()) visit(id);
-    if (cycle.length === 0) return { order, cycle };
     const blocked = new Set(cycle);
-    return { order: order.filter((id) => !blocked.has(id)), cycle };
+    const kept = order.filter((id) => !blocked.has(id));
+    const levels = new Map<EntityId, number>();
+    for (const id of kept) {
+        let level = 0;
+        for (const other of reads.get(id) ?? [])
+            if (levels.has(other)) level = Math.max(level, levels.get(other)! + 1);
+        levels.set(id, level);
+    }
+    return { order: kept, cycle, levels };
 }

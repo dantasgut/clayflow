@@ -1,36 +1,31 @@
 import { defineNode, type NodeDefinition } from '../../../scene/graph/NodeDefinition';
-import { wgslResource } from '../../../scene/shaders/WgslResource';
 import type { AttributeChannel, AttributeChannels } from '../../geometry/AttributeChannels';
-import { VertexAttributesSchema } from '../../geometry/VertexAttributesSchema';
+import { vertexAttributesReadResource } from '../../material/renderResources';
 import { VALUE_TYPE } from './attributeShaders';
 import type { Resource } from '../../../scene/contracts/Resource';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { positionBlock, xformAffine } from '../../gpu/shaders/math';
 import { worldsResource } from '../../scene/resources';
-import { rayReferences, rayScene } from '../../raytrace/shaders';
+import { rayReferencePoint, rayScene } from '../../raytrace/shaders';
 
 // Nós de regra que leem outra geometria (spec 049, US6, FR-021): lançar um raio contra ela e achar o ponto mais perto
 // dela. A geometria é a da entidade que tem o Resource dado — as instâncias dela na estrutura de raios da cena (a mesma
 // da luz, da sombra e dos reflexos: nenhuma estrutura a mais) — e as contas valem no espaço local do grafo que pergunta:
-// a origem e a direção entram no espaço do dono do grafo e voltam nele. A estrutura é a do quadro anterior (o grafo roda
-// antes de ela ser refeita): o que o outro grafo escreveu neste quadro chega no seguinte.
+// a origem e a direção entram no espaço do dono do grafo e voltam nele. O grafo que consulta roda depois da estrutura do
+// quadro, nas rodadas da geometria (`GraphQueryFlow`): ele lê o que foi gravado neste quadro, sem atraso.
+
+/** A marca dos nós que consultam a estrutura de raios: o referencial dela é o da câmera ativa, ou o da origem sem câmera. */
+export const SCENE_REFERENCE_TAG = 'scene:rayReference';
 
 /** O que o motor preenche num parâmetro do nó de consulta (o grafo não o conhece: depende das entidades). */
 export type QueryRuntime = 'first' | 'count' | 'owner' | 'attributes';
 
 /** Os atributos por vértice da geometria consultada (o pool de todas as geometrias de grafo). */
-const queryAttributes = wgslResource({
-    name: 'query_attributes',
-    binding: { storage: 'read' },
-    type: { schema: VertexAttributesSchema, array: true },
-    frequency: 'stage',
-    provider: { pool: VertexAttributesSchema.name },
-});
+const queryAttributes = vertexAttributesReadResource;
 
 const BASE = /* wgsl */ `
-// A matriz do espaço local do grafo (o dono) para o referencial da estrutura de raios do quadro anterior: a câmera e a
-// matriz de mundo do dono são lidas como o quadro anterior as deixou (o estágio da câmera vem depois do grafo), o
-// mesmo referencial em que a estrutura foi feita.
+// A matriz do espaço local do grafo (o dono) para o referencial da estrutura de raios: a câmera e a matriz de mundo do
+// dono deste quadro — o mesmo referencial em que a estrutura foi feita.
 fn graph_query_frame(owner: u32) -> mat4x4f {
     let r = ray_reference();
     let w = worlds[owner];
@@ -72,9 +67,9 @@ fn graph_query_attributes(instance: u32, primitive: u32, bary: vec2f, first: u32
     let base = ray_blas_b(bw).x;
     let tri = ray_triangle_at(ray_scene_info.triangleFirst + (ray_blas_a(bw).y + primitive) * RAY_TRIANGLE_WORDS);
     let w = vec3f(1.0 - bary.x - bary.y, bary.x, bary.y);
-    let va = query_attributes[first + tri.x - base];
-    let vb = query_attributes[first + tri.y - base];
-    let vc = query_attributes[first + tri.z - base];
+    let va = vertex_attributes[first + tri.x - base];
+    let vb = vertex_attributes[first + tri.y - base];
+    let vc = vertex_attributes[first + tri.z - base];
     return QueryAttributes(va.a * w.x + vb.a * w.y + vc.a * w.z, va.b * w.x + vb.b * w.y + vc.b * w.z);
 }
 `;
@@ -153,7 +148,7 @@ const codeOf = (
         source: sourceOf(channels),
         requires: [
             rayScene,
-            rayReferences.camera,
+            rayReferencePoint.ready,
             worldsResource,
             xformAffine,
             positionBlock,
@@ -192,6 +187,7 @@ function nodeFor(
                 channels,
             ),
             subject: target,
+            tags: [SCENE_REFERENCE_TAG],
             runtime: {
                 first: 'first',
                 count: 'count',

@@ -38,6 +38,9 @@ export const RayWaveHitSchema = new StructSchema('RayWaveHit', {
     cls: FieldType.u32,
     ray: FieldType.u32,
     payload: FieldType.vec4f,
+    /** Os atributos por vértice (os oito números) no acerto, para o material (spec 049). */
+    attributes0: FieldType.vec4f,
+    attributes1: FieldType.vec4f,
 });
 
 /** Palavras de contagem da onda para `classes` classes: os registros, a contagem e o cursor de cada classe. */

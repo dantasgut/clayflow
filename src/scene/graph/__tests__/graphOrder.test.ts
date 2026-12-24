@@ -23,6 +23,11 @@ describe('orderGraphs (spec 049, FR-023)', () => {
         expect(order).toEqual([id(3)]);
     });
 
+    it('os níveis: quem não consulta outro grafo da lista é 0; quem consulta, um a mais que o consultado', () => {
+        const { levels } = orderGraphs(reads({ 1: [2], 2: [3], 3: [], 4: [3] }));
+        expect([1, 2, 3, 4].map((n) => levels.get(id(n)))).toEqual([2, 1, 0, 1]);
+    });
+
     it('uma consulta a si mesmo é um ciclo', () => {
         expect(orderGraphs(reads({ 7: [7] })).cycle).toEqual([id(7)]);
     });

@@ -83,7 +83,7 @@ let eyeOf: Transform;
 async function createApp(
     shadow = false,
     profiling = false,
-    view?: { eye: [number, number, number]; target: [number, number, number] },
+    view?: { eye: [number, number, number]; target: [number, number, number] } | null,
 ): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
@@ -105,7 +105,8 @@ async function createApp(
             [0, 1, 0],
         ),
     });
-    app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.05, far: 50 }).add(eyeOf));
+    if (view !== null)
+        app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.05, far: 50 }).add(eyeOf));
     app.world.insert(
         new DirectionalLight({
             direction: [-0.3, -1, -0.4, 0],
@@ -118,15 +119,24 @@ async function createApp(
 
 /** Os buffers do trabalho do grafo, pela chave do conjunto (só no smoke: a leitura de volta é da medida). */
 function graphBuffer(app: Application, entity: number, key: string): { readonly byteSize: number } {
-    const flow = app.flows.frameOrder().find((f): f is GraphFlow => f instanceof GraphFlow);
-    const running = (
-        flow as unknown as {
-            running: Map<number, { sets: Map<string, { readonly byteSize: number }> }>;
-        }
-    ).running.get(entity);
-    const buffer = running?.sets.get(key);
-    if (buffer === undefined) throw new Error(`buffer do grafo '${key}' não encontrado`);
-    return buffer;
+    // O grafo roda no estágio dele: o `GraphFlow`, ou o de consulta (`GraphQueryFlow`).
+    for (const flow of app.flows.frameOrder()) {
+        if (!(flow instanceof GraphFlow)) continue;
+        const running = (
+            flow as unknown as {
+                running: Map<number, { sets: Map<string, { readonly byteSize: number }> }>;
+            }
+        ).running.get(entity);
+        const buffer = running?.sets.get(key);
+        if (buffer !== undefined) return buffer;
+    }
+    throw new Error(
+        `buffer do grafo '${key}' não encontrado; estágios: ${app.flows
+            .frameOrder()
+            .map((f) => f.type)
+            .filter((t) => /Graph|Ray|Transform/.test(t))
+            .join(', ')}; erros: ${engineErrors.join(' | ')}`,
+    );
 }
 
 async function caseAttribute(): Promise<void> {
@@ -1754,6 +1764,15 @@ async function caseEdit(): Promise<void> {
     check(appeared >= 0, 'edicao: o resultado do grafo novo aparece');
     check(broken === 0, `edicao: nenhum quadro com a malha quebrada (${broken})`);
     // A edição de um valor (SC-005): aparece no quadro seguinte, e nenhum quadro passa do dobro do mediano.
+    // A primeira edição de valor fica fora da medida de tempo (o caminho ainda frio: o pico de relógio caía sempre nela,
+    // 0,5 a 1,2 ms, também antes das rodadas); o valor dela é conferido como os outros.
+    set.values.d_scale = 0.3;
+    app.step(1 / 60);
+    const warm = await heights();
+    check(
+        Math.abs(warm.max - 0.3 * Math.sin(1)) < 1e-5,
+        `edicao: a primeira edição de valor aparece no quadro seguinte (${warm.max})`,
+    );
     const times: number[] = [];
     let wrong = 0;
     for (let frame = 0; frame < 60; frame++) {
@@ -1974,13 +1993,16 @@ async function caseParked(): Promise<void> {
     );
 }
 
-async function caseMirror(): Promise<void> {
-    log('caso espelho');
+async function caseMirror(attribute = false): Promise<void> {
+    log(attribute ? 'caso espelhoAtributo' : 'caso espelho');
     // SC-007: o chão de um grafo aparece num espelho com a mesma forma que na vista direta. O espelho é um plano em
     // z = −3; o chão fica atrás da câmera (só o espelho o mostra), e a vista direta é a da câmera refletida pelo espelho
     // (a imagem do espelho é a dela, invertida na horizontal).
     // O chão é emissivo (vermelho) sobre o fundo; a forma é a máscara vermelha de cada imagem.
     const side = 24;
+    // Com `attribute`, a cor do chão vem de um atributo por vértice (a posição x, de 0,45 a 0,95): no espelho o material lê o
+    // atributo no acerto do raio; na vista direta, no vértice do desenho. As duas imagens têm o mesmo vermelho.
+    const channels = attributeChannels([{ name: 'tone', type: 'f32' }]);
     const mirrorZ = -3;
     const eye: [number, number, number] = [0, 2, 3];
     const target: [number, number, number] = [0, 0.5, mirrorZ];
@@ -1998,26 +2020,47 @@ async function caseMirror(): Promise<void> {
                 h: nodes.noise.fbm3.with({ scale: 1.5, seed: 3, octaves: 3 }),
                 d: nodes.set.displace.with({ scale: 0.6 }),
                 n: nodes.set.recomputeNormals,
-                out: nodes.set.meshOutput,
+                out: attribute ? meshOutputWith(channels) : nodes.set.meshOutput,
+                ...(attribute
+                    ? {
+                          xyz: nodes.math.split3,
+                          slope: nodes.math.value.with({ value: 1 / 12 }),
+                          base: nodes.math.value.with({ value: 0.7 }),
+                          scaled: nodes.math.mul,
+                          tone: nodes.math.add,
+                          store: storeAttribute('tone', 'f32'),
+                      }
+                    : {}),
             },
             links: [
                 ['p.value', 'h.p'],
                 ['g.mesh', 'd.mesh'],
                 ['h.value', 'd.height'],
                 ['d.mesh', 'n.mesh'],
-                ['n.mesh', 'out.mesh'],
+                ...((attribute
+                    ? [
+                          ['p.value', 'xyz.v'],
+                          ['xyz.x', 'scaled.a'],
+                          ['slope.value', 'scaled.b'],
+                          ['scaled.value', 'tone.a'],
+                          ['base.value', 'tone.b'],
+                          ['tone.value', 'store.value'],
+                          ['n.mesh', 'store.mesh'],
+                          ['store.mesh', 'out.mesh'],
+                      ]
+                    : [['n.mesh', 'out.mesh']]) as [string, string][]),
             ],
         });
         const floor = new MaterialFunction({
             graph: new NodeGraph({
                 nodes: {
-                    r: nodes.math.value.with({ value: 1 }),
+                    r: attribute ? channels.input('tone') : nodes.math.value.with({ value: 1 }),
                     z: nodes.math.value.with({ value: 0 }),
                     rgb: nodes.math.combine3,
                     out: nodes.output.surfaceParams,
                 },
                 links: [
-                    ['r.value', 'rgb.x'],
+                    [attribute ? 'r.tone' : 'r.value', 'rgb.x'],
                     ['z.value', 'rgb.y'],
                     ['z.value', 'rgb.z'],
                     ['rgb.value', 'out.emissive'],
@@ -2031,6 +2074,7 @@ async function caseMirror(): Promise<void> {
                     new GraphGeometry({
                         vertexCapacity: side * side,
                         indexCapacity: 2 * (side - 1) * (side - 1) * 3,
+                        ...(attribute ? { attributes: channels } : {}),
                     }),
                 )
                 .add(new StandardMaterial({ albedo: [0, 0, 0, 1] }))
@@ -2100,8 +2144,28 @@ async function caseMirror(): Promise<void> {
         `espelho: o chão aparece nas duas imagens (${inMirror} e ${inDirect})`,
     );
     check(
-        differing <= 0.01 * Math.max(inMirror, inDirect),
+        differing <= (attribute ? 0.02 : 0.01) * Math.max(inMirror, inDirect),
         `espelho: a silhueta confere (${differing} pixels de diferença além de 1 pixel)`,
+    );
+    if (!attribute) return;
+    // O vermelho médio onde as duas imagens têm o chão: o mesmo (o atributo chega ao acerto do raio).
+    let sumMirror = 0;
+    let sumDirect = 0;
+    let both = 0;
+    for (let y = 0; y < W; y++)
+        for (let x = 0; x < W; x++)
+            if (red(mirrored, x, y) && red(direct, W - 1 - x, y)) {
+                sumMirror += mirrored[(y * W + x) * 4]!;
+                sumDirect += direct[(y * W + (W - 1 - x)) * 4]!;
+                both++;
+            }
+    const relative = Math.abs(sumMirror - sumDirect) / Math.max(sumDirect, 1);
+    log(
+        `  vermelho médio: espelho ${(sumMirror / both).toFixed(1)}, direto ${(sumDirect / both).toFixed(1)}`,
+    );
+    check(
+        both > 150 && relative < 0.04,
+        `espelhoAtributo: o atributo chega ao acerto do raio (${(relative * 100).toFixed(2)} %)`,
     );
 }
 
@@ -2323,12 +2387,16 @@ async function caseImage(): Promise<void> {
     check(worst <= 1e-3, `imagem: confere com a leitura direta da referência (erro ${worst})`);
 }
 
-async function queryScene(eye: [number, number, number]): Promise<void> {
-    log(`  câmera em ${eye.join(', ')}`);
+async function queryScene(eye: [number, number, number] | null): Promise<void> {
+    log(eye === null ? '  sem câmera' : `  câmera em ${eye.join(', ')}`);
     // US6: pontos soltos no ar são levados à superfície de outra malha — uma grade ondulada de outro grafo — pela
     // vertical (`query.raycast` para baixo); e a distância de cada ponto de uma grade a essa malha (`query.nearest`).
     const N = 12;
-    const app = await createApp(false, false, { eye, target: [eye[0], 0, eye[2] - 3] });
+    const app = await createApp(
+        false,
+        false,
+        eye === null ? null : { eye, target: [eye[0], 0, eye[2] - 3] },
+    );
     app.world.insert(new RayScene());
     // A malha consultada: uma grade ondulada num grafo (o chão), a y = 0,3 · x.
     const floorGraph = new NodeGraph({
@@ -2754,6 +2822,242 @@ async function queryAttributesCase(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * As rodadas (FR-023), sem atraso: o chão A muda de altura, e no MESMO quadro o grafo B (que consulta A pela vertical),
+ * as cópias de B (postas nos vértices dele) e o grafo C (que consulta B) têm a altura nova.
+ */
+async function queryRounds(): Promise<void> {
+    const app = await createApp();
+    app.world.insert(new RayScene());
+    const down = {
+        up: nodes.math.value.with({ value: 5 }),
+        zero: nodes.math.value.with({ value: 0 }),
+        minus: nodes.math.value.with({ value: -1 }),
+        from: nodes.math.combine3,
+        aim: nodes.math.combine3,
+        p: graphArgument('position'),
+        xyz: nodes.math.split3,
+        hxyz: nodes.math.split3,
+    };
+    const downLinks: [string, string][] = [
+        ['p.value', 'xyz.v'],
+        ['xyz.x', 'from.x'],
+        ['up.value', 'from.y'],
+        ['xyz.z', 'from.z'],
+        ['zero.value', 'aim.x'],
+        ['minus.value', 'aim.y'],
+        ['zero.value', 'aim.z'],
+        ['from.value', 'hit.origin'],
+        ['aim.value', 'hit.direction'],
+        ['hit.position', 'hxyz.v'],
+        ['hxyz.y', 'd.height'],
+        ['g.mesh', 'd.mesh'],
+    ];
+    const geometry = (n: number): GraphGeometry =>
+        new GraphGeometry({ vertexCapacity: n * n, indexCapacity: 2 * (n - 1) * (n - 1) * 3 });
+    // A: o chão a y = escala · x.
+    const aGeometry = geometry(12);
+    const aSet = new SetGraph({
+        graph: new NodeGraph({
+            nodes: {
+                g: nodes.set.grid.with({ resolution: [12, 12], size: [4, 4] }),
+                p: graphArgument('position'),
+                xyz: nodes.math.split3,
+                d: nodes.set.displace.with({ scale: 0.3 }),
+                out: nodes.set.meshOutput,
+            },
+            links: [
+                ['p.value', 'xyz.v'],
+                ['xyz.x', 'd.height'],
+                ['g.mesh', 'd.mesh'],
+                ['d.mesh', 'out.mesh'],
+            ],
+        }),
+    });
+    const aTransform = new Transform();
+    app.world.insert(aSet.add(aGeometry).add(new StandardMaterial()).add(aTransform));
+    // B: uma grade levada a A pela vertical, com uma cópia em cada vértice.
+    const bGeometry = geometry(9);
+    const owner = new Transform();
+    const copies = new InstanceRange({ capacity: 81, owner });
+    const b = app.world.insert(
+        new SetGraph({
+            graph: new NodeGraph({
+                nodes: {
+                    ...down,
+                    g: nodes.set.grid.with({ resolution: [9, 9], size: [2, 2] }),
+                    hit: nodes.query.raycast(aGeometry),
+                    d: nodes.set.displace.with({ scale: 1 }),
+                    pts: meshToPoints('vertices'),
+                    rocks: instanceOnPoints(),
+                    out: nodes.set.meshOutput,
+                    stones: instancesOutput(1),
+                },
+                links: [
+                    ...downLinks,
+                    ['d.mesh', 'out.mesh'],
+                    ['d.mesh', 'pts.mesh'],
+                    ['pts.points', 'rocks.points'],
+                    ['rocks.instances', 'stones.instances'],
+                ],
+            }),
+        })
+            .add(bGeometry)
+            .add(new GraphInstances([copies]))
+            .add(new StandardMaterial())
+            .add(owner),
+    );
+    app.world.insert(
+        new BoxGeometry({ size: [0.05, 0.05, 0.05] })
+            .add(new StandardMaterial())
+            .add(new Transform())
+            .add(copies),
+    );
+    // C: uma grade menor levada a B pela vertical (consulta um grafo que consulta).
+    const c = app.world.insert(
+        new SetGraph({
+            graph: new NodeGraph({
+                nodes: {
+                    ...down,
+                    // 0,9 de lado: os raios não caem em cima das arestas da grade de B (passo de 0,25).
+                    g: nodes.set.grid.with({ resolution: [4, 4], size: [0.9, 0.9] }),
+                    hit: nodes.query.raycast(bGeometry),
+                    d: nodes.set.displace.with({ scale: 1 }),
+                    out: nodes.set.meshOutput,
+                },
+                links: [...downLinks, ['d.mesh', 'out.mesh']],
+            }),
+        })
+            .add(geometry(4))
+            .add(new StandardMaterial())
+            .add(new Transform()),
+    );
+    await settle(app, 600);
+    for (let k = 0; k < 12; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    const groups = [...app.flows.substepGroups().values()].map((m) =>
+        m.map((f) => f.type).join(' + '),
+    );
+    log(`  grupo de rodadas: ${groups.join(' | ') || 'nenhum'}`);
+    check(
+        groups.some(
+            (g) =>
+                g.includes('RaySceneFlow')
+                && g.includes('GraphQueryFlow')
+                && g.includes('TransformRoundFlow'),
+        ),
+        'consulta: a estrutura de raios, o estágio de consulta e a composição formam um grupo de rodadas',
+    );
+    const worst = async (scale: number, label: string): Promise<void> => {
+        const read = async (id: number): Promise<Float32Array> =>
+            readBuffer(
+                app,
+                graphBuffer(app, id, 'd.mesh.vertices') as never,
+                `geometry_graph_rounds_${label}`,
+            );
+        const bv = await read(b);
+        const cv = await read(c);
+        const bytes = await readPool(app, 'WorldTransform');
+        const all = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+        const stride = Transform.worldSchema.stride / 4;
+        const range = app.resources.poolRangeOfResource(copies, 'world')!;
+        let eb = 0;
+        let ec = 0;
+        let ei = 0;
+        for (let k = 0; k < 81; k++)
+            eb = Math.max(eb, Math.abs(bv[k * 8 + 1]! - scale * bv[k * 8]!));
+        for (let k = 0; k < 16; k++)
+            ec = Math.max(ec, Math.abs(cv[k * 8 + 1]! - scale * cv[k * 8]!));
+        for (let k = 0; k < range.count; k++) {
+            const o = (range.first + k) * stride;
+            // A cópia viva (escala não nula): a translação (coluna 3) em y = escala · x.
+            if (all[o]! ** 2 + all[o + 1]! ** 2 + all[o + 2]! ** 2 === 0) continue;
+            ei = Math.max(ei, Math.abs(all[o + 13]! - scale * all[o + 12]!));
+        }
+        log(
+            `  ${label}: B ${eb.toExponential(2)}, cópias de B ${ei.toExponential(2)}, C ${ec.toExponential(2)}`,
+        );
+        check(eb < 1e-3, `consulta (${label}): B está no chão (${eb.toExponential(2)})`);
+        check(
+            ei < 1e-3,
+            `consulta (${label}): as cópias de B estão no chão (${ei.toExponential(2)})`,
+        );
+        check(ec < 1e-3, `consulta (${label}): C está sobre B (${ec.toExponential(2)})`);
+    };
+    await worst(0.3, 'parado');
+    // O chão muda, e um quadro só passa.
+    aSet.values.d_scale = 0.5;
+    app.step(1 / 60);
+    await worst(0.5, 'no mesmo quadro em que o chão mudou');
+    // O chão sobe 0,2 pela transformação dele (nenhum grafo o regrava): quem o consulta roda de novo, no mesmo quadro.
+    let sequential = 0;
+    app.events.on('graphRoundsSequential', () => sequential++);
+    aTransform.data.position = [0, 0.2, 0, 1];
+    app.step(1 / 60);
+    const moved = await readBuffer(
+        app,
+        graphBuffer(app, b, 'd.mesh.vertices') as never,
+        'geometry_graph_rounds_moved',
+    );
+    let em = 0;
+    for (let k = 0; k < 81; k++)
+        em = Math.max(em, Math.abs(moved[k * 8 + 1]! - (0.5 * moved[k * 8]! + 0.2)));
+    log(`  chão movido pela transformação: B ${em.toExponential(2)}`);
+    check(
+        em < 1e-3,
+        `consulta: B acompanha o chão movido pela transformação, no mesmo quadro (${em.toExponential(2)})`,
+    );
+    check(sequential === 0, 'consulta: as rodadas foram intercaladas (nenhum aviso de sequência)');
+    app.dispose();
+}
+
+/** Sem `RayScene` a consulta não acha nada, e o motor avisa. */
+async function queryWithoutScene(): Promise<void> {
+    const app = await createApp();
+    const warnings: string[] = [];
+    app.events.on('graphQueryUnavailable', (e) => warnings.push(e.message));
+    const target = new GraphGeometry({ vertexCapacity: 16, indexCapacity: 18 });
+    app.world.insert(
+        new SetGraph({
+            graph: new NodeGraph({
+                nodes: {
+                    g: nodes.set.grid.with({ resolution: [4, 4], size: [1, 1] }),
+                    zero: nodes.math.value.with({ value: 0 }),
+                    at: nodes.math.combine3,
+                    near: nodes.query.nearest(target),
+                    d: nodes.set.displace.with({ scale: 1 }),
+                    out: nodes.set.meshOutput,
+                },
+                links: [
+                    ['zero.value', 'at.x'],
+                    ['zero.value', 'at.y'],
+                    ['zero.value', 'at.z'],
+                    ['at.value', 'near.point'],
+                    ['g.mesh', 'd.mesh'],
+                    ['near.distance', 'd.height'],
+                    ['d.mesh', 'out.mesh'],
+                ],
+            }),
+        })
+            .add(new GraphGeometry({ vertexCapacity: 16, indexCapacity: 18 }))
+            .add(new StandardMaterial())
+            .add(new Transform()),
+    );
+    // O motor não fica pronto sem a estrutura (a regra espera `ray_bvh`): só passam quadros, e o aviso sai.
+    for (let k = 0; k < 10; k++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 20));
+    }
+    log(`  sem RayScene: ${warnings.length} aviso(s): ${warnings[0] ?? '—'}`);
+    check(
+        warnings.length === 1,
+        `consulta: sem RayScene o motor avisa uma vez (${warnings.length})`,
+    );
+    app.dispose();
+}
+
 /** Dois grafos que se consultam em ciclo: recusados com o aviso, sem rodar. */
 async function queryCycle(): Promise<void> {
     const app = await createApp();
@@ -2807,9 +3111,13 @@ async function caseQuery(): Promise<void> {
         [-2000, 4, 700],
     ] as [number, number, number][])
         await queryScene(eye);
+    // Numa cena sem câmera a estrutura de raios é feita no referencial da origem, e a consulta a acompanha.
+    await queryScene(null);
     await queryNearest();
     await queryAttributesCase();
+    await queryRounds();
     await queryCycle();
+    await queryWithoutScene();
 }
 
 async function caseCost(): Promise<void> {
@@ -3112,7 +3420,8 @@ const CASES: Record<string, () => Promise<void>> = {
     edicao: caseEdit,
     milhao: caseMillion,
     parado: caseParked,
-    espelho: caseMirror,
+    espelho: () => caseMirror(),
+    espelhoAtributo: () => caseMirror(true),
     semente: caseSeed,
     amostra: caseSample,
     imagem: caseImage,

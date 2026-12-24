@@ -6,6 +6,7 @@ import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import type { AttributeChannel, AttributeChannels } from '../../geometry/AttributeChannels';
 import { VertexAttributesSchema } from '../../geometry/VertexAttributesSchema';
+import { vertexAttributesWriteResource } from '../../material/renderResources';
 import { setCount } from '../../gpu/compute/shaders';
 import { attributeBuffer } from './attributeShaders';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
@@ -60,13 +61,7 @@ const attributesParams = wgslResource({
     frequency: 'stage',
     provider: 'private',
 });
-const targetAttributes = wgslResource({
-    name: 'target_attributes',
-    binding: { storage: 'read_write' },
-    type: { schema: VertexAttributesSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
+const targetAttributes = vertexAttributesWriteResource;
 
 const packers = new Map<string, { shader: WgslModule; input: WgslResource }>();
 
@@ -166,7 +161,6 @@ function defineMeshOutput(channels: AttributeChannels | undefined): SetNodeDefin
                     [attributesParams, packParams],
                     [R.countsRead, c.counts],
                     [packer.input, attributes.buffer],
-                    [targetAttributes, pool.buffer],
                 ]);
             }
             return {

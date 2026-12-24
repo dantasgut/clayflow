@@ -16,9 +16,10 @@ import {
 } from './ops/shaders';
 import type { AttributeLayout } from '../../../scene/graph/AttributeLayout';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource } from '../../../scene/shaders/WgslResource';
+
 import type { AttributeChannel, AttributeChannels } from '../../geometry/AttributeChannels';
 import { VertexAttributesSchema } from '../../geometry/VertexAttributesSchema';
+import { vertexAttributesWriteResource } from '../../material/renderResources';
 import { setCount } from '../../gpu/compute/shaders';
 import { attributeBuffer } from './attributeShaders';
 import { INSTANCES, SetAcceptedParamsSchema } from './schemas';
@@ -30,13 +31,7 @@ import { SetNodeKernels } from './SetNodeKernels';
 // e daí em diante são instâncias comuns do desenho, da sombra e dos raios. Nada volta à CPU.
 
 /** O alvo dos atributos de cada instância: o pool `VertexAttributes`, na faixa da peça. */
-const instancesAttributesTarget = wgslResource({
-    name: 'instances_attr_target',
-    binding: { storage: 'read_write' },
-    type: { schema: VertexAttributesSchema, array: true },
-    frequency: 'stage',
-    provider: 'private',
-});
+const instancesAttributesTarget = vertexAttributesWriteResource;
 
 const attributeKernels = new Map<string, { shader: WgslModule; input: WgslResource }>();
 
@@ -68,7 +63,7 @@ function attributesKernel(channels: AttributeChannels, layout: AttributeLayout) 
                     `        o.${'ab'[c.half]}.${'xyzw'.slice(c.first, c.first + c.size)} = ${value(c)};`,
             ),
             '    }',
-            '    instances_attr_target[instances_output.attr_first + k] = o;',
+            '    target_attributes[instances_output.attr_first + k] = o;',
             '}',
         ].join('\n');
         kernel = {
@@ -191,7 +186,6 @@ export function instancesOutput(pieces: number, channels?: AttributeChannels): S
                                   [R.countsRead, records],
                                   [instancesList, lists],
                                   [packer.input, instanceAttributes!.buffer],
-                                  [instancesAttributesTarget, attributeRanges![piece]!.buffer],
                               ],
                           );
                       }

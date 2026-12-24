@@ -30,6 +30,8 @@ export interface FlowAccessInput {
     readonly slots: SlotMap;
     /** Os acessos declarados à mão (`Flow.uses`). */
     readonly uses: readonly FrameAccess[];
+    /** As direções que valem onde o shader liga o dado, sem criar acesso (`Flow.directions`). */
+    readonly directions?: readonly FrameAccess[];
     /** Os recursos que os shaders dos pipelines do Flow ligam. */
     readonly resources: Iterable<WgslResourceDeclaration>;
     /** Os pools que os shaders alcançam pela arena de pools (sem ligação própria). */
@@ -244,6 +246,9 @@ function slotAccesses(input: FlowAccessInput, decl: SlotDeclaration): FrameAcces
  */
 export function deriveFlowAccesses(input: FlowAccessInput): FrameAccess[] {
     const declared = declaredDirections(input);
+    // As direções do estágio para os dados que só o shader liga: a de um slot, quando há, prevalece.
+    for (const d of input.directions ?? [])
+        if (!declared.has(d.datum)) declared.set(d.datum, { access: d.access, after: d.after });
     const slots = Object.values(input.slots);
     const out: FrameAccess[] = [];
     // O que o estágio declara à mão vale sobre o que o shader indica para o mesmo dado: a ligação não sabe que a

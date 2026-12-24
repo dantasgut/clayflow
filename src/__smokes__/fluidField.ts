@@ -1251,11 +1251,11 @@ fn smoke_closure_hits_main(@builtin(global_invocation_id) gid: vec3u) {
     let m = ray_volume_standard();
     if (!h.hit || surface.index == 0u) {
         ray_wave_put_shaded(i, ray_wave_hit(h.position, h.normal, vec2f(0.0), 0.0, 0.0, 0.0, m, 0u, RAY_WAVE_SHADED, i,
-            vec4f(0.0)), surface.closure);
+            vec4f(0.0), array<vec4f, 2>(vec4f(0.0), vec4f(0.0))), surface.closure);
         return;
     }
     ray_wave_put_surface(i, surface.index, surface.slot, h.position, h.normal, vec2f(0.0), 0.0, 0.0, 0.0, m,
-        vec4f(0.0));
+        vec4f(0.0), array<vec4f, 2>(vec4f(0.0), vec4f(0.0)));
 }
 
 @compute @workgroup_size(64)

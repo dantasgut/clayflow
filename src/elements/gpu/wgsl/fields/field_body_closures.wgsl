@@ -17,10 +17,10 @@ fn field_body_record_main(@builtin(global_invocation_id) gid: vec3u) {
     let m = ray_volume_standard();
     if (body.x == 0u) {
         ray_wave_put_shaded(k, ray_wave_hit(center, vec3f(0.0, 1.0, 0.0), vec2f(0.0), now, 0.0, 0.0, m, 0u,
-            RAY_WAVE_SHADED, k, vec4f(0.0)), closure_zero());
+            RAY_WAVE_SHADED, k, vec4f(0.0), array<vec4f, 2>(vec4f(0.0), vec4f(0.0))), closure_zero());
         return;
     }
-    ray_wave_put_surface(k, body.x, body.y, center, vec3f(0.0, 1.0, 0.0), vec2f(0.0), now, 0.0, 0.0, m, vec4f(0.0));
+    ray_wave_put_surface(k, body.x, body.y, center, vec3f(0.0, 1.0, 0.0), vec2f(0.0), now, 0.0, 0.0, m, vec4f(0.0), array<vec4f, 2>(vec4f(0.0), vec4f(0.0)));
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)

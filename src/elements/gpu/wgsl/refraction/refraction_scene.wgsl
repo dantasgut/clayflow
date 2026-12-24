@@ -70,16 +70,16 @@ fn refraction_wave_put(i: u32, hit: RayHit, time: f32, width: f32, payload: vec4
         let m = ray_volume_standard();
         if (surface.index == 0u) {
             ray_wave_put_shaded(i, ray_wave_hit(hit.position, hit.normal, vec2f(0.0), time, 0.0, 0.0, m, surface.slot,
-                RAY_WAVE_SHADED, i, payload), surface.closure);
+                RAY_WAVE_SHADED, i, payload, array<vec4f, 2>(vec4f(0.0), vec4f(0.0))), surface.closure);
             return;
         }
         ray_wave_put_surface(i, surface.index, surface.slot, hit.position, hit.normal, vec2f(0.0), time, 0.0, 0.0, m,
-            payload);
+            payload, array<vec4f, 2>(vec4f(0.0), vec4f(0.0)));
         return;
     }
     let s = ray_hit_surface(hit, time, width);
     ray_wave_put_glowing(i, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, time,
-        s.sample.footprint, s.sample.duvdx.x, s.material, s.emission, payload);
+        s.sample.footprint, s.sample.duvdx.x, s.material, s.emission, payload, array<vec4f, 2>(s.sample.attributes0, s.sample.attributes1));
 }
 
 /** O que o acerto `hit` mostra se moveu desde o quadro anterior (a instância, ou a superfície do volume)? */

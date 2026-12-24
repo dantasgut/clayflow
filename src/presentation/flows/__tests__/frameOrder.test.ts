@@ -300,6 +300,10 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
+            // As rodadas da geometria (spec 049, FR-023): o estágio dos grafos que consultam a cena roda depois da composição
+            // das matrizes, da câmera e da estrutura de raios do quadro, e escreve depois do `GraphFlow` e dos estágios que
+            // escrevem a intenção no `Transform`; a composição da rodada refaz as matrizes de mundo depois dele.
+            'CameraFlow → TransformRoundFlow: pool:WorldTransform',
             // A fonte de volume (spec 047, T051) lê a grade do volume do quadro anterior: vem antes de quem a reescreve
             // — o depósito das partículas e, depois dele, o gás (T062: a imagem dele).
             'EmitterFlow → GasFlow: desc:FogVolume.grid',
@@ -318,34 +322,51 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
-            // As instâncias das peças de um grafo de geometria (spec 049): o grafo escreve a intenção delas no pool
-            // `Transform` e a composição das matrizes de mundo (a do dono com a local de cada uma) vem depois.
-            // As regras que consultam outra geometria (spec 049, US6) leem a estrutura de raios, a câmera e a matriz de
-            // mundo do dono como o quadro anterior as deixou: o grafo vem antes de quem as refaz.
-            'GraphFlow → CameraFlow: pool:CameraMatrices',
-            'GraphFlow → LCPFlow[LCPSchema]: pool:Transform',
+            'GraphFlow → GraphQueryFlow: desc:Geometry.indices',
+            'GraphFlow → GraphQueryFlow: desc:Geometry.indirect',
+            'GraphFlow → GraphQueryFlow: desc:Geometry.vertices',
+            'GraphFlow → GraphQueryFlow: desc:Geometry.wireEdges',
+            'GraphFlow → GraphQueryFlow: desc:VirtualTextures.requests',
+            'GraphFlow → GraphQueryFlow: pool:Transform',
+            'GraphFlow → GraphQueryFlow: pool:VertexAttributes',
             'GraphFlow → TransformFlow: pool:Transform',
-            'GraphFlow → TransformFlow: pool:WorldTransform',
+            'GraphFlow → TransformRoundFlow: pool:Transform',
             // O sono dos corpos rígidos pelo mesmo canal (spec 045, T047): a marca lê o pool que o solver rígido escreve.
             'LCPFlow[LCPSchema] → BodySleepFlow: pool:LCPSchema',
             // A torneira (spec 047, T027) fica junto dos solvers de partículas: depois do solver rígido e dos colisores.
             'LCPFlow[LCPSchema] → FluidSourceFlow: pool:LCPSchema',
             // O gás (spec 047, T059) contorna os colisores: depois do solver rígido e dos colisores de superfície.
             'LCPFlow[LCPSchema] → GasFlow: pool:LCPSchema',
+            'LCPFlow[LCPSchema] → TransformRoundFlow: pool:Transform',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',
             'MPMFlow[MPMFluidSchema] → BodySleepFlow: pool:MPMFluidSchema',
             'MPMFlow[MPMSoftSchema] → BodySleepFlow: pool:MPMSoftSchema',
             'PBFFlow[PBFSchema] → BodySleepFlow: pool:PBFSchema',
+            'RaySceneFlow → GraphQueryFlow: desc:Geometry.indices',
+            'RaySceneFlow → GraphQueryFlow: desc:Geometry.indirect',
+            'RaySceneFlow → GraphQueryFlow: desc:Geometry.vertices',
+            'RaySceneFlow → TransformRoundFlow: pool:WorldInverse',
+            'RaySceneFlow → TransformRoundFlow: pool:WorldTransform',
             'SPHFlow[SPHSchema] → BodySleepFlow: pool:SPHSchema',
             'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
             'SurfaceColliderFlow[SurfaceCollider] → GasFlow: pool:SurfaceColliderCell',
+            'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indices',
+            'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indirect',
+            'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.vertices',
+            'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: pool:Transform',
             // A fonte de malha (spec 047, T023) lê os índices das geometrias que o estágio das superfícies escreve.
             'SurfaceFlow → EmitterFlow: desc:Geometry.indices',
+            'SurfaceFlow → TransformRoundFlow: pool:WorldTransform',
+            'TransformFlow → GraphQueryFlow: pool:Transform',
+            'TransformFlow → GraphQueryFlow: pool:WorldTransform',
+            'TransformFlow → TransformRoundFlow: pool:WorldInverse',
+            'TransformFlow → TransformRoundFlow: pool:WorldTransform',
             // Os pedidos de página das texturas virtuais (spec 049): o estágio delas zera a fatia e o grafo de geometria que
             // amostra uma imagem numa regra a preenche, antes do desenho.
             'VirtualTextureFlow → GraphFlow: desc:VirtualTextures.requests',
+            'VirtualTextureFlow → GraphQueryFlow: desc:VirtualTextures.requests',
             'XPBDFlow[XPBDSoftSchema] → BodySleepFlow: pool:XPBDSoftSchema',
         ]);
     }, 180_000);

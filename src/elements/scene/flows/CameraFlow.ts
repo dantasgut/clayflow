@@ -161,7 +161,11 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
         this.slots = {
             params: slot.pool(Camera.schema.name),
             matrices: slot.pool(Camera.matricesSchema.name),
-            worlds: slot.pool(Transform.worldSchema.name),
+            // As matrizes de mundo como a composição do quadro as deixa (a rodada da geometria as refaz depois, spec 049).
+            worlds: slot.pool(Transform.worldSchema.name, {
+                access: 'read',
+                after: ['TransformFlow'],
+            }),
             views: slot.entities({
                 all: [Camera, Transform],
                 record: cameraRecord,

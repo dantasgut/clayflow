@@ -53,7 +53,7 @@ function substepGroupOf(flow: Flow): string | undefined {
  * intercalado se nenhum estágio de fora dele, entre o primeiro e o último membro, escreve o que um membro posterior lê
  * (`dependsOn(a, b)`: `b` lê o que `a` escreve) — senão os membros rodariam antes do que eles esperam; nesse caso o
  * grupo fica de fora (cada membro grava em sequência, pelo `dispatch`). Grupos com menos de dois membros também ficam
- * de fora. Devolve, por primeiro membro, a lista dos membros na ordem do quadro.
+ * de fora, e os sem nenhum solver (só acopladores). Devolve, por primeiro membro, a lista dos membros na ordem do quadro.
  */
 export function planSubstepGroups(
     order: readonly Flow[],
@@ -70,6 +70,9 @@ export function planSubstepGroups(
     const plan = new Map<Flow, readonly Flow[]>();
     for (const indices of byGroup.values()) {
         if (indices.length < 2) continue;
+        // Sem solver no grupo não há rodadas a intercalar (os acopladores gravam depois de cada rodada dos solvers): os
+        // membros ficam com o `dispatch` deles.
+        if (!indices.some((i) => isSubstepSolver(order[i]!))) continue;
         const members = new Set(indices);
         const first = indices[0]!;
         let safe = true;

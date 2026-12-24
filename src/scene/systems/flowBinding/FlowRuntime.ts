@@ -493,6 +493,7 @@ export class FlowRuntime {
             ...(this.options.bodyType !== undefined ? { bodyType: this.options.bodyType } : {}),
             slots: this.flow.slots,
             uses: this.flow.uses,
+            directions: this.flow.directions,
             resources,
             arenaPools,
             consumerDatum: (name) => this.host.consumers.get(name)?.datum,

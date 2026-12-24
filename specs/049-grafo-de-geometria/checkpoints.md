@@ -398,3 +398,50 @@ Todas as tarefas da 049 fechadas (T001–T064). Portões do servidor, conferidos
 `doc:coverage` (0 erros), `build:lib`. Medidas em `baseline.md`. A cena `terreno-grafo` está no catálogo do app
 (`claflow-web`, ramo `feature/049-cena-grafo-de-geometria`). Ficam os três limites listados em `baseline.md` e em
 `specs/PENDENCIAS.md` — o primeiro (atributos por vértice nos acertos dos raios) pede decisão de arquitetura.
+
+## 2026-12-23 — Correções depois do pedido #89: arena, rodadas sem atraso
+
+O que estava errado na primeira entrega, e o que foi feito no lugar (pedido do usuário: sem contorno, pela arquitetura):
+
+- **Atributos por vértice nos acertos dos raios.** O registro da onda dos acertos leva os oito números (128 B) e o acerto
+  os lê do pool. O pool `VertexAttributes` passou a morar na **arena da GPU** (escritores do grafo, desenho, consulta e
+  acerto pelos acessores da arena): nenhum buffer de storage a mais — o kernel do acerto dos fótons das cáusticas, que
+  já usava os dez, segue compilando e lê os atributos. Saíram o buffer avulso, o substituto do `ForwardFlow` e a troca por
+  zeros que eu tinha posto nas cáusticas (um contorno).
+- **A consulta sem atraso.** Saíram as leituras `previous` da estrutura de raios, da câmera e da matriz do dono, e o
+  estado entre quadros que o `GraphFlow` guardava na CPU (a marca de gravação, a propagação, o contador de acomodação).
+  No lugar, o mecanismo de rodadas que a ordem do quadro já tem (os grupos de subpassos da 045): o grupo
+  `geometryRounds` com o `GraphQueryFlow` (solver: os grafos que consultam, por nível, `orderGraphs`), o
+  `TransformRoundFlow` (acoplador: a composição das matrizes depois de cada nível) e o `RaySceneFlow` (acoplador: a
+  estrutura do quadro na primeira rodada; depois de cada nível, as hierarquias das geometrias gravadas e a de cima). O
+  consultado e o que mudou na estrutura chegam pelas marcas de produção (`produced`) do próprio quadro.
+- **Ordem do quadro.** O `GraphFlow` segue dono dos dados; o estágio de consulta escreve os mesmos com a sequência
+  declarada. As escritas do grafo nos pools têm alcance por entidades — o `LCPFlow` e o `SpatialQueryFlow` voltaram ao que
+  eram no `develop` (a sequência que eu tinha imposto neles mudava o estado do `parametricSurfaces`, e eu não tinha
+  rodado esse smoke de novo).
+- Conferido: `consulta` (rodadas: B, cópias de B e C no mesmo quadro em que o chão muda; sem câmera; sem `RayScene`;
+  ciclo), `espelhoAtributo`, os demais casos do `geometryGraph`, `parametricSurfaces`, `spatialQueries`, `meshCollider`,
+  `transforms`, `render`, `drawCulling`, `views`, `farOrigin`, `integration`, `nodeGraphs`. 3 148 testes.
+
+## 2026-12-24 — Fechamento das rodadas: bateria final e portões
+
+- **Ordem com partículas e superfície mole.** Os leitores das matrizes de mundo anteriores à estrutura de raios nomeiam a
+  composição do quadro (`after: TransformFlow`). Os que só as leem em algumas cenas (`EmitterFlow`, `FluidSourceFlow`,
+  `SoftSurfaceFlow`) o fazem por `Flow.directions` — peça nova, pequena, na ordem do quadro: a direção vale onde o shader
+  liga o dado e não cria acesso sem ele (declarar em `uses` mudava a ordem da física e o estado do `parametricSurfaces`).
+- **Consultado que se move pela transformação.** O grafo que consulta roda de novo, no mesmo quadro, quando o `Transform`
+  do consultado ou do dono é escrito pela CPU (`poolWritten`) ou é de um corpo da GPU. Caso `consulta`: o chão sobe 0,2 só
+  pela transformação, erro 6,7·10⁻⁷.
+- **Aviso** `graphRoundsSequential` quando a ordem do quadro não deixa intercalar o grupo.
+- **Sem grafo de consulta, nenhum custo.** Um grupo sem solver não se forma (`Substeps.ts`): a estrutura de raios e a
+  composição gravam pelo `dispatch`. A composição da rodada só roda quando o estágio de consulta anuncia cópias gravadas
+  no quadro (antes recompunha todas as matrizes a cada quadro).
+- **Caso `edicao`.** O pico de relógio caía sempre na primeira edição de valor (0,5 a 1,2 ms contra a mediana 0,19), também
+  no código de antes das rodadas (1 em 6; agora 3 em 6). A primeira edição saiu da medida de tempo e é conferida à parte;
+  8 rodadas seguidas passam (mais longo 0,37 a 0,52 ms).
+- **Bateria no estado final** (um por vez): `parametricSurfaces`, `softSurface`, `particles`, `particleEffects`,
+  `spatialQueries`, `meshCollider`, `transforms`, `render`, `drawCulling`, `views`, `farOrigin`, `integration`,
+  `nodeGraphs`, `rayScene`, `caustics`, `virtualTextures`, `refraction` (597 s; 588 s antes das rodadas),
+  `globalIllumination` e os 24 casos do `geometryGraph`. Portões do workflow: lint 0 erros, formatação, ciclos, código
+  morto, tipos, 3 123 testes com cobertura, documentação, build.
+

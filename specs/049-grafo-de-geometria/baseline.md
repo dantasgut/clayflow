@@ -29,8 +29,5 @@ Medidas em 2026-12-20 no ramo `feature/049-grafo-de-geometria`, Apple M4 Max, Ch
 
 ## Limites conhecidos (vão para a lista de pendências do pedido)
 
-1. Os atributos por vértice valem zero nos acertos dos raios (reflexo, refração, luz rebatida): o registro dos acertos da
-   onda (`RayWaveHit`) não leva os oito números, e levá-los muda o formato dele (peça de arquitetura: pede decisão).
-2. A consulta de uma regra a outra geometria lê a estrutura de raios do quadro anterior (decisão de ordem do quadro
-   registrada em `checkpoints.md`): o consultado chega ao consulente um quadro depois.
-3. A consulta precisa de um `RayScene` na cena e de uma câmera ativa.
+1. (Resolvido) Os atributos por vértice chegam ao material nos acertos dos raios, nos fótons das cáusticas inclusive: o pool `VertexAttributes` mora na arena da GPU (escritores do grafo, desenho, consulta e acerto leem e escrevem pelos acessores da arena: nenhum buffer de storage a mais). Caso `espelhoAtributo`: vermelho médio 198,9 no espelho e 198,8 na vista direta; o registro da onda passou a 128 B.
+2. (Resolvido) A consulta entre grafos não tem atraso: os grafos que consultam rodam nas rodadas da geometria (grupo de subpassos `geometryRounds`: `GraphQueryFlow`, `TransformRoundFlow`, `RaySceneFlow`), depois da estrutura do quadro. Caso `consulta`: no mesmo quadro em que o chão muda, o grafo que o consulta (4,8·10⁻⁷), as cópias dele (4,8·10⁻⁷) e o grafo de segundo nível (5,7·10⁻⁷) têm a altura nova. Sem câmera a consulta usa o referencial da origem; sem `RayScene` o motor avisa (`graphQueryUnavailable`).
