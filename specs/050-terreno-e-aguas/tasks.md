@@ -1,0 +1,162 @@
+# Tasks: Terreno procedural e águas em grande escala
+
+**Input**: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md), [data-model.md](data-model.md),
+[contracts/terreno-e-aguas.md](contracts/terreno-e-aguas.md), [quickstart.md](quickstart.md)
+
+**Regras**: um ramo e um pedido só; ponto de controle em `checkpoints.md` ao fim de cada fase; testes de unidade antes
+de registrar; smokes só em casos pequenos, um por vez, com aviso antes e a memória conferida antes e depois; nenhum
+contorno e nenhum limite declarado no lugar de corrigir.
+
+## Fase A — O campo em grade no Grafo de Geometria (P1)
+
+- [ ] T001 O tipo de conjunto `GRID` (largura, altura, célula, origem em bloco + local) e o domínio "célula" no layout de atributos, em `src/scene/graph/SetNode.ts` e `src/scene/graph/AttributeLayout.ts`
+- [ ] T002 [P] Testes do tipo e do layout por célula em `src/scene/graph/__tests__/gridSet.test.ts`
+- [ ] T003 Os buffers do campo (um por atributo de célula, pela arena) e a alocação em `src/elements/nodes/set/schemas.ts` e `src/scene/graph/GraphFlow.ts`
+- [ ] T004 O nó `grid.create` (campo vazio ou de um grafo de ponto por célula, com a posição no mundo em bloco + local) em `src/elements/nodes/set/grid/create.ts`, kernels em `src/elements/gpu/wgsl/nodes/set/grid/`
+- [ ] T005 O nó de ponto `grid.neighbor` (o atributo de uma célula vizinha por deslocamento inteiro, com a borda declarada) em `src/elements/nodes/grid/index.ts`, resolvido pelo compilador em `src/scene/graph/compileSetGraph.ts`
+- [ ] T006 O nó `grid.rule` (regra por célula, lendo de um buffer e gravando em outro) em `src/elements/nodes/set/grid/rule.ts`
+- [ ] T007 A repetição `grid.repeat` (N vezes, ou até o contador de mudanças zerar, com teto; o contador lido na GPU) em `src/scene/graph/compileSetGraph.ts` e `src/elements/nodes/set/grid/repeat.ts`
+- [ ] T008 A saída `grid.pagesOutput` (o campo gravado nas páginas de um Resource de destino, com `produced`) em `src/elements/nodes/set/grid/output.ts`
+- [ ] T009 [P] A referência em precisão dupla (regra com vizinhos, repetição) em `src/elements/nodes/reference/grid.ts` e os testes em `src/elements/nodes/__tests__/setGrid.test.ts`
+- [ ] T010 A serialização dos nós novos no `NodeRegistry` e os sub-grafos com campo em grade, em `src/scene/graph/`
+- [ ] T011 O caso `grade` em `src/__smokes__/geometryGraph.ts`: difusão de um pico por 50 repetições contra a referência; repetição até convergir
+- [ ] T012 A seção "Campo em grade" em `clay-engine-doc/docs/guides/node-graphs.md`
+- [ ] T013 Ponto de controle da fase A em `specs/050-terreno-e-aguas/checkpoints.md`
+
+## Fase B — O relevo (US1)
+
+- [ ] T014 [US1] O Resource `Terrain` (grafo, semente, extensão, resolução de perto, nível do mar) e as páginas do relevo (atlas por níveis, `pageAlloc`) em `src/elements/terrain/Terrain.ts` e `src/elements/terrain/TerrainPages.ts`
+- [ ] T015 [US1] Os nós de relevo por camadas (fbm, cristas, terraços, máscara por altura) como grupos de nós em `src/elements/nodes/terrain/layers.ts`, com a posição no mundo em bloco + local (repetível a 10⁶ m)
+- [ ] T016 [US1] O `TerrainFlow`: o nível grosso do domínio gerado uma vez; os anéis finos por vista gerados pelo grafo quando a vista anda, determinísticos pela posição; estados e o evento `terrainReady`, em `src/elements/terrain/TerrainFlow.ts`
+- [ ] T017 [US1] A amostragem das páginas (altura, derivadas, atributos) como módulo WGSL com a mistura entre níveis, em `src/elements/terrain/shaders.ts`
+- [ ] T018 [US1] O nó `set.ringGrid` (N níveis de n² vértices em volta de uma vista, contagem fixa, vértices presos à grade, transição do ímpar para o par) em `src/elements/nodes/set/rings.ts`
+- [ ] T019 [P] [US1] Testes do `set.ringGrid` (sem junção em T: as bordas de dois níveis coincidem em toda a faixa de transição) em `src/elements/nodes/__tests__/setRings.test.ts`
+- [ ] T020 [US1] A malha do terreno: `set.ringGrid` + altura das páginas + normais das derivadas, como grafo padrão do `Terrain`; uma por vista que a pede
+- [ ] T021 [US1] Os atributos do relevo até o material (altura, inclinação, sedimento, umidade, marca) e `Materials.terrain()` em `src/elements/material/`
+- [ ] T022 [US1] O colisor lendo as páginas (o colisor de altura com a fonte no atlas, resolução do nível em que o corpo está) em `src/elements/physics/colliders/` e `src/elements/physics/flows/SurfaceColliderFlow.ts`
+- [ ] T023 [US1] A malha do terreno nos raios por reajuste (topologia fixa) e na sombra; conferir o reajuste quando a vista salta de célula, em `src/elements/raytrace/RaySceneFlow.ts`
+- [ ] T024 [US1] A edição: valor do relevo editado refaz em segundo plano com o anterior valendo (canal temporal), sem quadro longo
+- [ ] T025 [US1] As consultas espaciais contra o terreno (o colisor das páginas na `CollisionScene`)
+- [ ] T026 [US1] O smoke `src/__smokes__/terrain.ts`: casos `aneis` (SC-001), `semente` (SC-002), `colisao` (SC-003), `raios`, `edicao`
+- [ ] T027 [US1] Medir a malha em anéis de 16 km (triângulos, tempo do grafo, reajuste, desenho, sombra) e gravar em `research.md` (M3)
+- [ ] T028 Ponto de controle da fase B
+
+## Fase C — A rede de água e a erosão (US2)
+
+- [ ] T029 [US2] O kernel genérico de saltos de ponteiro (composição de mapas em log₂ passos) em `src/elements/gpu/compute/PointerJump.ts`, com teste
+- [ ] T030 [US2] Os nós do escoamento no campo em grade: receptor por célula (maior declive), vazão acumulada, em `src/elements/nodes/terrain/flow.ts`
+- [ ] T031 [US2] As depressões: rótulo de bacia, sela de menor cota por bacia, inversão do caminho até o mínimo, nível do lago, em `src/elements/nodes/terrain/depressions.ts`
+- [ ] T032 [US2] A lei da potência do rio implícita (vales contínuos) e a deposição, em `src/elements/nodes/terrain/streamPower.ts`
+- [ ] T033 [US2] A erosão local nos anéis finos (transporte por capacidade e térmica por talude), determinística pela posição, em `src/elements/nodes/terrain/erosion.ts`
+- [ ] T034 [P] [US2] A referência em precisão dupla (escoamento, depressões, lei da potência) em `src/elements/terrain/reference/` e os testes
+- [ ] T035 [US2] O Resource `WaterNetwork` (receptor, vazão, bacia, nível do lago, trechos, quedas, costa) e o evento `waterNetworkReady` em `src/elements/water/WaterNetwork.ts`
+- [ ] T036 [US2] O leito e as margens escavados no relevo pela vazão (largura e profundidade pela declividade), e a marca seco/margem/leito, em `src/elements/nodes/terrain/channel.ts`
+- [ ] T037 [US2] As nascentes e a chuva declaradas; as quedas (limiar de desnível); a costa (cruzamento com o nível do mar)
+- [ ] T038 [US2] `Lake` e `River` postos à mão, com o aviso `waterPathRejected`, em `src/elements/water/`
+- [ ] T039 [US2] O caso `rede` do smoke `terrain` (SC-004)
+- [ ] T040 Ponto de controle da fase C
+
+## Fase D — O mar por espectro (US3)
+
+- [ ] T041 [US3] O kernel genérico `Fft` (Stockham, a linha inteira por despacho, 2D por linhas e colunas) em `src/elements/gpu/compute/Fft.ts`, com teste contra a transformada em precisão dupla
+- [ ] T042 [P] [US3] A referência do espectro (JONSWAP, TMA, espalhamento, swell, dispersão com profundidade) em `src/elements/water/reference/spectrum.ts` e os testes
+- [ ] T043 [US3] O Resource `Ocean` (vento, direção, pista, profundidade, nível, swell) em `src/elements/water/Ocean.ts`
+- [ ] T044 [US3] O `OceanFlow`: amplitudes iniciais por cascata (faixas disjuntas), evolução no tempo, FFT, deslocamento, derivadas e Jacobiano, em `src/elements/water/OceanFlow.ts`
+- [ ] T045 [US3] A amostragem das cascatas como módulo WGSL (altura, deslocamento, normal, quebra), em `src/elements/water/shaders.ts`
+- [ ] T046 [US3] A malha do mar: `set.ringGrid` + deslocamento das cascatas, por vista, até o horizonte
+- [ ] T047 [US3] O material da água ampla (`Materials.seaWater()`, `Materials.freshWater()`): interface transmissiva com absorção e espalhamento, e a camada de espuma, pelos nós que existem
+- [ ] T048 [US3] A atenuação do espectro pela profundidade local (do relevo), por cascata
+- [ ] T049 [US3] O espectro por grafo do autor (FR-043)
+- [ ] T050 [US3] O smoke `src/__smokes__/ocean.ts`: casos `espectro`, `dispersao` (SC-005), `repeticao` (SC-006)
+- [ ] T051 [US3] Medir a FFT (uma e quatro cascatas) e gravar em `research.md` (M4)
+- [ ] T052 Ponto de controle da fase D
+
+## Fase E — O custo da óptica na água ampla
+
+- [ ] T053 [US3] Medir por etapa, ligando e desligando o quadro inteiro, o custo fixo por pixel da refração numa interface simples (a outra metade da M1) e gravar em `research.md`
+- [ ] T054 [US3] As cáusticas só onde importam: os alvos dos fótons limitados ao fundo raso perto de cada vista, em `src/elements/lighting/caustics/`
+- [ ] T055 [US3] Reduzir o custo fixo por pixel achado na T053, sem trocar o resultado físico por imagem pronta
+- [ ] T056 [US3] O caso `custo` do smoke `ocean` (SC-013, SC-015)
+- [ ] T057 Ponto de controle da fase E
+
+## Fase F — As águas rasas (US3, US5)
+
+- [ ] T058 [P] [US5] A referência em precisão dupla das águas rasas e as soluções conhecidas (Ritter, Stoker, lago em repouso) em `src/elements/water/reference/shallowWater.ts` e os testes
+- [ ] T059 [US5] O Resource `ShallowWater` (grades por nível em volta de cada vista: profundidade e fluxos pelo canal temporal) em `src/elements/water/ShallowWater.ts`
+- [ ] T060 [US5] O `ShallowWaterFlow` como solver do grupo de subpassos: advecção, altura em forma de fluxo a montante, limitadores, molhar e secar, em `src/elements/water/ShallowWaterFlow.ts`
+- [ ] T061 [US5] As grades em anéis: transferência entre níveis e o deslocamento com a vista sem perder massa
+- [ ] T062 [US5] A solução estacionária longe da vista (profundidade e velocidade pela vazão, pela declividade e pela seção) e a alimentação das grades por ela
+- [ ] T063 [US3] A fronteira do largo: o espectro como condição de borda das águas rasas, e a faixa de transição
+- [ ] T064 [US5] O rio largo e profundo: o perfil de velocidade na seção e na vertical reconstruído do fluxo
+- [ ] T065 [US5] Os lagos: nível pela bacia, ondas de vento pelo tamanho do lago, a saída alimentando o rio
+- [ ] T066 [US5] A superfície das águas rasas na malha (a mesma malha em anéis da água, altura = leito + h) e a junção sem degrau com o mar e entre águas (FR-024)
+- [ ] T067 [US5] A marca "molhado" no relevo (FR-023) e a margem molhada no material
+- [ ] T068 [US5] O smoke `src/__smokes__/shallowWater.ts`: casos `barragem`, `repouso` (SC-007), `rio` (SC-008), `costa`
+- [ ] T069 [US5] Medir as águas rasas de 512² e 1024² e gravar em `research.md` (M5)
+- [ ] T070 Ponto de controle da fase F
+
+## Fase G — A água de partículas acionada (US4)
+
+- [ ] T071 [US4] A âncora do domínio de partículas acompanhando a vista (P4), sem recriar a busca de vizinhos, em `src/elements/physics/ParticlePhysics.ts` e nos solvers; medir (M6)
+- [ ] T072 [US4] O Resource `WaterCoupling` (orçamento, raio, faixa de mistura, tempo de calma) em `src/elements/water/WaterCoupling.ts`
+- [ ] T073 [US4] Os pedidos de região: contato de corpo com a água ampla perto de uma vista, e os pontos de quebra (Jacobiano, condição das águas rasas, base de queda, corredeira); o orçamento e o evento `waterRegionDenied`
+- [ ] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
+- [ ] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
+- [ ] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
+- [ ] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
+- [ ] T078 [US4] As partículas secundárias com a água ampla como segunda fonte (quebra longe de região e dentro dela), em `src/elements/particles/DiffuseFlow.ts`
+- [ ] T079 [US4] O contato longe das vistas: a onda e a espuma na água ampla, sem região (FR-033)
+- [ ] T080 [US4] O smoke `src/__smokes__/waterCoupling.ts`: casos `parado` (SC-011), `pedra` (SC-012), `massa` (SC-010), `custo` (SC-014)
+- [ ] T081 Ponto de controle da fase G
+
+## Fase H — As cachoeiras (US6)
+
+- [ ] T082 [US6] A face de queda nas águas rasas: onde o leito cai mais que o limiar, o fluxo sai da grade e entra embaixo, com a vazão conservada
+- [ ] T083 [US6] Perto da vista: o fluxo da face vira partículas (o acoplador da fase G), com a névoa pelas secundárias
+- [ ] T084 [US6] Longe da vista: a lâmina da queda na malha da água com a cobertura de espuma pela vazão e pela altura
+- [ ] T085 [US6] O caso `queda` do smoke `waterCoupling`
+- [ ] T086 Ponto de controle da fase H
+
+## Fase I — Corpos na água e a consulta (US7)
+
+- [ ] T087 [US7] O `WaterBodyFlow`: empuxo, arrasto e sustentação por amostragem do casco contra a água ampla, somados em `RigidReaction`; corpos moles pelos pontos deles, em `src/elements/water/WaterBodyFlow.ts`
+- [ ] T088 [US7] A esteira: o volume varrido depositado na grade de águas rasas e a velocidade puxada para a do corpo
+- [ ] T089 [US7] O Resource `WaterQuery` (par de pools) e o kernel no `SpatialQueryFlow`, em `src/elements/water/WaterQuery.ts` e `src/elements/physics/queries/`
+- [ ] T090 [US7] O smoke `src/__smokes__/waterBodies.ts`: casos `empuxo` (SC-009), `esteira`, `consulta`
+- [ ] T091 Ponto de controle da fase I
+
+## Fase J — Bordas
+
+- [ ] T092 A câmera embaixo da água e na linha da água com a água ampla (FR-041): a pilha de meios inicial da vista pela altura da água no ponto dela
+- [ ] T093 Várias vistas: malha em anéis, águas rasas e região de partículas por vista, dentro do orçamento
+- [ ] T094 O rio que seca e enche; o lago que transborda; o nível do mar editado
+- [ ] T095 A lâmina de milímetros na praia sem ruído nem corrente espúria
+- [ ] T096 Valores fora da física recusados com evento; a água ampla sem estrutura de raios avisa (`waterUnavailable`)
+- [ ] T097 O voo rápido: a região de partículas acompanha sem buraco nem partícula órfã
+- [ ] T098 Ponto de controle da fase J
+
+## Fase K — Autoria e cenas (US8)
+
+- [ ] T099 [US8] As peças prontas e os valores padrão conferidos contra o contrato; exportações em `src/index.ts` e `clayflow/web`
+- [ ] T100 [US8] O guia `clay-engine-doc/docs/guides/terrain_and_water.md`
+- [ ] T101 [US8] As cenas `costa`, `lago-de-montanha`, `rio-e-cachoeira`, `objeto-na-agua` em `../claflow-web/src/scenes/aguas.ts` e no catálogo; conferir cada uma no aplicativo por um quadro e pela taxa de quadros
+- [ ] T102 [US8] Contar as linhas da cena `costa` (SC-016)
+- [ ] T103 Ponto de controle da fase K
+
+## Fase L — Fechamento
+
+- [ ] T104 As medidas de todos os SC em `specs/050-terreno-e-aguas/baseline.md`
+- [ ] T105 As regressões do `quickstart.md`, uma por vez (SC-017)
+- [ ] T106 `specs/PENDENCIAS.md` e `specs/ROADMAP.md` (a fila: 050 → 051 → 048)
+- [ ] T107 Os portões do workflow (lint, formatação, ciclos, código morto, tipos, cobertura, documentação, build) e a verificação do servidor
+- [ ] T108 Um pedido de integração no `clayflow` e um no `claflow-web`, com as tarefas abertas de cada spec incluída
+- [ ] T109 Ponto de controle final
+
+## Dependências
+
+A → B → C → F → G → H; D depende de A e B; E de D; F de C e D; I de F; J de D a I; K de B a I; L de todas.
+
+## Estratégia
+
+Entrega completa de todas as fases na ordem das dependências, sem escopo parcial. Cada fase fecha com o seu caso de
+smoke passando e os testes de unidade inteiros; a bateria de regressão roda uma vez, no fechamento.
