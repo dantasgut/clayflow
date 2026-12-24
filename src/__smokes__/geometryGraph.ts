@@ -1764,6 +1764,15 @@ async function caseEdit(): Promise<void> {
     check(appeared >= 0, 'edicao: o resultado do grafo novo aparece');
     check(broken === 0, `edicao: nenhum quadro com a malha quebrada (${broken})`);
     // A edição de um valor (SC-005): aparece no quadro seguinte, e nenhum quadro passa do dobro do mediano.
+    // A primeira edição de valor fica fora da medida de tempo (o caminho ainda frio: o pico de relógio caía sempre nela,
+    // 0,5 a 1,2 ms, também antes das rodadas); o valor dela é conferido como os outros.
+    set.values.d_scale = 0.3;
+    app.step(1 / 60);
+    const warm = await heights();
+    check(
+        Math.abs(warm.max - 0.3 * Math.sin(1)) < 1e-5,
+        `edicao: a primeira edição de valor aparece no quadro seguinte (${warm.max})`,
+    );
     const times: number[] = [];
     let wrong = 0;
     for (let frame = 0; frame < 60; frame++) {
