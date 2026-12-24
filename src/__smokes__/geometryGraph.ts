@@ -3684,8 +3684,113 @@ async function caseRings(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * O campo que acompanha a vista (spec 050, fase B): o centro do campo é a posição da câmera no espaço do dono
+ * (`nodes.view.position`). O nível 0 fica em volta da câmera, preso à grade dele; quando a câmera anda, a malha a
+ * acompanha no mesmo quadro; com a câmera parada, o grafo não roda.
+ */
+async function caseView(): Promise<void> {
+    log('caso vista');
+    const N = 16;
+    const LEVELS = 3;
+    const CELL = 0.25;
+    const graph = new NodeGraph({
+        nodes: {
+            eye: nodes.view.position,
+            c: nodes.set.cells.with({ resolution: [N + 1, N + 1], cell: CELL, levels: LEVELS }),
+            height: storeAttribute('height', 'f32', 'cell', 'cells'),
+            m: cellsMesh('height'),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['eye.value', 'c.center'],
+            ['c.cells', 'height.cells'],
+            ['height.cells', 'm.cells'],
+            ['m.mesh', 'out.mesh'],
+        ],
+    });
+    const app = await createApp(false, false, { eye: [3.3, 2, -1.2], target: [3.3, 0, -3] });
+    const set = new SetGraph({ graph });
+    check(set.views && set.late, 'vista: o grafo lê a vista (roda no estágio de depois da câmera)');
+    const plan = compileSetGraph(graph, (n) => set.valuesOf(n));
+    const mesh = plan.nodes.find((n) => n.id === 'm')!;
+    const geometry = new GraphGeometry({
+        vertexCapacity: mesh.outputs.get('mesh.vertices')!.capacity,
+        indexCapacity: mesh.outputs.get('mesh.triangles')!.capacity * 3,
+    });
+    // O dono fora da origem: o centro é a câmera no espaço dele.
+    const OWNER: [number, number, number] = [10, 0, 5];
+    const entity = app.world.insert(
+        set
+            .add(geometry)
+            .add(new StandardMaterial())
+            .add(new Transform({ position: [...OWNER, 1] })),
+    );
+    await settle(app, 300);
+    /** O centro do nível 0 (os (N + 1)² primeiros vértices), no espaço do dono. */
+    const centerOf = async (): Promise<[number, number]> => {
+        const series = app.resources.channelOf(geometry, 'vertices');
+        const v = await readBuffer(
+            app,
+            series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!,
+            'geometry_graph_view_vertices',
+        );
+        // O meio da caixa (não a média: na transição os vértices ímpares deslizam para o lado).
+        const count = (N + 1) * (N + 1);
+        const lo = [Infinity, Infinity];
+        const hi = [-Infinity, -Infinity];
+        for (let i = 0; i < count; i++) {
+            lo[0] = Math.min(lo[0]!, v[i * 8]!);
+            hi[0] = Math.max(hi[0]!, v[i * 8]!);
+            lo[1] = Math.min(lo[1]!, v[i * 8 + 2]!);
+            hi[1] = Math.max(hi[1]!, v[i * 8 + 2]!);
+        }
+        return [(lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2];
+    };
+    const snap = (v: number): number => Math.floor(v / (2 * CELL)) * (2 * CELL);
+    const expected = (eye: readonly number[]): [number, number] => [
+        snap(eye[0]! - OWNER[0]),
+        snap(eye[2]! - OWNER[2]),
+    ];
+    const near = (a: readonly number[], b: readonly number[]): boolean =>
+        Math.abs(a[0]! - b[0]!) < 1e-4 && Math.abs(a[1]! - b[1]!) < 1e-4;
+    const first = await centerOf();
+    const want = expected([3.3, 2, -1.2]);
+    log(
+        `  câmera em (3.3, -1.2), dono em (10, 5): centro do nível 0 (${first.map((x) => x.toFixed(3)).join(', ')}), esperado (${want.join(', ')})`,
+    );
+    check(
+        near(first, want),
+        'vista: o nível 0 fica em volta da câmera, no espaço do dono, preso à grade',
+    );
+    const flow = app.flows
+        .frameOrder()
+        .find((f) => f instanceof GraphFlow && f.isStale(entity) !== undefined) as GraphFlow;
+    check(
+        flow.type === 'GraphQueryFlow',
+        `vista: o grafo roda no estágio de depois da câmera (${flow.type})`,
+    );
+    for (let k = 0; k < 3; k++) app.step(1 / 60);
+    check(flow.isStale(entity) === false, 'vista: com a câmera parada o grafo não roda');
+    // A câmera anda 7,4 m em x e 2,1 m em z: no mesmo quadro a malha está no lugar novo.
+    const moved: [number, number, number] = [10.7, 2, 0.9];
+    eyeOf.data.position = [...moved, 1];
+    app.step(1 / 60);
+    const after = await centerOf();
+    const wantAfter = expected(moved);
+    log(
+        `  câmera movida para (10.7, 0.9): centro (${after.map((x) => x.toFixed(3)).join(', ')}), esperado (${wantAfter.join(', ')}), no mesmo quadro`,
+    );
+    check(
+        near(after, wantAfter),
+        'vista: a malha acompanha a câmera no mesmo quadro em que ela se move',
+    );
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     grade: caseCells,
+    vista: caseView,
     aneis: caseRings,
     atributo: caseAttribute,
     campo: caseField,
