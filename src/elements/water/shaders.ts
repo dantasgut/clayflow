@@ -60,7 +60,7 @@ export const oceanSpectrum = wgslModule({
  * montagem lê os campos e grava as ondas.
  */
 export const oceanKernel = wgslModule({
-    name: 'ocean',
+    name: 'ocean_kernel',
     source: oceanSource,
     requires: [
         WORKGROUP_SIZE.module,

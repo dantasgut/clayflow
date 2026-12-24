@@ -59,7 +59,7 @@ fn ocean_initial_at(c: u32, i: vec2i) -> vec2f {
     let band = ocean_band(c);
     if (len < band.x || len >= band.y || len < 0.5 * dk) { return vec2f(0.0); }
     // Dois números uniformes pela posição da onda, pela cascata e pela semente; daí dois normais (Box–Muller).
-    let seed = ocean_hash(bitcast<u32>(i.x) * 0x9e3779b1u ^ ocean_hash(bitcast<u32>(i.y) + 0x632be5abu) ^ (c * 0x85ebca6bu) ^ ocean.seed);
+    let seed = ocean_hash((bitcast<u32>(i.x) * 0x9e3779b1u) ^ ocean_hash(bitcast<u32>(i.y) + 0x632be5abu) ^ (c * 0x85ebca6bu) ^ ocean.seed);
     let u1 = (f32(ocean_hash(seed) >> 8u) + 1.0) / 16777217.0;
     let u2 = f32(ocean_hash(seed ^ 0xa511e9b3u) >> 8u) / 16777216.0;
     let r = sqrt(-2.0 * log(u1));

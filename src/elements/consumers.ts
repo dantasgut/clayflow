@@ -16,6 +16,7 @@ import { FroxelsSchema } from './media/schemas';
 import { CloudSchema } from './media/clouds/schemas';
 import { Refraction } from './lighting/refraction/Refraction';
 import { Camera } from './scene/Camera';
+import { Ocean } from './water/Ocean';
 import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
 import { EnergyMeter } from './physics/energy/EnergyMeter';
@@ -51,6 +52,9 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(HemisphereLightSchema, 'params', { name: 'HemisphereLight.params' }),
     // A estrutura de raios da cena (spec 033): o uniform com as faixas nos pools (os pools têm o resolver da C2).
     new SingletonResolver(RaySceneSchema, 'info', { name: 'RayScene.info' }),
+    // O mar por espectro (spec 050): os parâmetros e as ondas do quadro.
+    new SingletonResolver(Ocean.schema, 'params', { name: 'Ocean.params' }),
+    new SingletonResolver(Ocean.schema, 'waves', { name: 'Ocean.waves' }),
     // O céu físico (spec 033): parâmetros, tabelas e amostrador.
     ...(
         [
