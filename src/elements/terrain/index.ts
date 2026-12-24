@@ -1,3 +1,4 @@
+export { terrainMaterial, type TerrainMaterialOptions } from './material';
 export { TerrainCollider, terrainColliderOutput, type TerrainColliderOptions } from './collider';
 export {
     terrain,

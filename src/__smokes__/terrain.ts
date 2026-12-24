@@ -4,10 +4,14 @@
 //     mesmos índices; os tempos do grafo, da estrutura de raios e do desenho por quadro do voo.
 //   - colisao (SC-003): doze raios para baixo (perto da vista, na transição e nos níveis de fora, em encosta) acertam o
 //     terreno a menos de 1 cm da malha desenhada, e uma esfera solta fica com a superfície a um raio do centro.
+//   - raios (US1-5): com o sol baixo as montanhas fazem sombra (a imagem com a sombra tem muito mais pixels escuros no
+//     chão que a sem ela), a cor muda com a altura e a inclinação, e o terreno aparece no reflexo de uma esfera
+//     cromada (a metade de baixo dela mostra o chão, a de cima o céu).
 //   - semente (SC-002): a mesma semente dá a mesma malha, bit a bit, em duas execuções e com o dono a 10⁶ m da origem
 //     (a câmera na mesma posição relativa); outra semente dá outra.
 import {
     Application,
+    BoxGeometry,
     Camera,
     createScene,
     DirectionalLight,
@@ -15,15 +19,20 @@ import {
     RayQuery,
     RayScene,
     RigidBody,
+    SphereGeometry,
+    Materials,
     StandardMaterial,
     terrain,
+    terrainMaterial,
     terrainShape,
     Transform,
     type GpuFrameTimedPayload,
     type RayQueryHit,
     type TerrainOptions,
 } from 'clayflow/web';
-import { nextGpuFrame, readBuffer, settle } from './support/extensionScenes';
+import { capture, nextGpuFrame, readBuffer, settle } from './support/extensionScenes';
+import { writeFixture } from './support/fixtures';
+import { toPng } from './support/images';
 
 function log(msg: string): void {
     console.log(`[terrain] ${msg}`);
@@ -48,7 +57,14 @@ async function scene(
     options: TerrainOptions,
     eye: readonly [number, number, number],
     owner: readonly [number, number, number] = [0, 0, 0],
-    extra: { profiling?: boolean; rays?: boolean } = {},
+    extra: {
+        profiling?: boolean;
+        rays?: boolean;
+        sun?: readonly [number, number, number];
+        shadow?: boolean;
+        look?: readonly [number, number, number];
+        populate?: (app: Application) => void;
+    } = {},
 ): Promise<Scene> {
     const canvas = document.createElement('canvas');
     canvas.width = 640;
@@ -67,19 +83,29 @@ async function scene(
     const at: [number, number, number] = [eye[0] + owner[0], eye[1] + owner[1], eye[2] + owner[2]];
     const eyeOf = new Transform({
         position: [...at, 1],
-        rotation: Transform.lookRotation(at, [at[0] + 10, at[1] - 3, at[2] + 4], [0, 1, 0]),
+        rotation: Transform.lookRotation(
+            at,
+            extra.look === undefined
+                ? [at[0] + 10, at[1] - 3, at[2] + 4]
+                : [extra.look[0] + owner[0], extra.look[1] + owner[1], extra.look[2] + owner[2]],
+            [0, 1, 0],
+        ),
     });
     app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.1, far: 40_000 }).add(eyeOf));
     app.world.insert(
-        new DirectionalLight({ direction: [-0.4, -0.7, -0.3, 0], intensity: 3, castShadow: true }),
+        new DirectionalLight({
+            direction: [...(extra.sun ?? [-0.4, -0.7, -0.3]), 0],
+            intensity: 3,
+            castShadow: extra.shadow !== false,
+        }),
     );
     if (extra.rays === true) app.world.insert(new RayScene());
     const head = terrain(options);
-    app.world.insert(
-        head
-            .add(new StandardMaterial({ roughness: 0.9 }))
-            .add(new Transform({ position: [...owner, 1] })),
-    );
+    const ground = new StandardMaterial({ roughness: 0.9 });
+    if (new URLSearchParams(location.search).get('nocast') === '1') ground.castsShadow = false;
+    if (new URLSearchParams(location.search).get('nomat') !== '1') head.add(terrainMaterial());
+    app.world.insert(head.add(ground).add(new Transform({ position: [...owner, 1] })));
+    extra.populate?.(app);
     const geometry = app.world
         .resourcesOf(app.world.entityIdOfResource(head)!)
         .find((r) => r instanceof GraphGeometry)!;
@@ -408,7 +434,156 @@ async function caseCollision(): Promise<void> {
     s.app.dispose();
 }
 
+async function caseRays(): Promise<void> {
+    log('caso raios');
+    const options: TerrainOptions = {
+        seed: 3,
+        cells: 128,
+        extent: 6000,
+        layers: [
+            { amplitude: 260, wavelength: 700 },
+            { amplitude: 1.5, wavelength: 25 },
+        ],
+    };
+    const eye: [number, number, number] = [0, 330, 0];
+    const look: [number, number, number] = [300, 180, 150];
+    const BALL: [number, number, number] = [9, 324.5, 4.5];
+    // O sol a 12° do horizonte, de frente para a câmera (as encostas voltadas para ela ficam na sombra).
+    const sun: [number, number, number] = [-0.85, -0.2, -0.45];
+    const shot = async (shadow: boolean, ball: boolean): Promise<ImageData> => {
+        const s = await scene(options, eye, [0, 0, 0], {
+            rays: true,
+            sun,
+            shadow,
+            look,
+            populate: (app) => {
+                if (ball)
+                    app.world.insert(
+                        new SphereGeometry({ radius: 1.6 })
+                            .add(
+                                new StandardMaterial({
+                                    albedo: [1, 1, 1, 1],
+                                    roughness: 0.02,
+                                    metallic: 1,
+                                }),
+                            )
+                            .add(Materials.chrome())
+                            .add(new Transform({ position: [...BALL, 1] })),
+                    );
+            },
+        });
+        for (let k = 0; k < 40; k++) {
+            s.app.step(1 / 60);
+            if (k % 10 === 9) await nextGpuFrame(s.app);
+        }
+        // A captura no mesmo turno do quadro (a tela é limpa depois de apresentada).
+        s.app.step(1 / 60);
+        const image = capture(s.app.canvas);
+        if (new URLSearchParams(location.search).get('shot') === '1')
+            await writeFixture(
+                `zz-terrain-${shadow ? 'sombra' : 'luz'}${ball ? '-esfera' : ''}.png`,
+                await toPng(image),
+            );
+        s.app.dispose();
+        return image;
+    };
+    const lum = (d: Uint8ClampedArray, i: number): number =>
+        0.2126 * d[i]! + 0.7152 * d[i + 1]! + 0.0722 * d[i + 2]!;
+    if (new URLSearchParams(location.search).get('exp') === '1') {
+        // EXPERIMENTO (descartável): relevo miúdo visto de perto com o sol baixo — o terreno faz sombra nele mesmo?
+        const s = await scene(
+            { seed: 3, cells: 128, extent: 6000, layers: [{ amplitude: 6, wavelength: 40 }] },
+            [0, 14, 0],
+            [0, 0, 0],
+            {
+                rays: true,
+                sun: [0.5, -0.7, 0.3],
+                look: [40, 0, 20],
+                populate: (app) => {
+                    app.world.insert(
+                        new BoxGeometry({ size: [4, 12, 4] })
+                            .add(new StandardMaterial({ albedo: [0.2, 0.2, 0.9, 1] }))
+                            .add(new Transform({ position: [22, 6, 11, 1] })),
+                    );
+                },
+            },
+        );
+        for (let k = 0; k < 120; k++) {
+            s.app.step(1 / 60);
+            if (k % 10 === 9) await nextGpuFrame(s.app);
+        }
+        s.app.step(1 / 60);
+        await writeFixture('zz-terrain-exp.png', await toPng(capture(s.app.canvas)));
+        s.app.dispose();
+        return;
+    }
+    const lit = await shot(false, false);
+    const shaded = await shot(true, false);
+    // A metade de baixo da imagem é chão.
+    let [darker, ground, green, grey] = [0, 0, 0, 0];
+    for (let y = Math.floor(lit.height * 0.55); y < lit.height; y++)
+        for (let x = 0; x < lit.width; x++) {
+            const i = (y * lit.width + x) * 4;
+            ground++;
+            // Na sombra: bem mais escuro que o mesmo pixel sem a sombra.
+            if (lum(shaded.data, i) < 0.75 * lum(lit.data, i)) darker++;
+            const [r, g, b] = [lit.data[i]!, lit.data[i + 1]!, lit.data[i + 2]!];
+            if (g > r + 6 && g > b + 6) green++;
+            if (Math.max(r, g, b) - Math.min(r, g, b) < 14 && r > 40) grey++;
+        }
+    log(
+        `  chão: ${ground} pixels; ${darker} na sombra (mais de 25 % mais escuros que sem ela); verdes ${green}, cinzentos ${grey}`,
+    );
+    check(
+        darker > 0.05 * ground && darker < 0.9 * ground,
+        `raios: as montanhas fazem sombra sobre os vales (${darker} de ${ground} pixels do chão)`,
+    );
+    check(
+        green > 0.02 * ground && grey > 0.005 * ground,
+        'raios: a cor muda com a altura e a inclinação',
+    );
+    // A esfera cromada: onde a imagem muda com ela, a metade de cima reflete o céu e a de baixo o chão.
+    const mirrored = await shot(true, true);
+    let [top, bottom, topBlue, bottomEarth] = [0, 0, 0, 0];
+    let [ys, ye] = [Infinity, -Infinity];
+    const changed = (i: number): boolean =>
+        Math.abs(mirrored.data[i]! - shaded.data[i]!)
+            + Math.abs(mirrored.data[i + 1]! - shaded.data[i + 1]!)
+            + Math.abs(mirrored.data[i + 2]! - shaded.data[i + 2]!)
+        > 24;
+    for (let y = 0; y < lit.height; y++)
+        for (let x = 0; x < lit.width; x++)
+            if (changed((y * lit.width + x) * 4)) {
+                ys = Math.min(ys, y);
+                ye = Math.max(ye, y);
+            }
+    const mid = (ys + ye) / 2;
+    for (let y = ys; y <= ye; y++)
+        for (let x = 0; x < lit.width; x++) {
+            const i = (y * lit.width + x) * 4;
+            if (!changed(i)) continue;
+            const [r, , b] = [mirrored.data[i]!, mirrored.data[i + 1]!, mirrored.data[i + 2]!];
+            if (y < mid - (ye - ys) * 0.15) {
+                top++;
+                if (b > r + 10) topBlue++;
+            } else if (y > mid + (ye - ys) * 0.15) {
+                bottom++;
+                if (b <= r + 10) bottomEarth++;
+            }
+        }
+    log(
+        `  esfera cromada: linhas ${ys} a ${ye}; em cima ${topBlue}/${top} pixels de céu, embaixo ${bottomEarth}/${bottom} de chão`,
+    );
+    check(top > 50 && bottom > 50, `raios: a esfera aparece (${top} e ${bottom} pixels)`);
+    check(
+        bottomEarth > 0.7 * bottom,
+        'raios: o terreno aparece no reflexo (a metade de baixo da esfera mostra o chão)',
+    );
+    check(topBlue > 0.5 * top, 'raios: a metade de cima da esfera reflete o céu');
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    raios: caseRays,
     colisao: caseCollision,
     aneis: caseRings,
     semente: caseSeed,
