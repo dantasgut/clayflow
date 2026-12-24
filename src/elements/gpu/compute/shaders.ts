@@ -3,6 +3,8 @@ import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { SCAN_GROUP } from '../shaders/constants';
+import { FieldType } from '../../../scene/descriptors/FieldType';
+import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import scanLocalSource from './wgsl/scan_local.wgsl?raw';
 import scanTopSource from './wgsl/scan_top.wgsl?raw';
 import scanCombineSource from './wgsl/scan_combine.wgsl?raw';
@@ -14,6 +16,7 @@ import radixScatterSource from './wgsl/radix_scatter.wgsl?raw';
 import compactAtomicSource from './wgsl/compact_atomic.wgsl?raw';
 import compactFlagsSource from './wgsl/compact_flags.wgsl?raw';
 import compactScatterSource from './wgsl/compact_scatter.wgsl?raw';
+import fftSource from './wgsl/fft.wgsl?raw';
 import reduceSource from './wgsl/reduce.wgsl?raw';
 import graphColorSource from './wgsl/graph_color.wgsl?raw';
 import gcInitSource from './wgsl/gc_init.wgsl?raw';
@@ -655,4 +658,42 @@ export const countToArgs = wgslModule({
     source: countToArgsSource,
     requires: [countToArgsResources.params, countToArgsResources.counts],
     structs: [CountToArgsParamsSchema, SetCountSchema],
+});
+
+/** Parâmetros da transformada de Fourier: o lado N, log₂ N e quantos campos. */
+export const FftParamsSchema = new StructSchema(
+    'FftParams',
+    {
+        size: FieldType.u32,
+        bits: FieldType.u32,
+        fields: FieldType.u32,
+        _pad: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Recursos da transformada de Fourier: os parâmetros e os campos complexos (campo, linha, coluna). */
+export const fftResources = Object.freeze({
+    params: wgslResource({
+        name: 'fft_params',
+        binding: { uniform: true },
+        type: { schema: FftParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    data: wgslResource({
+        name: 'fft_data',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec2f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+/** A transformada rápida de Fourier inversa em duas dimensões (spec 050): `fft_rows_main` e `fft_columns_main`. */
+export const fftKernel = wgslModule({
+    name: 'fft',
+    source: fftSource,
+    requires: [SCAN_GROUP.module, fftResources.params, fftResources.data],
+    structs: [FftParamsSchema],
 });
