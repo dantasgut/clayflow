@@ -175,3 +175,39 @@ quando a vista anda duas células dele (os outros são pulados). Nenhuma aresta 
 O colisor de malha de grafo que existe (`MeshCollider.fromGraph`) não serve a esta malha: guarda 40 palavras por
 triângulo (178 MB para 1,1 milhão) e refaz a árvore a cada gravação do grafo. O colisor do terreno lê as alturas dos
 níveis (um modo a mais do colisor de superfície, com os dados gravados pelo grafo na faixa dele no pool).
+
+**M4 e a óptica do mar** (2026-12-26, smoke `ocean`, caso `superficie`; 1280 × 720, perfil alto, o mar em ~60 % da tela,
+sem fundo; relógio por quadro, com a medição de passes ligada).
+
+| Cena                                         | Relógio | Vão da GPU |
+| -------------------------------------------- | ------- | ---------- |
+| O mar com o material `seaWater()`            | 506 ms  | 488 ms     |
+| Sem as cáusticas                             | 496 ms  | 478 ms     |
+| Sem o espalhamento do meio                   | 181 ms  | 163 ms     |
+| Sem as cáusticas e sem o espalhamento        | 167 ms  | 155 ms     |
+| Idem, com um fundo opaco a 30 m              | 169 ms  | 155 ms     |
+| Sem a refração traçada (a água sem a óptica) | 25,5 ms | 13,4 ms    |
+| Perfil baixo (tudo ligado)                   | 298 ms  | 281 ms     |
+
+O que se conclui:
+
+- O que é novo desta spec é barato: as ondas (4 cascatas, a transformada), o grafo da malha do mar (278 mil triângulos
+  refeitos a cada quadro), a estrutura de raios e o desenho cabem em 13 ms de GPU.
+- **A óptica traçada da água ampla custa 30 quadros de 60 Hz.** Dois terços são o espalhamento do meio (320 ms: os
+  pontos de espalhamento ao longo do caminho na água, cada um com o raio de sombra até o sol através da superfície); o
+  resto (140 ms) é o traçado do reflexo e da refração de cada pixel contra a própria malha do mar — raios rasantes sobre
+  uma malha de ondas é o pior caso da hierarquia de volumes.
+- A M1 (lâmina plana, 37 a 58 ms) subestimava: com a normal das ondas os raios refletidos e refratados saem em todas as
+  direções.
+- **Fase E, o que fazer** (a mesma física, calculada de outro jeito onde a integral tem forma fechada — não imagem
+  pronta): (1) o espalhamento de um meio homogêneo iluminado pelo sol e pelo céu por baixo de uma interface tem solução
+  fechada por raio (o caminho na água é um segmento; a luz que chega a cada ponto dele atravessa a superfície uma vez)
+  — no lugar dos pontos sorteados com raio de sombra; (2) o raio refletido e o refratado de um pixel de água ampla não
+  precisam cruzar a própria água de novo: contra o resto da cena (o terreno, os corpos) a hierarquia os descarta cedo;
+  (3) o raio refratado só vai até onde a água ainda transmite (o comprimento de extinção), e as cáusticas só onde o
+  fundo está a menos disso.
+
+**SC-006 (repetição), primeira medida**: de 2 km de altura olhando para baixo a imagem sai quase uniforme (desvio padrão
+da luminância 0,8 em 255) com uma grade fraca de período ~275 m (autocorrelação 0,55). Duas causas a tratar: a malha em
+anéis só acompanha a vista em x e z (de 2 km de altura o nível de 25 cm fica sob a câmera: o detalhe tem de subir de
+nível com a altura), e a grade (a investigar depois da fase E, que muda a imagem).
