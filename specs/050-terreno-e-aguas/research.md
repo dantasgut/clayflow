@@ -177,35 +177,34 @@ triângulo (178 MB para 1,1 milhão) e refaz a árvore a cada gravação do graf
 níveis (um modo a mais do colisor de superfície, com os dados gravados pelo grafo na faixa dele no pool).
 
 **M4 e a óptica do mar** (2026-12-26, smoke `ocean`, caso `superficie`; 1280 × 720, perfil alto, o mar em ~60 % da tela,
-sem fundo; relógio por quadro, com a medição de passes ligada).
+sem fundo; vão da GPU por quadro).
 
-| Cena                                         | Relógio | Vão da GPU |
-| -------------------------------------------- | ------- | ---------- |
-| O mar com o material `seaWater()`            | 506 ms  | 488 ms     |
-| Sem as cáusticas                             | 496 ms  | 478 ms     |
-| Sem o espalhamento do meio                   | 181 ms  | 163 ms     |
-| Sem as cáusticas e sem o espalhamento        | 167 ms  | 155 ms     |
-| Idem, com um fundo opaco a 30 m              | 169 ms  | 155 ms     |
-| Sem a refração traçada (a água sem a óptica) | 25,5 ms | 13,4 ms    |
-| Perfil baixo (tudo ligado)                   | 298 ms  | 281 ms     |
+A primeira medida deu 488 ms por quadro, e eu concluí errado que era o custo da óptica (o espalhamento do meio e os
+raios rasantes sobre as ondas). A medida seguinte desmentiu: com o mar quase liso (vento de 0,3 m/s) o quadro ficava
+**mais lento** (655 ms), e o tempo estava todo no passe do traçado. A causa era a estrutura de raios:
 
-O que se conclui:
+- A hierarquia ordenava as primitivas por um código de 10 bits por eixo na caixa da malha. Numa caixa de 30 km por 2 m,
+  a célula desse código tem 29 m de lado: os três níveis de perto da câmera (40 mil triângulos de 0,25 a 1 m) caíam nas
+  mesmas quatro células, e dentro delas a árvore era separada pela ordem dos índices — tiras de linhas da grade, que
+  todo raio de perto cruzava às centenas.
+- **Correção** (`ray_morton_fit`, e `mortonFit` na referência): os 30 bits vão para o eixo em que a célula ainda é
+  maior. Num cubo é o mesmo código de antes; na caixa achatada do mar ou do terreno os bits vão para os dois eixos
+  largos (células de 0,9 m em 30 km).
+- No caminho apareceu outro defeito: o raio paralelo a um eixo que passa exatamente na face de uma caixa (um raio
+  vertical sobre um vértice de uma malha em grade) dava 0 × ∞ no teste da caixa e a perdia. O inverso da direção agora é
+  finito (`ray_inverse`); no caso `raios` do `terrain`, 81 de 81 raios acertam (antes 79 a 81, conforme a ordem).
 
-- O que é novo desta spec é barato: as ondas (4 cascatas, a transformada), o grafo da malha do mar (278 mil triângulos
-  refeitos a cada quadro), a estrutura de raios e o desenho cabem em 13 ms de GPU.
-- **A óptica traçada da água ampla custa 30 quadros de 60 Hz.** Dois terços são o espalhamento do meio (320 ms: os
-  pontos de espalhamento ao longo do caminho na água, cada um com o raio de sombra até o sol através da superfície); o
-  resto (140 ms) é o traçado do reflexo e da refração de cada pixel contra a própria malha do mar — raios rasantes sobre
-  uma malha de ondas é o pior caso da hierarquia de volumes.
-- A M1 (lâmina plana, 37 a 58 ms) subestimava: com a normal das ondas os raios refletidos e refratados saem em todas as
-  direções.
-- **Fase E, o que fazer** (a mesma física, calculada de outro jeito onde a integral tem forma fechada — não imagem
-  pronta): (1) o espalhamento de um meio homogêneo iluminado pelo sol e pelo céu por baixo de uma interface tem solução
-  fechada por raio (o caminho na água é um segmento; a luz que chega a cada ponto dele atravessa a superfície uma vez)
-  — no lugar dos pontos sorteados com raio de sombra; (2) o raio refletido e o refratado de um pixel de água ampla não
-  precisam cruzar a própria água de novo: contra o resto da cena (o terreno, os corpos) a hierarquia os descarta cedo;
-  (3) o raio refratado só vai até onde a água ainda transmite (o comprimento de extinção), e as cáusticas só onde o
-  fundo está a menos disso.
+| Cena (depois da correção)                      | Vão da GPU | O traçado |
+| ---------------------------------------------- | ---------- | --------- |
+| O mar com o material `seaWater()`, perfil alto | 24,3 ms    | 17,2 ms   |
+| Sem as cáusticas                               | 23,1 ms    | 17,3 ms   |
+| Sem o espalhamento do meio                     | 17,3 ms    | 10,2 ms   |
+| Perfil baixo (tudo ligado)                     | 16,6 ms    | 10,1 ms   |
+| Sem a refração traçada (a água sem a óptica)   | 6,5 ms     | 0,6 ms    |
+
+O que fica para a fase E: o traçado da água ampla custa 17 ms no perfil alto, dos quais 7 ms são o espalhamento do meio
+(quatro pontos por trecho, dois raios por ponto) e 10 ms o reflexo e a refração de cada pixel. O quadro de 60 Hz tem
+16,7 ms para tudo: a medida que decide é a da costa inteira (terreno, mar e céu), no caso `custo`.
 
 **SC-006 (repetição), primeira medida**: de 2 km de altura olhando para baixo a imagem sai quase uniforme (desvio padrão
 da luminância 0,8 em 255) com uma grade fraca de período ~275 m (autocorrelação 0,55). Duas causas a tratar: a malha em
