@@ -51,6 +51,13 @@ describe('os grupos de subpassos (spec 045, T051b)', () => {
         expect(plan.get(b)).toEqual([b, c]);
     });
 
+    it('só acopladores, sem solver, não formam grupo: cada um grava pelo dispatch (spec 049)', () => {
+        // A estrutura de raios e a composição da rodada numa cena sem o estágio de consulta dos grafos.
+        const ray = stage('RaySceneFlow', 'coupler', 'geometryRounds');
+        const round = stage('TransformRoundFlow', 'coupler', 'geometryRounds');
+        expect(planSubstepGroups([ray, round], () => false).size).toBe(0);
+    });
+
     it('as rodadas são as do solver com mais subpassos, com teto', () => {
         expect(substepSlots([8, 2])).toBe(8);
         expect(substepSlots([])).toBe(0);

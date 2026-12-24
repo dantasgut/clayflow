@@ -645,6 +645,14 @@ function buildLevels(
     return { levels, parents };
 }
 
+/** Alguma faixa de instâncias teve a intenção anunciada como gravada neste quadro? */
+function rangesProduced(bound: BoundFlow<TransformSlots>, resources: ResourceDirectory): boolean {
+    for (const entry of bound.slots.ranges.entries)
+        for (const r of entry.resources)
+            if (r instanceof InstanceRange && resources.isProduced(r, 'transform')) return true;
+    return false;
+}
+
 /**
  * A composição das matrizes de mundo entre as rodadas da geometria (spec 049, FR-023): os grafos que consultam a cena
  * gravam a intenção das cópias deles depois da composição do quadro; esta instância a compõe de novo — a mesma
@@ -659,8 +667,11 @@ export class TransformRoundFlow extends TransformFlow implements SubstepCoupler 
     private round = 0;
     private frameOf: Frame | undefined;
 
+    private readonly directory: ResourceDirectory;
+
     constructor(ctx: FlowContext) {
         super(ctx, true);
+        this.directory = ctx.resources;
     }
 
     recordCoupling(frame: Frame, bound: BoundFlow, slots: number): void {
@@ -670,6 +681,11 @@ export class TransformRoundFlow extends TransformFlow implements SubstepCoupler 
         }
         const round = this.round++;
         // As rodadas ímpares vêm depois de um nível de grafos de consulta: a intenção das cópias deles acabou de ser gravada.
-        if (slots > 1 && round % 2 === 1) super.dispatch(frame, bound as BoundFlow<TransformSlots>);
+        if (slots > 1 && round % 2 === 1) this.dispatch(frame, bound as BoundFlow<TransformSlots>);
+    }
+
+    /** Compõe só quando o estágio de consulta gravou a intenção de alguma cópia neste quadro. */
+    override dispatch(frame: Frame, bound: BoundFlow<TransformSlots>): void {
+        if (rangesProduced(bound, this.directory)) super.dispatch(frame, bound);
     }
 }

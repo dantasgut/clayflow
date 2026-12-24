@@ -186,6 +186,27 @@ function isCompiled(r: Running): boolean {
     return r.tracked.every((t) => t.ready());
 }
 
+/** As faixas de instâncias das peças: gravadas neste quadro se algum grafo do estágio roda (spec 049). */
+function announceRanges(
+    running: ReadonlyMap<EntityId, Running>,
+    ranges: NonNullable<GraphFlowOptions['ranges']>,
+    c: Ctx,
+): void {
+    let any = false;
+    for (const r of running.values()) any ||= r.stale && isCompiled(r);
+    const slots = c.bound.slots as unknown as Record<
+        string,
+        { readonly entries: readonly { readonly resources: readonly Resource[] }[] } | undefined
+    >;
+    ranges.forEach((x, k) => {
+        for (const entry of slots[`range${k}`]?.entries ?? []) {
+            const resource = entry.resources.find((r) => r instanceof x.type);
+            if (resource?.getDescriptors().some((d) => d.id === x.descId) === true)
+                c.produced(resource, x.descId, any);
+        }
+    });
+}
+
 /** Os grafos cujo dono ou consultado teve a transformação escrita pela CPU rodam de novo (spec 049). */
 function markMoved(
     running: ReadonlyMap<EntityId, Running>,
@@ -245,6 +266,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private blocked = new Set<EntityId>();
     private cycleKey = '';
     private readonly reference: GraphFlowOptions['reference'];
+    /** O estágio escreve depois do dono dos dados (o de consulta). */
+    private readonly late: boolean;
     private hasCamera = true;
     /** Os grafos já avisados de que a cena não tem a estrutura de raios. */
     private readonly warnedScene = new Set<EntityId>();
@@ -275,6 +298,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             ),
         ];
         this.reference = options.reference;
+        this.late = options.writesAfter !== undefined;
         // O estágio dos grafos que consultam a cena ouve também a transformação das entidades (o consultado que anda).
         this.listens =
             options.query === undefined || options.writesAfter === undefined
@@ -404,6 +428,9 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                             )
                                 c.produced(r.target, 'vertices', r.stale && isCompiled(r));
                         }
+                        // O estágio de consulta anuncia a intenção das cópias que os grafos dele gravam neste quadro: a rodada
+                        // da composição só roda com ela (spec 049).
+                        if (this.late) announceRanges(this.running, this.rangeOptions, c);
                     },
                 },
                 frameRecorded: {
