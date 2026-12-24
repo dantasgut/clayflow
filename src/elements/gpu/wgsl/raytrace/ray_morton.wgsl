@@ -22,5 +22,5 @@ fn ray_morton_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_work
     let scene_hi = vec3f(ray_unorder_f32(ray_bounds[base + 4u]), ray_unorder_f32(ray_bounds[base + 5u]),
         ray_unorder_f32(ray_bounds[base + 6u]));
     let extent = max(scene_hi - scene_lo, vec3f(1e-30));
-    ray_keys[i] = ray_morton(((lo + hi) * 0.5 - scene_lo) / extent) >> build.keyShift;
+    ray_keys[i] = ray_morton_fit(((lo + hi) * 0.5 - scene_lo) / extent, extent) >> build.keyShift;
 }

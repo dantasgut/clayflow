@@ -57,7 +57,7 @@ struct RayBlasHit {
 /** Acerto mais próximo na hierarquia de baixo `blas` (espaço de objeto); `first` para no primeiro acerto. */
 fn ray_blas_hit(blas: vec4u, leaf_size: u32, o: vec3f, d: vec3f, t_max: f32, first: bool) -> RayBlasHit {
     var best = RayBlasHit(t_max, vec2f(0.0), NONE);
-    let inv = 1.0 / d;
+    let inv = ray_inverse(d);
     var stack: array<u32, RAY_STACK>;
     var sp = 0u;
     stack[0] = 0u;
@@ -120,7 +120,7 @@ fn ray_scene_trace(origin: vec3f, dir: vec3f, t_max: f32, first: bool, exclude: 
     if (count == 0u) { return hit; }
     var best = t_max;
     var best_uv = vec2f(0.0);
-    let inv = 1.0 / dir;
+    let inv = ray_inverse(dir);
     var stack: array<u32, RAY_STACK>;
     stack[0] = ray_scene_info.tlasRoot;
     var sp = 1u;

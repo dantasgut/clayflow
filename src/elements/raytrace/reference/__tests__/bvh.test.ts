@@ -5,6 +5,7 @@ import {
     expandBits,
     LEAF_BIT,
     morton3,
+    mortonFit,
     rayBox,
     rayTriangle,
     raySphere,
@@ -61,6 +62,25 @@ describe('referência da estrutura de raios (spec 033, R1)', () => {
         // x é o bit mais alto de cada trio.
         expect(morton3(1 / 1024, 0, 0)).toBe(0b100);
         expect(morton3(0, 0, 1 / 1024)).toBe(0b1);
+    });
+
+    it('código pelos lados da caixa: num cubo é o de Morton; na caixa achatada os bits vão para os eixos largos', () => {
+        for (const p of [
+            [0.1, 0.7, 0.3],
+            [0.99, 0.01, 0.5],
+            [0.333, 0.666, 0.999],
+        ] as const)
+            expect(mortonFit([...p], [8, 8, 8])).toBe(morton3(p[0], p[1], p[2]));
+        // 30 km × 2 m × 30 km: dois pontos a 1 m um do outro em x têm códigos diferentes (com 10 bits por eixo, o mesmo).
+        const [a, b] = [0.5, 0.5 + 1 / 30_000];
+        expect(morton3(a, 0.5, 0.5)).toBe(morton3(b, 0.5, 0.5));
+        expect(mortonFit([a, 0.5, 0.5], [30_000, 2, 30_000])).not.toBe(
+            mortonFit([b, 0.5, 0.5], [30_000, 2, 30_000]),
+        );
+        // A ordem em cada eixo se mantém.
+        expect(mortonFit([0.2, 0, 0], [30_000, 2, 30_000])).toBeLessThan(
+            mortonFit([0.7, 0, 0], [30_000, 2, 30_000]),
+        );
     });
 
     it('LBVH: toda folha alcançada uma vez a partir da raiz, pais coerentes', () => {

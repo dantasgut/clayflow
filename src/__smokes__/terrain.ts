@@ -545,8 +545,7 @@ async function caseRays(): Promise<void> {
                 })
                     .add(probe)
                     .add(new StandardMaterial())
-                    // Fora das arestas da malha do terreno (um raio exatamente numa aresta pode não acertar nenhum dos
-                    // dois triângulos dela).
+                    // Múltiplos da célula de perto: vários raios caem exatamente em vértices da malha do terreno.
                     .add(new Transform({ position: [...PROBE, 1] })),
             );
         },
@@ -571,8 +570,8 @@ async function caseRays(): Promise<void> {
         log(
             `  ${label}: ${hits} de ${SIDE * SIDE} raios acertam o terreno; maior diferença para a malha ${worst.toExponential(2)} m`,
         );
-        // Um raio que cai exatamente numa aresta pode não acertar nenhum dos dois triângulos dela.
-        check(hits >= SIDE * SIDE - 2, `raios (${label}): os raios acertam o terreno (${hits})`);
+        // Os raios são verticais e vários caem exatamente em vértices da malha: nenhum pode passar.
+        check(hits === SIDE * SIDE, `raios (${label}): os raios acertam o terreno (${hits})`);
         check(
             worst < 0.02,
             `raios (${label}): o acerto é a malha desenhada (${worst.toExponential(2)} m)`,

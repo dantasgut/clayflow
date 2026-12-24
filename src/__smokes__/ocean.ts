@@ -292,7 +292,11 @@ async function seaScene(
     app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.1, far: 60_000 }).add(eyeOf));
     app.world.insert(new DirectionalLight({ direction: [-0.5, -0.45, -0.3, 0], intensity: 3 }));
     app.world.insert(new RayScene());
-    const sea = ocean(options);
+    const sea = ocean(
+        new URLSearchParams(location.search).get('v')?.includes('flat') === true
+            ? { ...options, wind: 0.3 }
+            : options,
+    );
     // EXPERIMENTO (descartável): variantes para medir de onde vem o custo do quadro.
     const variant = new URLSearchParams(location.search).get('v');
     const renderer = app.defaults.renderer as unknown as {
@@ -421,6 +425,18 @@ async function caseSurface(): Promise<void> {
             count++;
         }
     const last = timings.slice(-40);
+    // EXPERIMENTO: os passes mais caros.
+    const sums = new Map<string, number>();
+    for (const t of last)
+        for (const [k, ms] of Object.entries(t.passesMs))
+            sums.set(k, (sums.get(k) ?? 0) + ms / last.length);
+    log(
+        `  passes: ${[...sums]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 9)
+            .map(([k, ms]) => `${k} ${ms.toFixed(1)}`)
+            .join('; ')}`,
+    );
     const mean = (f: (t: GpuFrameTimedPayload) => number): number =>
         last.reduce((a, t) => a + f(t), 0) / Math.max(1, last.length);
     log(

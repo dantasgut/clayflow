@@ -1,5 +1,5 @@
 // Referência em CPU da estrutura de raios (spec 033, R1): a mesma aritmética dos módulos WGSL `ray_morton`, `ray_lbvh`,
-// `ray_refit` e `ray_scene` — códigos de Morton de 30 bits, hierarquia LBVH de Karras (2012) por prefixos comuns,
+// `ray_refit` e `ray_scene` — códigos de 30 bits pelos lados da caixa (`mortonFit`), hierarquia LBVH de Karras (2012) por prefixos comuns,
 // caixas de baixo para cima, travessia de dois níveis com pilha curta e as interseções raio–caixa (lâminas),
 // raio–triângulo (Möller–Trumbore) e raio–esfera. Só para os testes e os smokes compararem com a GPU.
 
@@ -68,6 +68,28 @@ export function morton3(x: number, y: number, z: number): number {
     return ((expandBits(q(x)) << 2) | (expandBits(q(y)) << 1) | expandBits(q(z))) >>> 0;
 }
 
+/**
+ * Código de 30 bits de um ponto normalizado em [0, 1]³ numa caixa de lados `extent` (como `ray_morton_fit`): cada bit
+ * divide ao meio o eixo em que a célula ainda é maior. Num cubo é o `morton3`; numa caixa achatada (um terreno de
+ * quilômetros com metros de altura) os bits vão para os eixos largos.
+ */
+export function mortonFit(p: Vec3, extent: Vec3): number {
+    const q = p.map((c) => Math.min(Math.max(c, 0), 0.99999994));
+    const size = [...extent];
+    let code = 0;
+    for (let b = 0; b < 30; b++) {
+        let axis = 0;
+        if (size[1]! > size[axis]!) axis = 1;
+        if (size[2]! > size[axis]!) axis = 2;
+        const twice = q[axis]! * 2;
+        const bit = Math.floor(twice);
+        q[axis] = twice - bit;
+        size[axis] = size[axis]! * 0.5;
+        code = code * 2 + bit;
+    }
+    return code >>> 0;
+}
+
 /** Zeros à esquerda de um u32. */
 const clz = (x: number): number => Math.clz32(x >>> 0);
 
@@ -107,7 +129,7 @@ export function boundsOf(boxes: readonly Aabb[]): Aabb {
 }
 
 /**
- * Hierarquia LBVH (Karras 2012) sobre as caixas: Morton do centro na caixa do conjunto, ordenação estável pelo código,
+ * Hierarquia LBVH (Karras 2012) sobre as caixas: o código do centro na caixa do conjunto (`mortonFit`), ordenação estável pelo código,
  * nós internos por prefixos comuns, caixas de baixo para cima.
  */
 export function buildLbvh(boxes: readonly Aabb[]): Bvh {
@@ -119,7 +141,7 @@ export function buildLbvh(boxes: readonly Aabb[]): Bvh {
         const c = [0, 1, 2].map(
             (k) => ((b.min[k]! + b.max[k]!) * 0.5 - scene.min[k]!) / extent[k]!,
         );
-        return { code: morton3(c[0]!, c[1]!, c[2]!), index: i };
+        return { code: mortonFit(c as unknown as Vec3, extent), index: i };
     });
     // Estável: códigos iguais mantêm a ordem original (como a ordenação radix da GPU).
     keyed.sort((a, b) => a.code - b.code || a.index - b.index);
