@@ -27,7 +27,10 @@ export interface ParticleWaterOptions {
      * de muitas camadas cede sob o próprio peso com poucos; um subpasso a cada 2,7 camadas). Padrão 1.
      */
     readonly depth?: number;
-    /** As cotas (m) entre as quais as partículas podem existir: [a mais baixa, a mais alta]. Padrão [−32, 96]. */
+    /**
+     * As cotas (m) entre as quais as partículas podem existir: [a mais baixa, a mais alta]. Padrão [−12 000, 12 000] —
+     * qualquer água do relevo; a altura do domínio não custa memória (a tabela de vizinhos se repete nele).
+     */
     readonly vertical?: readonly [number, number];
     /** A aparência da água de partículas (uma `MaterialFunction`, a mesma da água ampla); sem ela não é desenhada. */
     readonly look?: Entity<object>;
@@ -71,7 +74,7 @@ export function particleWater(
     const spacing = water.cell / perSide;
     const [nx, nz] = water.resolution;
     const [x0, z0] = water.origin;
-    const [low, high] = options.vertical ?? [-32, 96];
+    const [low, high] = options.vertical ?? [-12000, 12000];
     const physics = new ParticlePhysics({
         particleSpacing: spacing,
         // O PBF propaga a pressão cerca de um raio do núcleo por iteração: com um subpasso, a coluna de 16 camadas

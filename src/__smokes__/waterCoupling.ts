@@ -46,7 +46,7 @@ const [NZ, CELL, DEPTH] = [96, 0.25, 1];
 let NX = 96;
 
 // Um lago de fundo plano com praia: a 8 m do centro o fundo sobe 0,5 m por metro e sai da água.
-const shore = (tag: string, level: number, long = 8): ShallowWaterRules['bed'] => ({
+const shore = (tag: string, level: number, long = 8, floor = 0): ShallowWaterRules['bed'] => ({
     nodes: {
         [`${tag}_at`]: graphArgument('position'),
         [`${tag}_xyz`]: nodes.math.split3,
@@ -65,6 +65,9 @@ const shore = (tag: string, level: number, long = 8): ShallowWaterRules['bed'] =
         [`${tag}_base`]: nodes.math.value.with({ value: level }),
         [`${tag}_sum`]: nodes.math.add,
         [`${tag}_out`]: nodes.math.max,
+        // A cota do fundo do lago (o lago fora da cota zero).
+        [`${tag}_floor`]: nodes.math.value.with({ value: floor }),
+        [`${tag}_final`]: nodes.math.add,
     },
     links: [
         [`${tag}_at.value`, `${tag}_xyz.v`],
@@ -84,8 +87,10 @@ const shore = (tag: string, level: number, long = 8): ShallowWaterRules['bed'] =
         [`${tag}_base.value`, `${tag}_sum.b`],
         [`${tag}_sum.value`, `${tag}_out.a`],
         [`${tag}_zero.value`, `${tag}_out.b`],
+        [`${tag}_out.value`, `${tag}_final.a`],
+        [`${tag}_floor.value`, `${tag}_final.b`],
     ],
-    output: `${tag}_out.value`,
+    output: `${tag}_final.value`,
 });
 
 interface Scene {
@@ -97,7 +102,15 @@ interface Scene {
 /** O lago, a água de partículas acionada e a câmera a 5 m do ponto `x` (onde a pedra cai). */
 async function scene(
     populate: (app: Application) => void,
-    options: { cells?: number; x?: number; calm?: number; profiling?: boolean } = {},
+    options: {
+        cells?: number;
+        x?: number;
+        calm?: number;
+        profiling?: boolean;
+        /** O centro do lago no plano e a cota do fundo (padrão: na origem, na cota zero). */
+        center?: readonly [number, number];
+        floor?: number;
+    } = {},
 ): Promise<Scene> {
     NX = options.cells ?? 96;
     const canvas = document.createElement('canvas');
@@ -116,13 +129,19 @@ async function scene(
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
     app.world.insert(
         new Camera({ fov: 1, near: 0.1, far: 100 }).add(
-            new Transform({ position: [options.x ?? 0, DEPTH + 3, 4] }),
+            new Transform({
+                position: [
+                    (options.center?.[0] ?? 0) + (options.x ?? 0),
+                    (options.floor ?? 0) + DEPTH + 3,
+                    (options.center?.[1] ?? 0) + 4,
+                ],
+            }),
         ),
     );
     const long = 0.5 * NX * CELL - 4;
     const water = shallowWater(
-        { resolution: [NX, NZ], cell: CELL },
-        { bed: shore('bed', 0, long), depth: shore('depth', DEPTH, long) },
+        { resolution: [NX, NZ], cell: CELL, ...(options.center ? { center: options.center } : {}) },
+        { bed: shore('bed', 0, long, options.floor ?? 0), depth: shore('depth', DEPTH, long) },
     );
     app.world.insert(water);
     app.world.insert(new WaterBodies({ water: 'shallow' }));
@@ -135,7 +154,6 @@ async function scene(
         ...(new URLSearchParams(location.search).get('look') === null
             ? {}
             : { look: freshWater() }),
-        spray: new URLSearchParams(location.search).get('spray') !== null,
     });
     for (const e of wet.entities) app.world.insert(e);
     populate(app);
@@ -199,12 +217,12 @@ async function volumeOf(s: Scene): Promise<number> {
     return sum;
 }
 
-const stoneAt = (x: number): RigidBody =>
+const stoneAt = (x: number, y = 0, z = 0): RigidBody =>
     new RigidBody({
         shape: 'sphere',
         radius: 0.15,
         mass: 2500 * (4 / 3) * Math.PI * 0.15 ** 3,
-        position: [x, DEPTH + 0.8, 0],
+        position: [x, y + DEPTH + 0.8, z],
     });
 
 async function caseStill(): Promise<void> {
@@ -446,37 +464,50 @@ async function caseCost(): Promise<void> {
     );
 }
 
-async function caseZZ(): Promise<void> {
-    log('caso zz');
-    // Como no aplicativo a 8 quadros por segundo: 1/8 s por quadro (vários passos de física por quadro).
-    const slow = Number(new URLSearchParams(location.search).get('dt') ?? 1 / 60);
-    const s = await scene((app) => {
-        app.world.insert(stoneAt(0));
-    }, { calm: 30 });
-    let born = -1;
-    for (let f = 0; f < 60; f++) {
-        s.app.step(slow);
-        await nextGpuFrame(s.app);
-        const region = await regionOf(s);
-        if (born < 0 && region.state === 1) born = f;
-        if (born < 0) continue;
-        const body = (await s.app.resources.read(s.wet.particles, 'body')) as { pos: ArrayLike<number> };
-        const ys: number[] = [];
-        for (let k = 0; k < body.pos.length / 4; k++) if (body.pos[4 * k + 1]! > -1e6) ys.push(body.pos[4 * k + 1]!);
-        ys.sort((a, b) => a - b);
-        const st = await stateOf(s);
-        const row = Math.floor(NZ / 2) * NX + NX / 2;
-        log(`  ZZ +${f - born} (${((f - born) * slow).toFixed(2)} s): ${ys.length} vivas; y mediana ${ys[ys.length >> 1]?.toFixed(3)}, 95 % ${ys[Math.floor(0.95 * ys.length)]?.toFixed(3)}, 99 % ${ys[Math.floor(0.99 * ys.length)]?.toFixed(3)}; lago ao lado ${st[4 * (row + 5)]!.toFixed(3)} e a 3 m ${st[4 * (row + 12)]!.toFixed(3)}; borda segurada ${st[4 * (row + 3)]!.toFixed(3)}`);
-        if (f - born > 14) break;
+async function caseLevel(): Promise<void> {
+    log('caso cota');
+    // O lago com o fundo a −36 m (um lago do relevo, fora da cota zero): a região nasce e a coluna de partículas fica de
+    // pé como na cota zero — com as cotas das partículas limitadas a [−32, 96] ela desabava no fundo.
+    const FLOOR = -36;
+    const s = await scene(
+        (app) => {
+            app.world.insert(stoneAt(0, FLOOR, 0));
+        },
+        { floor: FLOOR },
+    );
+    let [born, median, alive] = [-1, 0, 0];
+    for (let f = 0; f < 120 && born < 0; f++) {
+        await run(s.app, 1);
+        if ((await regionOf(s)).state === 1) born = f;
     }
+    if (born >= 0) {
+        await run(s.app, 30);
+        const body = (await s.app.resources.read(s.wet.particles, 'body')) as {
+            pos: ArrayLike<number>;
+        };
+        const ys: number[] = [];
+        for (let k = 0; k < body.pos.length / 4; k++)
+            if (body.pos[4 * k + 1]! > -1e6) ys.push(body.pos[4 * k + 1]! - FLOOR);
+        ys.sort((x, y) => x - y);
+        alive = ys.length;
+        median = ys[ys.length >> 1] ?? 0;
+    }
+    log(
+        `  fundo a ${FLOOR} m: a região nasce no quadro ${born}; meio segundo depois, ${alive} partículas com a mediana a ${median.toFixed(2)} m do fundo (a água tem ${DEPTH} m)`,
+    );
+    check(born >= 0 && alive > 10000, `cota: a região nasce no lago a ${FLOOR} m (${alive})`);
+    check(
+        Math.abs(median - 0.5 * DEPTH) < 0.1 * DEPTH,
+        `cota: a coluna de partículas fica de pé (a mediana a ${median.toFixed(2)} m do fundo)`,
+    );
     s.app.dispose();
 }
 
 const CASES: Record<string, () => Promise<void>> = {
-    zz: caseZZ,
     parado: caseStill,
     pedra: caseStone,
     massa: caseMass,
+    cota: caseLevel,
     custo: caseCost,
 };
 
