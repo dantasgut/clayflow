@@ -11,12 +11,12 @@ const code = wgslModule({
     source: /* wgsl */ `
 // O deslocamento da superfície do mar no ponto do plano \`position.xz\`: (x, altura sobre o nível, z), em metros.
 fn node_water_displacement(position: vec3f, footprint: f32) -> vec3f {
-    return ocean_sample(position.xz, footprint).displacement;
+    return ocean_displacement(position.xz, footprint);
 }
 
 // A altura da superfície do mar (o nível mais a onda) no ponto do plano \`position.xz\`.
 fn node_water_height(position: vec3f, footprint: f32) -> f32 {
-    return ocean.level + ocean_sample(position.xz, footprint).displacement.y;
+    return ocean.level + ocean_displacement(position.xz, footprint).y;
 }
 
 // A normal da superfície do mar no ponto do plano \`at\` (antes do deslocamento horizontal).

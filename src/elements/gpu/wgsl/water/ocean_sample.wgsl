@@ -143,6 +143,20 @@ fn ocean_unresolved_slopes(footprint: f32) -> f32 {
     return ocean_slope_variance(seen, OCEAN_CAPILLARY);
 }
 
+// O deslocamento da superfície no ponto `xz` (a primeira palavra de cada cascata, somada): (x, altura sobre o nível, z).
+// É o que a malha pede — metade das leituras de `ocean_sample`.
+fn ocean_displacement(xz: vec2f, footprint: f32) -> vec3f {
+    var sum = vec3f(0.0);
+    let last = log2(f32(ocean.size));
+    for (var c = 0u; c < 4u; c++) {
+        if (c >= ocean.cascades) { break; }
+        let lod = ocean_lod(c, footprint);
+        if (lod >= last) { continue; }
+        sum += ocean_cascade(c, xz, 0u, lod, ocean_blend(c, xz)).xyz;
+    }
+    return sum;
+}
+
 // As inclinações e as derivadas do deslocamento horizontal no ponto `xz` (a segunda palavra de cada cascata, somada):
 // (∂h/∂x, ∂h/∂z, ∂Dx/∂x, ∂Dz/∂z). É o que a normal pede — metade das leituras de `ocean_sample`.
 fn ocean_slopes(xz: vec2f, footprint: f32) -> vec4f {

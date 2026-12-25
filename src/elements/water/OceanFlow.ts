@@ -44,7 +44,7 @@ interface Sea {
     readonly fields: StorageBufferSpec;
     readonly fft: Fft;
     /** Os programas (espectro, evolução, montagem), ligados às ondas do mar; `undefined` até elas serem alocadas. */
-    kernels: readonly [string, string, string, string] | undefined;
+    kernels: readonly [string, string, string, string, string] | undefined;
     /** As ondas ligadas aos programas. */
     waves: StorageBufferSpec | undefined;
     /** Os parâmetros mudaram: as amplitudes iniciais são refeitas. */
@@ -62,7 +62,7 @@ function workBuffer(work: WorkContext, id: string): StorageBufferSpec {
 function seaReady(
     work: WorkContext,
     sea: Sea,
-): sea is Sea & { kernels: readonly [string, string, string, string] } {
+): sea is Sea & { kernels: readonly [string, string, string, string, string] } {
     return (
         sea.kernels !== undefined
         && sea.kernels.every((k) => work.work.pipelines.compute(k) !== undefined)
@@ -80,7 +80,7 @@ function recordSea(frame: Frame, work: WorkContext, sea: Sea): void {
             pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
         });
     };
-    const [spectrum, evolve, assemble, pyramid] = sea.kernels;
+    const [spectrum, evolve, assemble, pyramid, top] = sea.kernels;
     if (sea.stale) run(spectrum);
     sea.stale = false;
     run(evolve);
@@ -88,6 +88,7 @@ function recordSea(frame: Frame, work: WorkContext, sea: Sea): void {
     run(assemble);
     // A pirâmide de médias de cada cascata: (N² − 1) / 3 amostras por cascata.
     run(pyramid, (sea.ocean.cascades * (PER - 1)) / 3);
+    run(top, (sea.ocean.cascades * (PER - 1)) / 3);
 }
 
 /** Grava as ondas de todos os mares prontos. */
@@ -246,6 +247,7 @@ export class OceanFlow extends Flow<OceanSlots, 'idle'> {
             kernel('ocean_evolve_main'),
             kernel('ocean_assemble_main'),
             kernel('ocean_mip_main'),
+            kernel('ocean_mip_top_main'),
         ];
         sea.waves = waves;
         sea.stale = true;

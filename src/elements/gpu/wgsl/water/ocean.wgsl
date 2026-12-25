@@ -135,37 +135,75 @@ fn ocean_assemble_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
 // A pirâmide de cada cascata (depois da montagem): o nível l ≥ 1 tem (N / 2^l)² amostras, cada uma a média do bloco de
 // 2^l × 2^l amostras da cascata — as ondas menores que o bloco saem, as maiores ficam. Quem lê a água num ponto escolhe
 // o nível pelo tamanho da amostra dele (o pixel, a célula da malha). Os níveis ficam depois das cascatas: por cascata,
-// (N² − 1) / 3 amostras, do nível 1 ao último (uma amostra).
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn ocean_mip_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+// (N² − 1) / 3 amostras, do nível 1 ao último (uma amostra). Em duas passadas, para nenhuma invocação somar mais de
+// 256 amostras: os níveis 1 a 4 a partir da cascata (`ocean_mip_main`), os seguintes a partir do nível 4
+// (`ocean_mip_top_main`).
+
+// O começo do nível `level` ≥ 1 da cascata `c` no buffer das ondas (em amostras).
+fn ocean_mip_start(c: u32, level: u32) -> u32 {
+    let per = ocean.size * ocean.size;
+    let above = ocean.size >> (level - 1u);
+    return 4u * per + c * ((per - 1u) / 3u) + (per - above * above) / 3u;
+}
+
+// A amostra `i` da fila dos níveis: (o nível, o índice dentro dele, a cascata, o lado do nível).
+fn ocean_mip_place(i: u32) -> vec4u {
     let per = ocean.size * ocean.size;
     let tail = (per - 1u) / 3u;
-    if (i >= ocean.cascades * tail) { return; }
-    let c = i / tail;
     var rest = i % tail;
     var level = 1u;
     var side = ocean.size >> 1u;
-    // O nível da amostra: os níveis em fila, do 1 em diante (o laço acaba no último nível, de uma amostra).
+    // Os níveis em fila, do 1 em diante (o laço acaba no último nível, de uma amostra).
     for (var k = 0u; k < 16u; k++) {
         if (rest < side * side) { break; }
         rest -= side * side;
         level += 1u;
         side = side >> 1u;
     }
-    let block = 1u << level;
-    let corner = vec2u(rest % side, rest / side) * block;
+    return vec4u(level, rest, i / tail, side);
+}
+
+// A média do bloco de `block` × `block` amostras do nível `source` da cascata `c` com o canto em `corner`.
+fn ocean_mip_mean(c: u32, source: u32, corner: vec2u, block: u32, out: u32) {
+    let per = ocean.size * ocean.size;
+    let side = ocean.size >> source;
+    var start = c * per;
+    if (source > 0u) { start = ocean_mip_start(c, source); }
     var first = vec4f(0.0);
     var second = vec4f(0.0);
     for (var y = 0u; y < block; y++) {
         for (var x = 0u; x < block; x++) {
-            let n = 2u * (c * per + (corner.y + y) * ocean.size + corner.x + x);
+            let n = 2u * (start + (corner.y + y) * side + corner.x + x);
             first += ocean_waves[n];
             second += ocean_waves[n + 1u];
         }
     }
-    let out = 2u * (4u * per + i);
     let scale = 1.0 / f32(block * block);
-    ocean_waves[out] = first * scale;
-    ocean_waves[out + 1u] = second * scale;
+    ocean_waves[2u * out] = first * scale;
+    ocean_waves[2u * out + 1u] = second * scale;
+}
+
+// O nível até o qual a primeira passada vai (os blocos dela têm até 16 × 16 amostras da cascata).
+const OCEAN_MIP_SPLIT: u32 = 4u;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn ocean_mip_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+    let per = ocean.size * ocean.size;
+    if (i >= ocean.cascades * ((per - 1u) / 3u)) { return; }
+    let place = ocean_mip_place(i);
+    if (place.x > OCEAN_MIP_SPLIT) { return; }
+    let block = 1u << place.x;
+    ocean_mip_mean(place.z, 0u, vec2u(place.y % place.w, place.y / place.w) * block, block, 4u * per + i);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn ocean_mip_top_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+    let per = ocean.size * ocean.size;
+    if (i >= ocean.cascades * ((per - 1u) / 3u)) { return; }
+    let place = ocean_mip_place(i);
+    if (place.x <= OCEAN_MIP_SPLIT) { return; }
+    let block = 1u << (place.x - OCEAN_MIP_SPLIT);
+    ocean_mip_mean(place.z, OCEAN_MIP_SPLIT, vec2u(place.y % place.w, place.y / place.w) * block, block, 4u * per + i);
 }
