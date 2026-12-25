@@ -9,6 +9,8 @@
 //     outro grafo acertam a malha desenhada, também no quadro em que a câmera anda.
 //   - rede (SC-004): a rede de água na GPU contra a referência em precisão dupla; o nível só desce ao longo dos rios; o
 //     fundo do rio principal na malha desenhada só desce e está escavado.
+//   - fundo: com a água doce da rede na cena, o fundo de um trecho de águas rasas visto pela água recebe a luz do sol
+//     (os fótons das cáusticas miram a água perto da vista, não a caixa de 4 km da malha), parada e com a câmera andando.
 //   - semente (SC-002): a mesma semente dá a mesma malha, bit a bit, em duas execuções e com o dono a 10⁶ m da origem
 //     (a câmera na mesma posição relativa); outra semente dá outra.
 import {
@@ -998,8 +1000,224 @@ async function caseNetwork(): Promise<void> {
     s.app.dispose();
 }
 
+/**
+ * O fundo visto pela água de um trecho de águas rasas numa cena que também tem a água doce da rede (spec 050): a luz
+ * das fontes chega ao fundo debaixo de uma malha de água pelos fótons das cáusticas, e os fótons miravam a caixa
+ * inteira de cada malha de água — com a malha da água doce do relevo (4 km) na cena, nenhum chegava ao trecho e a âncora
+ * do hash ficava a centenas de metros dele: o fundo saía quase preto (8 % do chão seco ao lado, o mesmo que sem
+ * cáusticas; 31 % sem a água doce). De 6 m de altura, olhando para baixo: a luminância do fundo pela água contra a do
+ * chão seco ao lado, parada e com a câmera andando 8 m (a âncora do hash não recomeça a cada poucos metros).
+ * `fresh=0`: sem a água doce (a medida de comparação). `shot=1` grava a imagem.
+ */
+async function caseBed(): Promise<void> {
+    log('caso fundo');
+    const query = new URLSearchParams(location.search);
+    const withFresh = query.get('fresh') !== '0';
+    const N = 96;
+    const base: TerrainOptions = {
+        seed: 7,
+        cells: 64,
+        extent: 4000,
+        nearResolution: 0.5,
+        layers: [
+            { amplitude: 140, wavelength: 1500, octaves: 5 },
+            { amplitude: 1.5, wavelength: 40, octaves: 4 },
+        ],
+    };
+    const settings = { resolution: N, extent: 2850, seaLevel: -25, rain: 40, passesPerFrame: 128 };
+    const network = waterNetwork(terrainRelief(base), settings);
+    const s = await scene({ ...base, water: network }, [0, 400, 0], [0, 0, 0], {
+        rays: true,
+        populate: (app) => {
+            app.world.insert(network);
+        },
+    });
+    let frames = 0;
+    while (!network.ready && frames < 600) {
+        s.app.step(1 / 60);
+        frames++;
+        if (frames % 10 === 0) await nextGpuFrame(s.app);
+    }
+    check(network.ready, 'fundo: a rede calculada em menos de 600 quadros');
+    await nextGpuFrame(s.app);
+    const raw = await readBuffer(
+        s.app,
+        s.app.resources.bufferOf(network, 'field')!,
+        'water_network',
+    );
+    const field = new Float32Array(raw.buffer, raw.byteOffset, 8 * N * N);
+    const at = (i: number, k: number): number => field[8 * i + k]!;
+    // A célula de rio corrente (fora do mar e dos lagos) de maior vazão, longe da borda.
+    let top = -1;
+    for (let i = 0; i < N * N; i++) {
+        const [x, y] = [i % N, Math.floor(i / N)];
+        if (x < 4 || y < 4 || x >= N - 4 || y >= N - 4) continue;
+        if (at(i, 1) - at(i, 0) > 0.3 || at(i, 1) <= settings.seaLevel + 0.5) continue;
+        if (top < 0 || at(i, 2) > at(top, 2)) top = i;
+    }
+    const middle: [number, number] = [
+        -0.5 * settings.extent + (top % N) * network.cell,
+        -0.5 * settings.extent + Math.floor(top / N) * network.cell,
+    ];
+    const [RN, RC] = [96, 0.5];
+    const reach = riverReach(network, base, {
+        center: [middle[0], middle[1]],
+        resolution: [RN, RN],
+        cell: RC,
+        stepsPerFrame: 2,
+    });
+    s.app.world.insert(reach.water);
+    s.app.world.insert(
+        reach.surface
+            .add(new StandardMaterial())
+            .add(freshWater())
+            .add(new Transform({ position: [...reach.water.center, 1] })),
+    );
+    if (withFresh)
+        s.app.world.insert(
+            freshWaters(network, { cells: 64, nearResolution: 0.5, extent: 4000, skip: reach.box })
+                .add(new StandardMaterial())
+                .add(freshWater())
+                .add(new Transform()),
+        );
+    s.eye.data.position = [middle[0], at(top, 1) + 30, middle[1], 1];
+    await s.app.whenReady({ timeoutMs: 120_000 });
+    // A água do trecho assenta.
+    for (let k = 0; k < 600; k++) {
+        s.app.step(1 / 60);
+        if (k % 20 === 19) await nextGpuFrame(s.app);
+    }
+    await nextGpuFrame(s.app);
+    const read = async (id: string): Promise<Float32Array> => {
+        const bytes = await readBuffer(
+            s.app,
+            s.app.resources.bufferOf(reach.water, id)!,
+            `reach_${id}`,
+        );
+        return new Float32Array(bytes.buffer, bytes.byteOffset, 4 * RN * RN).slice();
+    };
+    const [state, bedOf] = [await read('state'), await read('ground')];
+    const depth = (i: number, j: number): number => state[4 * (j * RN + i)]!;
+    // A célula com 0,5 m de água ou mais e chão seco a 3 m, a mais perto do meio do domínio; `side`: para onde fica o seco.
+    let [bi, bj, bd] = [-1, -1, Infinity];
+    let side: readonly [number, number] = [1, 0];
+    for (let j = 12; j < RN - 12; j++)
+        for (let i = 12; i < RN - 12; i++) {
+            if (depth(i, j) < 0.5) continue;
+            const d = Math.hypot(i - RN / 2, j - RN / 2);
+            if (d >= bd) continue;
+            for (const to of [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+            ] as const)
+                if (depth(i + 6 * to[0], j + 6 * to[1]) < 1e-3) [bi, bj, bd, side] = [i, j, d, to];
+        }
+    check(bi >= 0, 'fundo: há água de 0,5 m ao lado de chão seco no trecho');
+    if (bi < 0) {
+        s.app.dispose();
+        return;
+    }
+    const c = reach.water.center;
+    const origin: [number, number] = [c[0] - 0.5 * (RN - 1) * RC, c[2] - 0.5 * (RN - 1) * RC];
+    const level = bedOf[4 * (bj * RN + bi)]! + depth(bi, bj);
+    const H = 6;
+    // A câmera a `H` do nível da água sobre (x, z), olhando para baixo: +x do mundo à direita da tela, −z para cima.
+    const place = (x: number, z: number): void => {
+        s.eye.data.position = [x, level + H, z, 1];
+        s.eye.data.rotation = Transform.lookRotation([x, level + H, z], [x, level, z], [0, 0, -1]);
+    };
+    // A luminância linear média dos pixels sobre a água (0,3 m ou mais nas células em volta) e sobre o chão seco: cada
+    // pixel no plano da água dá a célula do trecho sob ele.
+    const measure = (
+        img: ImageData,
+        x0: number,
+        z0: number,
+    ): { wet: number; dry: number; wetPixels: number; dryPixels: number } => {
+        const [W, Hh] = [img.width, img.height];
+        const tan = Math.tan(Math.PI / 6);
+        const sums = { wet: [0, 0], dry: [0, 0] };
+        for (let py = 0; py < Hh; py++)
+            for (let px = 0; px < W; px++) {
+                const x = x0 + (((px + 0.5) / W) * 2 - 1) * H * tan * (W / Hh);
+                const z = z0 - (1 - ((py + 0.5) / Hh) * 2) * H * tan;
+                const [i, j] = [Math.round((x - origin[0]) / RC), Math.round((z - origin[1]) / RC)];
+                if (i < 3 || j < 3 || i >= RN - 3 || j >= RN - 3) continue;
+                let [wet, dry] = [true, true];
+                for (let dj = -2; dj <= 2; dj++)
+                    for (let di = -2; di <= 2; di++) {
+                        const h = depth(i + di, j + dj);
+                        wet = wet && h > 0.3;
+                        dry = dry && h < 1e-3;
+                    }
+                const into = wet ? sums.wet : dry ? sums.dry : undefined;
+                if (into === undefined) continue;
+                const k = 4 * (py * W + px);
+                into[0] =
+                    into[0]!
+                    + luminanceLinear([0, 1, 2].map((q) => (img.data[k + q]! / 255) ** 2.2));
+                into[1] = into[1]! + 1;
+            }
+        return {
+            wet: sums.wet[0]! / Math.max(sums.wet[1]!, 1),
+            dry: sums.dry[0]! / Math.max(sums.dry[1]!, 1),
+            wetPixels: sums.wet[1]!,
+            dryPixels: sums.dry[1]!,
+        };
+    };
+    const [wx, wz] = [origin[0] + bi * RC, origin[1] + bj * RC];
+    place(wx, wz);
+    for (let k = 0; k < 60; k++) {
+        s.app.step(1 / 60);
+        await nextGpuFrame(s.app);
+    }
+    // A captura no mesmo turno do quadro (a tela é limpa depois de apresentada).
+    s.app.step(1 / 60);
+    const img = capture(s.app.canvas);
+    const still = measure(img, wx, wz);
+    log(
+        `  ${withFresh ? 'com' : 'sem'} a água doce da rede, ${depth(bi, bj).toFixed(2)} m de água sob a câmera: a água ${still.wet.toFixed(4)} (${still.wetPixels} pixels), o chão seco ${still.dry.toFixed(4)} (${still.dryPixels} pixels); razão ${(still.wet / still.dry).toFixed(3)}`,
+    );
+    check(
+        still.wetPixels > 5000 && still.dryPixels > 5000,
+        'fundo: a imagem tem água e chão seco para medir',
+    );
+    check(
+        still.wet > 0.2 * still.dry,
+        `fundo: o fundo debaixo da água do trecho recebe a luz do sol (${(still.wet / still.dry).toFixed(3)} do chão seco)`,
+    );
+    if (query.get('shot') === '1')
+        await writeFixture(`zz-terrain-fundo-${withFresh ? 1 : 0}.png`, await toPng(img));
+    // A câmera anda 8 m para longe da margem, 20 cm por quadro: a luz do fundo não some no caminho.
+    let [lowest, drop, measured] = [Infinity, Infinity, 0];
+    let before = still.wet;
+    for (let k = 1; k <= 40; k++) {
+        const [x, z] = [wx - side[0] * 0.2 * k, wz - side[1] * 0.2 * k];
+        place(x, z);
+        await nextGpuFrame(s.app);
+        s.app.step(1 / 60);
+        const now = measure(capture(s.app.canvas), x, z);
+        if (now.wetPixels < 5000) continue;
+        measured++;
+        lowest = Math.min(lowest, now.wet);
+        drop = Math.min(drop, now.wet / before);
+        before = now.wet;
+    }
+    log(
+        `  a câmera andando 8 m: ${measured} de 40 quadros com água para medir; a água no mínimo ${lowest.toFixed(4)} (${(lowest / still.dry).toFixed(3)} do chão seco); de um quadro para o seguinte cai no máximo a ${drop.toFixed(3)}`,
+    );
+    check(measured >= 20, `fundo: a água segue à vista com a câmera andando (${measured} quadros)`);
+    check(
+        lowest > 0.15 * still.dry,
+        `fundo: a luz do fundo não some com a câmera andando (${(lowest / still.dry).toFixed(3)} do chão seco no mínimo)`,
+    );
+    s.app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     rede: caseNetwork,
+    fundo: caseBed,
     entrada: caseEntry,
     raios: caseRays,
     colisao: caseCollision,
