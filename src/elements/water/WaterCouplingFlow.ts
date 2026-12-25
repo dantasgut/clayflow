@@ -53,8 +53,12 @@ const REGION_READ_FRAMES = 2;
 export class WaterCouplingFlow extends Flow<WaterCouplingSlots, 'idle'> {
     readonly type = 'WaterCouplingFlow';
     override readonly uses: readonly FrameAccess[] = [
-        // A esteira do quadro (o pedido): depois dos corpos; o estágio das águas rasas a zera depois.
-        use.descriptor(ShallowWater.schema, 'wake', { after: ['WaterBodyFlow'] }),
+        // A esteira do quadro (o pedido), depois dos corpos; o momento das partículas que saem entra na mesma soma; o
+        // estágio das águas rasas a aplica e zera depois.
+        use.descriptor(ShallowWater.schema, 'wake', {
+            access: 'accumulate',
+            after: ['WaterBodyFlow'],
+        }),
         use.descriptor(ShallowWater.schema, 'held', { access: 'readWrite' }),
         // A água de fora é a do quadro anterior (as águas rasas andam depois).
         use.descriptor(ShallowWater.schema, 'state', { previous: true }),

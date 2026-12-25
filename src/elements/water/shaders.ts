@@ -602,6 +602,7 @@ export const waterCouplingKernels = Object.freeze({
             C.cells,
             C.counters,
             C.free,
+            shallowWaterWakeResource,
         ],
     }),
 });

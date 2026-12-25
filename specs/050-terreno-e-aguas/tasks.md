@@ -146,7 +146,8 @@ contorno e nenhum limite declarado no lugar de corrigir.
       Feito: o toque de um corpo perto de uma vista (a célula onde um casco mais deslocou água), o orçamento (a caixa encolhe até caber; senão o pedido é negado) e o evento `waterRegionDenied`. Aberto: os pontos de quebra (a onda na praia, a base da queda, a corredeira).
 - [x] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
       Feito: a região nasce, enche, troca pela borda e desfaz, com a água conservada (smoke `waterCoupling`: `parado`, `pedra`, `massa`). Aberto: o momento das partículas retiradas não volta às águas rasas.
-- [ ] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
+- [x] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
+      Feito sem faixa de partículas presas: a água ampla recebe a superfície das partículas (a profundidade das células seguradas é a delas) e o momento das que saem (o impulso entra na soma da esteira); a partícula que entra nasce com a velocidade da água ampla.
 - [x] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
       Feito pelo `FieldBath` (a água de fora como densidade numa faixa em volta da região, cheia abaixo do chão) e pelo buraco na malha das águas rasas (`set.cullTriangles`). Visto na cena `pedra-no-lago`: sem parede, sem degrau, a mesma cor.
 - [ ] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
