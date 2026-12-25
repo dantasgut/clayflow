@@ -77,7 +77,7 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [x] T036 [US2] O leito e as margens escavados no relevo pela vazão (largura e profundidade pela declividade), e a marca seco/margem/leito, em `src/elements/nodes/terrain/channel.ts`
       Feito em `water_network_sample.wgsl` (`water_network_river`, `water_network_channel`): o rio como curva entre as células, a largura ∝ √Q e a profundidade ∝ Q^0,36; a marca vai à malha (`cellsMesh` com marcas) e ao material (`terrainMaterial({ water: true })`)
 - [ ] T037 [US2] As nascentes e a chuva declaradas; as quedas (limiar de desnível); a costa (cruzamento com o nível do mar)
-      Feito: a chuva declarada (`rain`), a costa (as células abaixo do nível do mar são saídas), o limiar de queda nos parâmetros (`fallSlope`). Falta: as nascentes pontuais e a marca das quedas
+      Feito: a chuva declarada (`rain`), as nascentes (`springs`), a costa (as células abaixo do nível do mar são saídas), o limiar de queda nos parâmetros (`fallSlope`). Falta: a marca das quedas
 - [ ] T038 [US2] `Lake` e `River` postos à mão, com o aviso `waterPathRejected`, em `src/elements/water/`
 - [x] T039 [US2] O caso `rede` do smoke `terrain` (SC-004)
       Caso `rede` passando: as etapas conferidas com o que a GPU gravou (nível a 7·10⁻⁶ m, vazão a 5·10⁻⁷), o nível só desce, o fundo do rio na malha só desce, a superfície da água doce no nível do rio
@@ -92,13 +92,16 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [x] T044 [US3] O `OceanFlow`: amplitudes iniciais por cascata (faixas disjuntas), evolução no tempo, FFT, deslocamento, derivadas e Jacobiano, em `src/elements/water/OceanFlow.ts`
 - [x] T045 [US3] A amostragem das cascatas como módulo WGSL (altura, deslocamento, normal, quebra), em `src/elements/water/shaders.ts`
       `oceanSample` (`water/shaders.ts`, `wgsl/water/ocean_sample.wgsl`)
-- [ ] T046 [US3] A malha do mar: `set.ringGrid` + deslocamento das cascatas, por vista, até o horizonte
-- [ ] T047 [US3] O material da água ampla (`Materials.seaWater()`, `Materials.freshWater()`): interface transmissiva com absorção e espalhamento, e a camada de espuma, pelos nós que existem
+- [x] T046 [US3] A malha do mar: `set.ringGrid` + deslocamento das cascatas, por vista, até o horizonte
+      Feito: `ocean(opções)` (`water/sea.ts`) — a malha em anéis (`cellsMesh` com deslocamento) refeita a cada quadro, com o detalhe acompanhando também a altura da vista (`set.cells` com `reach`)
+- [x] T047 [US3] O material da água ampla (`Materials.seaWater()`, `Materials.freshWater()`): interface transmissiva com absorção e espalhamento, e a camada de espuma, pelos nós que existem
+      Feito: `seaWater()` e `freshWater()` (funções, não um objeto `Materials`). A camada de espuma não entrou (vem com a fase G)
 - [ ] T048 [US3] A atenuação do espectro pela profundidade local (do relevo), por cascata
 - [ ] T049 [US3] O espectro por grafo do autor (FR-043)
-- [ ] T050 [US3] O smoke `src/__smokes__/ocean.ts`: casos `espectro`, `dispersao` (SC-005), `repeticao` (SC-006)
-      Feitos e passando: `espectro` (altura +1,2 %, período −0,3 %, direção −0,1°), `dispersao` (0,1 % em água funda e rasa), `repetivel`. Falta `repeticao` (com a malha do mar, T046)
-- [ ] T051 [US3] Medir a FFT (uma e quatro cascatas) e gravar em `research.md` (M4)
+- [x] T050 [US3] O smoke `src/__smokes__/ocean.ts`: casos `espectro`, `dispersao` (SC-005), `repeticao` (SC-006)
+      Passando: `espectro` (altura +1,2 %, período −0,3 %, direção −0,1°), `dispersao` (0,1 % em água funda e rasa), `repetivel`, `superficie` (a malha a 7·10⁻⁶ m das ondas) e `repeticao` (de 2 km de altura, a autocorrelação da superfície ao longo das linhas da malha: 0,22 no máximo, −0,08 no lado da cascata das ondas médias)
+- [x] T051 [US3] Medir a FFT (uma e quatro cascatas) e gravar em `research.md` (M4)
+      Medido: o estágio do mar (4 cascatas, a transformada e a pirâmide) fica abaixo de 1 ms por quadro; a pirâmide numa passada só custava 6,6 ms e foi partida em duas
 - [ ] T052 Ponto de controle da fase D
 
 ## Fase E — O custo da óptica na água ampla
@@ -118,8 +121,9 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [x] T060 [US5] O `ShallowWaterFlow` como solver do grupo de subpassos: advecção, altura em forma de fluxo a montante, limitadores, molhar e secar, em `src/elements/water/ShallowWaterFlow.ts`
       Feito como estágio próprio (`ShallowWaterFlow`: três programas por passo — o transporte, a profundidade, a superfície — com `stepsPerFrame` passos por quadro), não como solver do grupo de subpassos
 - [ ] T061 [US5] As grades em anéis: transferência entre níveis e o deslocamento com a vista sem perder massa
+      Não entrou: o corpo de águas rasas é um domínio fixo; `riverReach` o põe sobre um trecho do relevo
 - [ ] T062 [US5] A solução estacionária longe da vista (profundidade e velocidade pela vazão, pela declividade e pela seção) e a alimentação das grades por ela
-      Feito em parte: a solução de regime da rede (`freshWaters`: o nível ao longo do rio, o plano do lago, a velocidade média pela vazão e pela seção) é desenhada em toda parte; ela ainda não alimenta as águas rasas
+      Feito em parte: a solução de regime da rede (`freshWaters`: o nível ao longo do rio, o plano do lago, a velocidade média pela vazão e pela seção) é desenhada em toda parte; `riverReach` põe as águas rasas sobre um trecho dela, com o nível da rede na borda (a vazão da rede não é imposta)
 - [ ] T063 [US3] A fronteira do largo: o espectro como condição de borda das águas rasas, e a faixa de transição
 - [ ] T064 [US5] O rio largo e profundo: o perfil de velocidade na seção e na vertical reconstruído do fluxo
 - [ ] T065 [US5] Os lagos: nível pela bacia, ondas de vento pelo tamanho do lago, a saída alimentando o rio
@@ -129,7 +133,8 @@ contorno e nenhum limite declarado no lugar de corrigir.
       Feito para a rede (a marca de leito e margem na malha e no material); a marca pelo estado das águas rasas não entrou
 - [ ] T068 [US5] O smoke `src/__smokes__/shallowWater.ts`: casos `barragem`, `repouso` (SC-007), `rio` (SC-008), `costa`
       Passando: `barragem` (a GPU a 5·10⁻⁷ m da referência; Stoker 0,36 %, a frente 0,97 %; Ritter 0,65 %), `repouso` (10 000 passos, velocidade 0, massa exata), `rio` (a vazão igual em três seções a 0,075 %; a profundidade a 4 % de Manning; a malha da superfície a 4·10⁻⁷ m da água do quadro). Falta `costa`
-- [ ] T069 [US5] Medir as águas rasas de 512² e 1024² e gravar em `research.md` (M5)
+- [x] T069 [US5] Medir as águas rasas de 512² e 1024² e gravar em `research.md` (M5)
+      Medido (research.md, M5): 512² células, 1,04 ms por quadro; 1024², 3,37 ms (dois passos por quadro)
 - [ ] T070 Ponto de controle da fase F
 
 ## Fase G — A água de partículas acionada (US4)
@@ -159,7 +164,8 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [x] T087 [US7] O `WaterBodyFlow`: empuxo, arrasto e sustentação por amostragem do casco contra a água ampla, somados em `RigidReaction`; corpos moles pelos pontos deles, em `src/elements/water/WaterBodyFlow.ts`
       Feito para os corpos rígidos (`WaterBodies`, `WaterBodyFlow`, `water_body.wgsl`): o empuxo e o arrasto por amostragem das formas dos colliders, com o mar ou com as águas rasas. A sustentação e os corpos moles não entraram
 - [ ] T088 [US7] A esteira: o volume varrido depositado na grade de águas rasas e a velocidade puxada para a do corpo
-- [ ] T089 [US7] O Resource `WaterQuery` (par de pools) e o kernel no `SpatialQueryFlow`, em `src/elements/water/WaterQuery.ts` e `src/elements/physics/queries/`
+- [x] T089 [US7] O Resource `WaterQuery` (par de pools) e o kernel no `SpatialQueryFlow`, em `src/elements/water/WaterQuery.ts` e `src/elements/physics/queries/`
+      Feito de outro jeito: `WaterQuery` (até 16 pontos num uniforme) e o `WaterQueryFlow` próprio, com o mar ou com as águas rasas; não é um par de pools nem um kernel do `SpatialQueryFlow`
 - [ ] T090 [US7] O smoke `src/__smokes__/waterBodies.ts`: casos `empuxo` (SC-009), `esteira`, `consulta`
       Passando: `empuxo` (a fração submersa a 0,2 % da razão das densidades), `correnteza` (a caixa a 1,8 % da correnteza), `ondas` (a balsa no mar). Faltam `esteira` e `consulta`
 - [ ] T091 Ponto de controle da fase I
@@ -177,7 +183,8 @@ contorno e nenhum limite declarado no lugar de corrigir.
 ## Fase K — Autoria e cenas (US8)
 
 - [ ] T099 [US8] As peças prontas e os valores padrão conferidos contra o contrato; exportações em `src/index.ts` e `clayflow/web`
-- [ ] T100 [US8] O guia `clay-engine-doc/docs/guides/terrain_and_water.md`
+- [x] T100 [US8] O guia `clay-engine-doc/docs/guides/terrain_and_water.md`
+      Feito: `clay-engine-doc/docs/guides/terrain_and_water.md`
 - [ ] T101 [US8] As cenas `costa`, `lago-de-montanha`, `rio-e-cachoeira`, `objeto-na-agua` em `../claflow-web/src/scenes/aguas.ts` e no catálogo; conferir cada uma no aplicativo por um quadro e pela taxa de quadros
       Feitas e conferidas por um quadro no aplicativo: `mar` (32 quadros por segundo), `costa` (18), `rio` (66), `objeto-na-agua` (20), a 1280 × 720 no perfil alto. Faltam `lago-de-montanha` e `rio-e-cachoeira`
 - [ ] T102 [US8] Contar as linhas da cena `costa` (SC-016)

@@ -80,6 +80,7 @@ aparece como é sem a rede. As saídas da água são as células abaixo de `seaL
 | `center`, `extent`, `resolution` | (0, 0), 16 000 m, 512 | O domínio |
 | `seaLevel` | 0 | O nível do mar (m) |
 | `rain` | 1 | A chuva que escoa (m por ano) |
+| `springs` | — | As nascentes: `{ at: [x, z], flow }` (m³/s), cada uma na célula que contém o ponto |
 | `steepness`, `concavity` | 0,015, 0,5 | A declividade de equilíbrio de um rio de 1 m³/s e o expoente dela |
 | `talus` | 0,7 | A declividade das encostas |
 | `riverFlow` | 0,25 | A vazão a partir da qual o escoamento é rio (m³/s) |
@@ -108,7 +109,8 @@ grafo que os usa é refeito no quadro em que a rede termina de ser calculada.
 | `nearResolution`, `cells`, `extent` | 0,25 m, 128, 30 000 m | A malha em anéis que o desenha |
 
 As ondas são as do espectro de vento (JONSWAP com o fator de profundidade), somadas por transformada de Fourier em
-quatro cascatas; o estado é função do tempo — o mesmo tempo e os mesmos parâmetros dão a mesma superfície. `seaWater()`
+quatro cascatas — lidas com uma mistura de três grades deslocadas (o mar não se repete em distância nenhuma) e no nível
+de uma pirâmide de médias que o tamanho do pixel pede (as ondas menores que ele saem da normal e entram na rugosidade); o estado é função do tempo — o mesmo tempo e os mesmos parâmetros dão a mesma superfície. `seaWater()`
 é o material: a interface, a absorção, o espalhamento, a normal das ondas por pixel e, como rugosidade, as ondas que o
 pixel não representa. Os nós `nodes.water.oceanDisplacement`, `oceanHeight`, `oceanNormal`, `oceanRoughness` e
 `oceanJacobian` leem as ondas em qualquer regra ou material.
@@ -131,6 +133,22 @@ velocidade por célula, com a massa conservada. As regras são grafos de ponto (
 | `step`, `stepsPerFrame` | 1/120 s, 2 | O passo de tempo e os passos por quadro; a onda mais rápida não pode atravessar meia célula num passo |
 | `manning` | 0,03 | O atrito do fundo (0 = sem atrito) |
 
+### Um trecho de rio do relevo
+
+`riverReach(rede, relevo, opções)` põe um corpo de águas rasas sobre o relevo que a rede escavou: o chão de cada célula
+é a altura do terreno ali (com o leito), a água começa no nível da rede, e nas células da borda do domínio o nível é
+imposto — a água entra por onde o rio chega e sai por onde ele segue.
+
+```ts
+const reach = riverReach(network, relief, { center: [x, z], resolution: [192, 192], cell: 0.5 });
+app.world.insert(reach.water);
+app.world.insert(
+    reach.surface.add(new StandardMaterial()).add(freshWater()).add(new Transform({ position: [...reach.water.center, 1] })),
+);
+// A água doce da rede não é desenhada dentro do trecho:
+app.world.insert(freshWaters(network, { skip: reach.box }).add(new StandardMaterial()).add(freshWater()).add(new Transform()));
+```
+
 `shallowWaterSurface(corpo)` é a malha da superfície, com a água do próprio quadro; vai com `freshWater()` e um
 `Transform` no centro do domínio (`corpo.center`). `shallowWaterNodes(corpo)` (`surface`, `stream`) leem a água numa
 regra.
@@ -152,6 +170,7 @@ corpo rígido tem amortecimento linear próprio (0,1 por segundo, o do ar): com 
 | Colisor do relevo | a menos de 2 mm da malha desenhada |
 | Mar: altura significativa, período de pico, direção | +1,2 %, −0,3 %, −0,1° do espectro declarado |
 | Mar: velocidade de fase | 0,1 % da relação de dispersão, em água funda e rasa |
+| Mar visto de 2 km de altura | nenhuma repetição: autocorrelação −0,08 no lado da cascata das ondas médias |
 | Rede de água | o nível só desce ao longo dos rios; a água que sai é a chuva do domínio |
 | Águas rasas: rompimento de barragem | 0,36 % de Stoker; 0,65 % de Ritter |
 | Águas rasas: rio | a mesma vazão em três seções (0,075 %) |
@@ -159,8 +178,8 @@ corpo rígido tem amortecimento linear próprio (0,1 por segundo, o do ar): com 
 
 ## Limites de hoje
 
-- A costa (relevo, mar e céu) custa 42 ms de GPU por quadro a 1280 × 720 no perfil alto num M4: abaixo de 60 quadros
-  por segundo. Sem a óptica da água a cena custa 14 ms.
-- Visto de muito alto, o mar repete o desenho das ondas médias a cada 419 m.
-- As águas rasas vivem num domínio fixo declarado; ainda não acompanham a vista nem recebem a vazão da rede.
+- A costa (relevo, mar e céu) custa de 42 a 48 ms de GPU por quadro a 1280 × 720 no perfil alto num M4: abaixo de 60
+  quadros por segundo. Sem a óptica da água a cena custa 14 ms.
+- As águas rasas vivem num domínio fixo declarado (um corpo por cena); ainda não acompanham a vista. No trecho de rio do
+  relevo a vazão é a que o leito e a declividade dão com o nível da rede na borda, não a vazão da rede imposta.
 - A água de partículas acionada pelo contato, as cachoeiras e a esteira dos corpos ainda não entraram.
