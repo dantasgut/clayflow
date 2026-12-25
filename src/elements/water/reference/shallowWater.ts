@@ -193,7 +193,7 @@ export function shallowStep(f: ShallowField, dt: number): void {
             h1[j * nx + i] = Math.max(0, f.h[j * nx + i]! + (dt / cell) * net);
         }
     // (3) O desnível da superfície acelera a água; a face entre uma célula seca e uma molhada abaixo do chão dela
-    // não deixa passar. (4) O limite da velocidade.
+    // não deixa passar; na queda livre, a velocidade crítica. (4) O limite da velocidade.
     const limit = (0.5 * cell) / dt;
     const surface = (k: number): number => f.bed[k]! + h1[k]!;
     const face = (v: number, a: number, b: number): number => {
@@ -201,7 +201,11 @@ export function shallowStep(f: ShallowField, dt: number): void {
         if (dryA && dryB) return 0;
         if (dryA && surface(b) <= f.bed[a]!) return 0;
         if (dryB && surface(a) <= f.bed[b]!) return 0;
-        const next = v - ((GRAVITY * dt) / cell) * (surface(b) - surface(a));
+        let next = v - ((GRAVITY * dt) / cell) * (surface(b) - surface(a));
+        // A queda livre (spec 050, US6): a superfície de um lado abaixo do chão do outro — a água do alto sai pela
+        // borda na velocidade crítica, √(g h).
+        if (!dryA && surface(b) < f.bed[a]!) next = Math.sqrt(GRAVITY * h1[a]!);
+        else if (!dryB && surface(a) < f.bed[b]!) next = -Math.sqrt(GRAVITY * h1[b]!);
         return Math.min(limit, Math.max(-limit, next));
     };
     for (let j = 0; j < nz; j++)

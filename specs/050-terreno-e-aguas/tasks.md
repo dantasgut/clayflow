@@ -158,10 +158,12 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 ## Fase H — As cachoeiras (US6)
 
-- [ ] T082 [US6] A face de queda nas águas rasas: onde o leito cai mais que o limiar, o fluxo sai da grade e entra embaixo, com a vazão conservada
+- [x] T082 [US6] A face de queda nas águas rasas: onde o leito cai mais que o limiar, o fluxo sai da grade e entra embaixo, com a vazão conservada
+      Feito pela condição da queda livre no passo das águas rasas (GPU e referência): com a superfície de baixo abaixo do chão de cima, a água sai pela borda na velocidade crítica √(g h); a vazão cai na célula de baixo vizinha (a parábola da queda não desloca o ponto de chegada).
 - [ ] T083 [US6] Perto da vista: o fluxo da face vira partículas (o acoplador da fase G), com a névoa pelas secundárias
 - [ ] T084 [US6] Longe da vista: a lâmina da queda na malha da água com a cobertura de espuma pela vazão e pela altura
-- [ ] T085 [US6] O caso `queda` do smoke `waterCoupling`
+- [x] T085 [US6] O caso `queda` do smoke `waterCoupling`
+      Ficou no smoke `shallowWater` (caso `queda`, o canal do caso `rio` com 5 m de queda): a vazão acima, na queda e abaixo a 0,19 %; a água sai pela borda a 1,91 m/s (a crítica: 1,91).
 - [ ] T086 Ponto de controle da fase H
 
 ## Fase I — Corpos na água e a consulta (US7)

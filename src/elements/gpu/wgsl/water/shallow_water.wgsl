@@ -181,6 +181,14 @@ fn shallow_face(v: f32, a: vec2i, b: vec2i) -> f32 {
     if (dry_a && bb + hb <= ba) { return 0.0; }
     if (dry_b && ba + ha <= bb) { return 0.0; }
     var next = v - shallow.gravity * shallow.step / shallow.cell * ((bb + hb) - (ba + ha));
+    // A queda livre (spec 050, US6): a superfície de um lado abaixo do chão do outro — a água do alto sai pela borda
+    // na velocidade crítica, √(g h) (a vazão da borda de uma queda), e o que está embaixo não a segura. Sem isto o
+    // desnível inteiro da queda acelerava a face até o limite, e o trecho de cima esvaziava.
+    if (!dry_a && bb + hb < ba) {
+        next = sqrt(shallow.gravity * ha);
+    } else if (!dry_b && ba + ha < bb) {
+        next = -sqrt(shallow.gravity * hb);
+    }
     // O atrito do fundo (Manning), implícito: g n² |v| / h^(4/3).
     if (shallow.manning > 0.0) {
         let depth = max(0.5 * (ha + hb), shallow.dry);

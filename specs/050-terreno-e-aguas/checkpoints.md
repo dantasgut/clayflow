@@ -293,3 +293,14 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
 - **Borrifo, espuma e bolhas da região**: `particleWater({ look })` cria também as partículas secundárias que já
   existiam (`DiffuseParticles` com o corpo da região como origem); `spray: false` as tira.
 - Regressões: `waterCoupling` (4 casos), `fluidSurface`, 3 194 testes.
+
+## 2026-12-26 (tarde) — A queda nas águas rasas (fase H, a parte da vazão)
+
+- **A condição da queda livre**: na face em que a superfície de um lado fica abaixo do chão do outro, a água do alto
+  sai na velocidade crítica √(g h). Antes o desnível inteiro acelerava a face até o limite e o trecho de cima
+  esvaziava. A mesma regra na referência da CPU.
+- **Caso `queda`** (smoke `shallowWater`: o canal do caso `rio` com 5 m de queda): a vazão acima, na queda e abaixo
+  2,998 / 2,999 / 2,993 m³/s (a fonte: 3); na borda 0,373 m de água a 1,91 m/s (a crítica: 1,91 m/s).
+- Regressões: `shallowWater` rio, barragem, repouso; `terrain` rede.
+- **Falta da fase H**: de perto, a água da queda em partículas com a névoa (T083 — pede o pedido de região pela
+  quebra, T073); de longe, a espuma na lâmina (T084 — pede a espuma, T077).
