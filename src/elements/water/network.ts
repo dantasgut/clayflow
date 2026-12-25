@@ -15,7 +15,7 @@ import { CELLS } from '../nodes/set/schemas';
 import { setCommon } from '../nodes/set/shaders';
 import { SetNodeKernels } from '../nodes/set/SetNodeKernels';
 import { waterNetworkSample } from './shaders';
-import { WaterNetwork, type WaterNetworkOptions } from './WaterNetwork';
+import { WaterNetwork, type ReliefRule, type WaterNetworkOptions } from './WaterNetwork';
 
 // A rede de água de um relevo (spec 050, US2), montada como grafo de geometria: o campo em grade do domínio, as
 // regras por célula da rede (`nodes.terrain.*`) em repetições com teto de passadas por quadro, e o nó que grava o
@@ -153,12 +153,7 @@ export const waterNetworkOutput = defineSetNode({
     },
 });
 
-/** A regra de altura de um relevo: os nós, as ligações e a saída (`f32`), com a posição em `graphArgument('position')`. */
-export interface ReliefRule {
-    readonly nodes: ConstructorParameters<typeof NodeGraph>[0]['nodes'];
-    readonly links: NonNullable<ConstructorParameters<typeof NodeGraph>[0]['links']>;
-    readonly output: string;
-}
+export type { ReliefRule };
 
 /**
  * O grafo que calcula a rede de água do relevo `relief` (a regra de altura; no domínio, o lado da célula é o da rede:
@@ -249,8 +244,26 @@ export function waterNetworkGraph(network: WaterNetwork, relief: ReliefRule): No
         graph.net_lower = nodes.math.min;
         graph.net_slide = nodes.terrain.talus.with({ talus: o.talus });
         links.push(['net_before.value', 'net_lower.a'], ['net_reached.value', 'net_lower.b']);
+        // A resistência da rocha: o perfil não desce mais que ela abaixo do relevo, em cada passada — rio acima do
+        // ponto que resistiu, o perfil parte da cota que ficou (a queda fica onde a rocha é dura).
+        let profile = 'net_profile.value';
+        if (o.resistance !== undefined) {
+            Object.assign(graph, o.resistance.nodes);
+            links.push(...o.resistance.links);
+            store('net_hard', 'hard', 'f32', o.resistance.output);
+            graph.net_hardness = attributeInput('hard', 'f32', 'cell').with({});
+            graph.net_floor = nodes.math.sub;
+            graph.net_hold = nodes.math.max;
+            links.push(
+                ['net_before.value', 'net_floor.a'],
+                ['net_hardness.value', 'net_floor.b'],
+                ['net_profile.value', 'net_hold.a'],
+                ['net_floor.value', 'net_hold.b'],
+            );
+            profile = 'net_hold.value';
+        }
         store('net_bed0', 'bed', 'f32', 'net_level.value');
-        repeat('net_bed', 'bed', 'net_profile.value', long);
+        repeat('net_bed', 'bed', profile, long);
         store('net_carved', 'bed', 'f32', 'net_lower.value');
         repeat('net_talus', 'bed', 'net_slide.value', Math.max(64, n / 4));
         drain('net_b', 'bed');

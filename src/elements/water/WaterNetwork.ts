@@ -5,9 +5,17 @@ import { FieldType } from '../../scene/descriptors/FieldType';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
+import type { NodeGraph } from '../../scene/graph/NodeGraph';
 
 /** Segundos de um ano (a chuva é declarada em m/ano). */
 const YEAR = 365.25 * 24 * 3600;
+
+/** Uma regra por ponto do relevo: os nós, as ligações e a saída (`f32`), com a posição em `graphArgument('position')`. */
+export interface ReliefRule {
+    readonly nodes: ConstructorParameters<typeof NodeGraph>[0]['nodes'];
+    readonly links: NonNullable<ConstructorParameters<typeof NodeGraph>[0]['links']>;
+    readonly output: string;
+}
 
 /** Uma nascente: o ponto (x, z) no plano e a vazão (m³/s). */
 export interface WaterSpring {
@@ -47,6 +55,13 @@ export interface WaterNetworkOptions {
     readonly fallSlope?: number;
     /** A erosão: com `false` o relevo fica como é e só a rede de água é calculada sobre ele. Padrão `true`. */
     readonly erosion?: boolean;
+    /**
+     * A resistência da rocha: a regra que dá, em cada ponto, o máximo (m) que a água escava ali abaixo do relevo. Onde
+     * ela é pequena o rio não aprofunda o vale e o degrau do relevo fica — uma queda; rio acima o perfil recomeça da
+     * cota que ficou. Padrão: sem limite (a rocha cede até o perfil de equilíbrio). Os nós dela não podem repetir os
+     * identificadores dos da regra do relevo (a não ser o mesmo nó, como o argumento da posição).
+     */
+    readonly resistance?: ReliefRule;
     /** Passadas por quadro, no máximo, enquanto a rede é calculada. Padrão 96. */
     readonly passesPerFrame?: number;
 }
@@ -102,8 +117,9 @@ export class WaterNetwork extends Entity<WaterNetworkData> implements Resource {
     state: ResourceState = ResourceState.Uninitialized;
 
     /** As opções com os padrões (o grafo da rede as lê). */
-    readonly options: Required<Omit<WaterNetworkOptions, 'center'>> & {
+    readonly options: Required<Omit<WaterNetworkOptions, 'center' | 'resistance'>> & {
         readonly center: readonly [number, number];
+        readonly resistance: ReliefRule | undefined;
     };
 
     /**
@@ -141,6 +157,7 @@ export class WaterNetwork extends Entity<WaterNetworkData> implements Resource {
             channelDepth: positive('channelDepth', options.channelDepth ?? 0.6),
             fallSlope: positive('fallSlope', options.fallSlope ?? 0.5),
             erosion: options.erosion ?? true,
+            resistance: options.resistance,
             passesPerFrame: Math.max(1, Math.trunc(options.passesPerFrame ?? 96)),
         });
         const o = this.options;

@@ -24,6 +24,8 @@ fn coupling_region_main() {
     // A velocidade média das partículas (m/s).
     let speed = f32(atomicExchange(&coupling_counters[COUPLING_SPEED], 0u)) / 1000.0 / f32(max(alive, 1u));
     let asked = (request >> 22u) > 0u;
+    // O pedido de um toque (o de uma queda, de prioridade menor, não conta como negado: ela segue com a lâmina).
+    let touch = (request >> 22u) >= 512u;
     let cell = request & 0x3fffffu;
     let at = vec2i(i32(cell % shallow_water.width), i32(cell / shallow_water.width));
     var region = coupling_region;
@@ -35,7 +37,7 @@ fn coupling_region_main() {
     } else if (region.state == COUPLING_ACTIVE) {
         region.age += 1u;
         let touched = asked && all(at >= region.lo) && all(at < region.hi);
-        if (asked && !touched) { atomicAdd(&coupling_counters[COUPLING_DENIED], 1u); }
+        if (touch && !touched) { atomicAdd(&coupling_counters[COUPLING_DENIED], 1u); }
         // A calma conta em passos da física (o quadro lento dá vários de uma vez).
         region.calm = select(region.calm + max(time.steps, 1u), 0u, touched || speed > coupling.calm_speed);
         if (region.calm >= coupling.calm_frames) { region.state = COUPLING_DISSOLVING; }
@@ -55,7 +57,7 @@ fn coupling_region_main() {
             region.calm = 0u;
             region.age = 0u;
             region.floor = fill.y;
-        } else {
+        } else if (touch) {
             atomicAdd(&coupling_counters[COUPLING_DENIED], 1u);
         }
     }
