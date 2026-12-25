@@ -46,10 +46,21 @@ const [NZ, CELL, DEPTH] = [96, 0.25, 1];
 let NX = 96;
 
 // Um lago de fundo plano com praia: a 8 m do centro o fundo sobe 0,5 m por metro e sai da água.
-const shore = (tag: string, level: number, long = 8, floor = 0): ShallowWaterRules['bed'] => ({
+const shore = (
+    tag: string,
+    level: number,
+    long = 8,
+    floor = 0,
+    center: readonly [number, number] = [0, 0],
+): ShallowWaterRules['bed'] => ({
     nodes: {
         [`${tag}_at`]: graphArgument('position'),
         [`${tag}_xyz`]: nodes.math.split3,
+        // O lago em volta do centro dele (a regra recebe o ponto do mundo).
+        [`${tag}_cx`]: nodes.math.value.with({ value: center[0] }),
+        [`${tag}_cz`]: nodes.math.value.with({ value: center[1] }),
+        [`${tag}_dx`]: nodes.math.sub,
+        [`${tag}_dz`]: nodes.math.sub,
         [`${tag}_ax`]: nodes.math.abs,
         [`${tag}_az`]: nodes.math.abs,
         // A praia começa a `long` m do centro em x e a 8 m em z.
@@ -71,8 +82,12 @@ const shore = (tag: string, level: number, long = 8, floor = 0): ShallowWaterRul
     },
     links: [
         [`${tag}_at.value`, `${tag}_xyz.v`],
-        [`${tag}_xyz.x`, `${tag}_ax.x`],
-        [`${tag}_xyz.z`, `${tag}_az.x`],
+        [`${tag}_xyz.x`, `${tag}_dx.a`],
+        [`${tag}_cx.value`, `${tag}_dx.b`],
+        [`${tag}_xyz.z`, `${tag}_dz.a`],
+        [`${tag}_cz.value`, `${tag}_dz.b`],
+        [`${tag}_dx.value`, `${tag}_ax.x`],
+        [`${tag}_dz.value`, `${tag}_az.x`],
         [`${tag}_ax.value`, `${tag}_near.a`],
         [`${tag}_gap.value`, `${tag}_near.b`],
         [`${tag}_near.value`, `${tag}_far.a`],
@@ -143,7 +158,10 @@ async function scene(
     const long = 0.5 * NX * CELL - 4;
     const water = shallowWater(
         { resolution: [NX, NZ], cell: CELL, ...(options.center ? { center: options.center } : {}) },
-        { bed: shore('bed', 0, long, options.floor ?? 0), depth: shore('depth', DEPTH, long) },
+        {
+            bed: shore('bed', 0, long, options.floor ?? 0, options.center),
+            depth: shore('depth', DEPTH, long, 0, options.center),
+        },
     );
     app.world.insert(water);
     app.world.insert(new WaterBodies({ water: 'shallow' }));
