@@ -41,8 +41,8 @@ fn coupling_place(k: u32, centre: vec2f) -> vec2f {
 }
 
 // Faz nascer `n` partículas na célula de centro `centre`. Com `column`, a coluna inteira a partir do chão `base`, em
-// camadas; sem, sobre a água que há — empilhadas acima da altura `base` (o topo da coluna da célula), num lugar da
-// camada que muda a cada quadro e só se repete depois de `per_side`² quadros, quando as do quadro de antes já caíram:
+// camadas; sem, sobre a água que há — logo acima da altura `base` (o topo da coluna da célula), em lugares da camada
+// que mudam a cada quadro e só se repetem quando as de antes já caíram:
 // a partícula que entra pela troca não nasce dentro de outra (nascida dentro, o solver as separava de uma vez e a
 // água saltava em gotas, quadro após quadro). Devolve quantas nasceram.
 fn coupling_spawn(n: u32, centre: vec2f, base: f32, column: bool, v: vec2f) -> u32 {
@@ -58,8 +58,8 @@ fn coupling_spawn(n: u32, centre: vec2f, base: f32, column: bool, v: vec2f) -> u
             let xz = coupling_place(j, centre);
             at = vec3f(xz.x, base + (f32(j / (m * m)) + 0.5) * coupling.spacing, xz.y);
         } else {
-            let xz = coupling_place(coupling_region.age, centre);
-            at = vec3f(xz.x, base + (f32(j) + 0.5) * coupling.spacing, xz.y);
+            let xz = coupling_place(u32(COUPLING_BIRTHS) * coupling_region.age + j, centre);
+            at = vec3f(xz.x, base + 0.5 * coupling.spacing, xz.y);
         }
         coupling_birth(slot, at, v);
     }
@@ -115,7 +115,12 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     } else if (coupling_region.state == COUPLING_ACTIVE) {
         // A troca: o volume que as águas rasas fizeram entrar vira partículas no topo da coluna; o que fizeram sair,
         // partículas a retirar.
-        let owed = i32(trunc(held.y / volume));
+        // Só quando o volume acumulado passa de meia camada: a contagem de partículas de uma célula oscila de quadro a
+        // quadro, o fluxo da borda oscila com ela, e sem a folga a região trocava partículas sem parar (nascendo, elas
+        // se viam como colunas sobre a água).
+        let slack = i32(coupling.per_side * coupling.per_side / 2u);
+        var owed = i32(trunc(held.y / volume));
+        if (abs(owed) < slack) { owed = 0; }
         if (owed > 0) {
             // Sobre a coluna: a altura que as partículas da célula teriam em camadas cheias (a coluna de verdade
             // fica um pouco abaixo dela — o solver a comprime).

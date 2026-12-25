@@ -16,7 +16,7 @@ import { setCommon } from '../nodes/set/shaders';
 import { SetNodeKernels } from '../nodes/set/SetNodeKernels';
 import type { ReliefRule } from './network';
 import { ShallowWater, type ShallowWaterOptions } from './ShallowWater';
-import { shallowWaterSample } from './shaders';
+import { shallowWaterHeldResource, shallowWaterSample } from './shaders';
 
 // As águas rasas montadas pelo caminho de autoria (spec 050, US5): o grafo que grava o chão, a fonte, o nível imposto e
 // a profundidade inicial do `ShallowWater` (regras por célula), os nós que leem a água, e a malha da superfície.
@@ -232,8 +232,15 @@ fn node_shallow_water_stream(at: vec2f) -> vec3f {
     let s = shallow_water_at(at);
     return vec3f(s.z, s.y, s.w);
 }
+
+// 1 se a célula do ponto está segurada pela água de partículas (spec 050, US4), 0 se não.
+fn node_shallow_water_held(position: vec3f) -> f32 {
+    let c = vec2i(round((position.xz - shallow_water.origin) / shallow_water.cell));
+    if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) { return 0.0; }
+    return select(0.0, 1.0, shallow_water_held[u32(c.y) * shallow_water.width + u32(c.x)].x > 0.0);
+}
 `,
-    requires: [shallowWaterSample],
+    requires: [shallowWaterSample, shallowWaterHeldResource],
 });
 
 /** Os nós de regra que leem um corpo de águas rasas. */
@@ -242,6 +249,8 @@ export interface ShallowWaterNodes {
     readonly surface: NodeDefinition;
     /** `stream(at)`: no ponto do plano `at`, (a velocidade em x, a profundidade, a velocidade em z). */
     readonly stream: NodeDefinition;
+    /** `held(position)`: 1 onde a água do ponto é de partículas (a região da água acionada), 0 onde é do corpo. */
+    readonly held: NodeDefinition;
 }
 
 const readers = new WeakMap<ShallowWater, ShallowWaterNodes>();
@@ -272,6 +281,14 @@ export function shallowWaterNodes(water: ShallowWater): ShallowWaterNodes {
                 fn: 'node_shallow_water_stream',
                 subject: water,
             }),
+            held: defineNode({
+                name: `water.shallow.held.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_shallow_water_held',
+                subject: water,
+            }),
         });
         readers.set(water, known);
     }
@@ -298,6 +315,10 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             world: nodes.math.add3,
             level: shallowWaterNodes(water).surface,
             lift: nodes.set.displace.with({ scale: 1 }),
+            // Onde a água é de partículas (a região da água acionada), a malha tem um buraco: a superfície ali é a
+            // das partículas. A regra lê o ponto do corpo antes de a altura entrar (a grade plana).
+            held: shallowWaterNodes(water).held,
+            open: nodes.set.cullTriangles,
             normals: nodes.set.recomputeNormals,
             out: nodes.set.meshOutput,
         },
@@ -307,7 +328,10 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             ['world.value', 'level.position'],
             ['level.value', 'lift.height'],
             ['grid.mesh', 'lift.mesh'],
-            ['lift.mesh', 'normals.mesh'],
+            ['world.value', 'held.position'],
+            ['held.value', 'open.selection'],
+            ['lift.mesh', 'open.mesh'],
+            ['open.mesh', 'normals.mesh'],
             ['normals.mesh', 'out.mesh'],
         ],
     });

@@ -28,6 +28,7 @@ import { pattern } from './pattern';
 import { output } from './output';
 import {
     compact,
+    cullTriangles,
     displace,
     distributeOnMesh,
     distributeSpaced,
@@ -118,6 +119,7 @@ export type { CameraArgument, ParticleArgument } from './input';
 const set = {
     grid,
     displace,
+    cullTriangles,
     recomputeNormals,
     distributeOnMesh,
     distributeSpaced,

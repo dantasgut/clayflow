@@ -27,6 +27,7 @@ import cellsMeshTrianglesSource from '../../gpu/wgsl/nodes/set/set_cells_mesh_tr
 import cellFrameSource from '../../gpu/wgsl/nodes/set/set_cell_frame.wgsl?raw';
 import gridSource from '../../gpu/wgsl/nodes/set/set_grid.wgsl?raw';
 import displaceReadySource from '../../gpu/wgsl/nodes/set/set_displace_ready.wgsl?raw';
+import cullSource from '../../gpu/wgsl/nodes/set/set_cull.wgsl?raw';
 import displaceSource from '../../gpu/wgsl/nodes/set/set_displace.wgsl?raw';
 import normalsSource from '../../gpu/wgsl/nodes/set/set_normals.wgsl?raw';
 import densityReadySource from '../../gpu/wgsl/nodes/set/set_density_ready.wgsl?raw';
@@ -49,6 +50,7 @@ import {
     CellsParamsSchema,
     CellsMeshParamsSchema,
     SetCellSchema,
+    CullParamsSchema,
     DisplaceParamsSchema,
     DistributeParamsSchema,
     GridParamsSchema,
@@ -120,6 +122,7 @@ export const setResources = Object.freeze({
     grid: params('grid', GridParamsSchema),
     displace: params('displace', DisplaceParamsSchema),
     normals: params('normals', NormalsParamsSchema),
+    cull: params('cull', CullParamsSchema),
     normalsAccum: storage('normals_accum', 'read_write', { wgsl: 'atomic<i32>', array: true }),
     distribute: params('distribute', DistributeParamsSchema),
     distributeRecords: storage('distribute_records', 'read_write', {
@@ -283,6 +286,38 @@ export const displaceSelectionTarget = vertexFieldTarget(
     'displace_selection_graph',
     'DisplaceSelectionParams',
 );
+
+/** Entrada `selection` de `set.cullTriangles` (spec 050): `cull_selection(position, normal, uv) -> f32`, pronto = 0 (nenhum). */
+export const cullSelection: BindablePoint = Object.freeze({
+    name: 'cull_selection',
+    ready: wgslModule({
+        name: 'cull_selection_ready',
+        source: '// A seleção pronta do nó `set.cullTriangles` (spec 050): nenhum vértice (verdadeiro acima de 0,5).\nfn cull_selection(position: vec3f, normal: vec3f, uv: vec2f) -> f32 {\n    return 0.0;\n}\n',
+    }),
+});
+
+/** Alvo do grafo de ponto da entrada `selection` de `set.cullTriangles`. */
+export const cullSelectionTarget = vertexFieldTarget(
+    'set.cullTriangles.selection',
+    'cull_selection_graph',
+    'CullSelectionParams',
+);
+
+/** `set.cullTriangles`. */
+export const setCull = wgslModule({
+    name: 'set_cull',
+    source: cullSource,
+    requires: [
+        setCommon,
+        setCount,
+        cullSelection.ready,
+        R.cull,
+        R.verticesIn,
+        R.trianglesIn,
+        R.trianglesOut,
+    ],
+    structs: [CullParamsSchema, MeshVertexSchema, MeshTriangleSchema],
+});
 
 /** `set.displace`. */
 export const setDisplace = wgslModule({

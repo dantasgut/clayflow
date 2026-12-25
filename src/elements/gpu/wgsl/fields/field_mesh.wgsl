@@ -132,8 +132,14 @@ fn field_mesh_main(
     if (brick >= min(field_counts[0].count, fluid_field.sizes.y)) { return; }
     let b = brick_at_field(brick).xyz;
     let voxel = field_voxel();
+    // Os limites do campo no plano (em voxels): com a água de fora em volta da região das partículas (spec 050, T076)
+    // são os da região com a faixa, e a malha acaba neles — ali começa a malha da água de fora.
+    let low = vec2i(brick_bound_field(0u), brick_bound_field(2u));
+    let high = vec2i(brick_bound_field(3u), brick_bound_field(5u));
     for (var cell = lid; cell < BRICK_VOXELS; cell += WORKGROUP_SIZE) {
         let v0 = vec3i(i32(cell % 8u), i32((cell / 8u) % 8u), i32(cell / 64u));
+        let corner = (b * BRICK_SIDE + v0).xz;
+        if (any(corner < low) || any(corner + vec2i(1) > high)) { continue; }
         var c: array<vec4f, 8>;
         var any_in = false;
         var any_out = false;

@@ -299,7 +299,7 @@ export const shallowWaterWakeResource = wgslResource({
 });
 
 /** As células seguradas pela água de partículas (`ShallowWater.held`), leitura. */
-const shallowWaterHeldResource = wgslResource({
+export const shallowWaterHeldResource = wgslResource({
     name: 'shallow_water_held',
     binding: { storage: 'read' },
     type: { wgsl: 'vec4f', array: true },
@@ -413,6 +413,19 @@ const waterQueryKernelOf = (
 export const waterQueryKernels = Object.freeze({
     ocean: waterQueryKernelOf('water_query_ocean', waterSurfaceOcean),
     shallow: waterQueryKernelOf('water_query_shallow', waterSurfaceShallow),
+});
+
+/** A água de fora da região das partículas para o campo da superfície (o ponto `field_bath`): as águas rasas da cena. */
+export const shallowWaterBath = wgslModule({
+    name: 'field_bath_level_shallow',
+    source: /* wgsl */ `
+// As águas rasas no ponto do plano: (a altura da superfície, a do chão); no seco, as duas a do chão.
+fn field_bath_level(xz: vec2f) -> vec2f {
+    let s = shallow_water_at(xz);
+    return vec2f(s.x, s.x - max(s.y, 0.0));
+}
+`,
+    requires: [shallowWaterSample],
 });
 
 // ── A água de partículas acionada (spec 050, US4) ──────────────────────────────────────────────────────────────────

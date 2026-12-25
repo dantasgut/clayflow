@@ -49,6 +49,9 @@ import { RayScene } from '../raytrace/RayScene';
 import { RayWave } from '../raytrace/RayWave';
 import { isFieldBody } from './fieldBody';
 import { DensitySurface } from './DensitySurface';
+import { ParticleRegion } from '../physics/ParticleRegion';
+import { ShallowWater } from '../water/ShallowWater';
+import { FieldBath } from './FieldBath';
 import { DensityFieldFunction } from '../particles/sampling/DensityFieldFunction';
 import { densityFieldPoint } from '../particles/shaders';
 import { bindPoints } from '../../scene/shaders/bindPoints';
@@ -101,6 +104,9 @@ import {
     fieldFilmDrip,
     fieldFilmStep,
     fieldDensity,
+    fieldBathFill,
+    fieldBathMark,
+    fieldBathPoint,
     fieldFunctionFill,
     fieldFunctionMark,
     fieldGather,
@@ -122,6 +128,7 @@ export interface FluidFieldSlots extends SlotMap {
     readonly lightViewAtlas: SingletonSlot<true>;
     /** As superfícies de nível de campos de densidade (spec 047, T104): a função do campo e a caixa. */
     readonly levelSets: EntitiesSlot;
+    readonly bath: SingletonSlot<true>;
     /** Os corpos de partículas (os de superfície de fluido, `isFieldBody`, entram no campo). */
     readonly bodies: EntitiesSlot;
     /** A estrutura de raios: a composição das funções `material` dos acertos, onde a do corpo tem o seu índice. */
@@ -201,6 +208,26 @@ const LIGHT_MAP: PipelineDescriptor = {
 };
 
 /** Corpo de água acompanhado: a aparência pela função `material` (o grafo). */
+const BATH_MARK = 'field_bath_mark';
+const BATH_BOUNDS = 'field_bath_bounds';
+const BATH_FILL = 'field_bath_fill';
+
+/** Prepara os três programas da água de fora, com a função `level` no ponto `field_bath`. */
+function prepareBath(ctx: Ctx, level: WgslModule): void {
+    const point = new Map([[fieldBathPoint, level]]);
+    const kernels = [
+        [BATH_MARK, fieldBathMark, 'field_bath_mark_main'],
+        [BATH_BOUNDS, fieldBathMark, 'field_bath_bounds_main'],
+        [BATH_FILL, fieldBathFill, 'field_bath_fill_main'],
+    ] as const;
+    for (const [id, host, entry] of kernels)
+        ctx.prepare({ id, role: 'compute', shader: bindPoints(host, point), entryPoints: [entry] });
+}
+
+function releaseBath(ctx: Ctx): void {
+    for (const id of [BATH_MARK, BATH_BOUNDS, BATH_FILL]) ctx.release(id);
+}
+
 interface FieldBody {
     readonly entity: EntityId;
     readonly body: ParticleBody;
@@ -342,6 +369,13 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
         use.descriptor(FluidField.schema, 'counts', { access: 'readWrite' }),
+        // A água de fora em volta da região das partículas (spec 050, T076): as paredes da região e a água por altura
+        // (as águas rasas) deste quadro. O chão que um grafo que consulta a cena grava (o trecho de rio) vem depois da
+        // estrutura de raios, que vem depois do campo: desse o campo lê o do quadro anterior.
+        use.descriptor(ParticleRegion.schema, 'walls', { after: ['WaterCouplingFlow'] }),
+        ...(['state', 'ground'] as const).map((id) =>
+            use.descriptor(ShallowWater.schema, id, { after: ['ShallowWaterFlow', 'GraphFlow'] }),
+        ),
         // Os pingos que voltam ao corpo: o campo escreve nas partículas depois do solver delas.,
         use.pool(SPHSchema.name, {
             access: 'readWrite',
@@ -373,6 +407,9 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     private waveRevision = -1;
     private closuresPrepared = false;
     private order: FieldBody[] = [];
+    /** A água de fora (spec 050, T076): os blocos da caixa de marcação (0 sem ela) e a função dos programas. */
+    private bathBricks = 0;
+    private bathPrepared: WgslModule | undefined;
     /** As superfícies de nível do campo, na ordem dos corpos delas (depois dos de fluido). */
     private functions: FieldFunction[] = [];
     private readonly functionDraws: PerStepUniforms;
@@ -429,6 +466,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             lightViewAtlas: slot.singleton(LightViewAtlas.schema, { optional: true }),
             bodies: slot.entities({ all: [ParticleBody] }),
             levelSets: slot.entities({ all: [DensitySurface, DensityFieldFunction] }),
+            // A água de fora em volta da região das partículas (spec 050, T076).
+            bath: slot.singleton(FieldBath.schema, { optional: true }),
             rays: slot.singleton(RayScene.schema, { optional: true }),
             particlePhysics: slot.singleton(ParticlePhysics.schema, { optional: true }),
             time: slot.singleton(Time.schema, { optional: true }),
@@ -605,6 +644,18 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 mark.bindTo(pass.bind, { draw: [this.functionDraws.offset(j)] });
                 pass.dispatch.invocations(f.dims[0] * f.dims[1] * f.dims[2], MARK_GROUP);
             });
+            // A água de fora em volta da região das partículas (spec 050, T076): os blocos da faixa e os limites do
+            // campo no plano.
+            const bath = this.bathPass(bound, BATH_MARK);
+            const bounds = this.bathPass(bound, BATH_BOUNDS);
+            if (bath !== undefined && bounds !== undefined) {
+                pass.bind.setPipeline(bath.spec);
+                bath.bindTo(pass.bind);
+                pass.dispatch.invocations(this.bathBricks, MARK_GROUP);
+                pass.bind.setPipeline(bounds.spec);
+                bounds.bindTo(pass.bind);
+                pass.dispatch.invocations(1, 1);
+            }
             this.run(pass, at(LINKS), work.bricks, W);
         });
         // O nível e o volume do quadro foram para a fatia do canal do estado (a limpeza): o seguinte a lê como a anterior.
@@ -668,6 +719,14 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     fill.bindTo(pass.bind, { draw: [this.functionDraws.offset(j)] });
                     pass.dispatch.workgroupsIndirect(counts, SET_COUNT_DISPATCH_OFFSET);
                 });
+            });
+        // A densidade da água de fora nos voxels da faixa (spec 050, T076).
+        const bathFill = this.bathPass(bound, BATH_FILL);
+        if (bathFill !== undefined)
+            frame.compute('FluidFieldFlow.bath', (pass) => {
+                pass.bind.setPipeline(bathFill.spec);
+                bathFill.bindTo(pass.bind);
+                pass.dispatch.workgroupsIndirect(counts, SET_COUNT_DISPATCH_OFFSET);
             });
         const indirect = (label: string, kernels: readonly PipelineDescriptor[]): void => {
             frame.compute(label, (pass) => {
@@ -896,9 +955,11 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         this.active = this.particles > 0 || this.functions.length > 0;
         field.setVolume(this.active);
         if (!this.active) return;
+        this.syncBath(ctx, physics, spacing);
         const bricks =
             Math.max(64, Math.ceil(this.particles / FIELD_PARTICLES_PER_BRICK))
-            + this.functions.reduce((n, f) => n + f.dims[0] * f.dims[1] * f.dims[2], 0);
+            + this.functions.reduce((n, f) => n + f.dims[0] * f.dims[1] * f.dims[2], 0)
+            + this.bathBricks;
         const sizeBefore = this.scratchSize;
         const bricksBefore = field.capacity.bricks;
         field.reserve({ bricks, table: bricks * 4 });
@@ -1127,6 +1188,46 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 fill: `function_fill:${key}`,
             };
         });
+    }
+
+    /** O programa `id` da água de fora, se há um `FieldBath` na cena e o programa já compilou. */
+    private bathPass(bound: BoundFlow<FluidFieldSlots>, id: string): PreparedCompute | undefined {
+        if (this.bathBricks === 0) return undefined;
+        const p = bound.pipelines.get(id);
+        return p?.role === 'compute' && p.ready ? (p as PreparedCompute) : undefined;
+    }
+
+    /**
+     * A água de fora em volta da região das partículas (spec 050, T076): a caixa de marcação em blocos (a região maior
+     * com a faixa e um bloco de folga, do chão à superfície), o corpo das partículas no campo, a âncora — no dado do
+     * `FieldBath` — e os programas com a função da água de fora no ponto `field_bath`.
+     */
+    private syncBath(ctx: Ctx, physics: ParticlePhysics | undefined, spacing: number): void {
+        const bath = ctx.bound.slots.bath?.resource as FieldBath | undefined;
+        const body = bath === undefined ? -1 : this.order.findIndex((b) => b.body === bath.body);
+        if (bath === undefined || body < 0) {
+            if (this.bathPrepared !== undefined) releaseBath(ctx);
+            this.bathPrepared = undefined;
+            this.bathBricks = 0;
+            return;
+        }
+        const brick = FIELD_BRICK * FIELD.voxel * spacing;
+        const side = Math.ceil((2 * (bath.radius + bath.margin)) / brick) + 2;
+        const layers = Math.ceil(bath.depth / brick) + 3;
+        this.bathBricks = side * side * layers;
+        const anchor = (physics ?? ParticlePhysics.defaults).anchor;
+        const shift = [0, 1, 2].map((k) => anchor[k]! * BLOCK_SIZE);
+        const now = bath.data;
+        const dims = [side, layers, side, body + 1];
+        if (shift.some((v, k) => now.shift[k] !== v) || dims.some((v, k) => now.dims[k] !== v))
+            bath.data = {
+                shift: [shift[0]!, shift[1]!, shift[2]!, bath.margin],
+                dims: [side, layers, side, body + 1],
+            };
+        if (this.bathPrepared === bath.level) return;
+        if (this.bathPrepared !== undefined) releaseBath(ctx);
+        this.bathPrepared = bath.level;
+        prepareBath(ctx, bath.level);
     }
 
     /** As regiões das superfícies de nível, uma por função (escritas quando mudam). */

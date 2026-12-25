@@ -45,7 +45,7 @@ const COUPLING_DISSOLVING: u32 = 2u;
 const COUPLING_PARKED_Y: f32 = -1.0e7;
 
 // Partículas que nascem numa célula por quadro pela troca, no máximo (encher a célula não tem este teto).
-const COUPLING_BIRTHS: i32 = 4;
+const COUPLING_BIRTHS: i32 = 2;
 
 fn coupling_cell_count() -> u32 {
     return shallow_water.width * shallow_water.height;

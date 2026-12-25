@@ -1,8 +1,10 @@
 import type { Entity } from '../../scene/contracts/Entity';
+import { FieldBath } from '../fields/FieldBath';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { ParticlePhysics } from '../physics/ParticlePhysics';
 import { ParticleRegion } from '../physics/ParticleRegion';
 import type { ShallowWater } from './ShallowWater';
+import { shallowWaterBath } from './shaders';
 import { WaterCoupling } from './WaterCoupling';
 
 /** Opções de `particleWater`. Unidades do SI. */
@@ -87,11 +89,20 @@ export function particleWater(
         ...(options.calm === undefined ? {} : { calm: options.calm }),
         ...(options.trigger === undefined ? {} : { trigger: options.trigger }),
     });
+    // No desenho, a superfície das partículas se junta à das águas rasas: o campo cobre meia célula além das paredes
+    // (até onde a malha das águas rasas tem o buraco) com a água de fora.
+    const bath = new FieldBath({
+        body: particles,
+        level: shallowWaterBath,
+        margin: 0.5 * water.cell,
+        radius: options.radius ?? 1.5,
+        depth: options.depth ?? 1,
+    });
     return {
         coupling,
         particles,
         physics,
         region,
-        entities: [physics, region, particles, coupling],
+        entities: [physics, region, particles, coupling, bath],
     };
 }

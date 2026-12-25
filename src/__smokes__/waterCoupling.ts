@@ -14,6 +14,7 @@ import {
     graphArgument,
     nodes,
     FluidBody,
+    freshWater,
     ParticlePhysics,
     particleWater,
     RigidBody,
@@ -130,6 +131,10 @@ async function scene(
         radius: 1,
         calm: options.calm ?? 1,
         depth: DEPTH,
+        // `?look`: com a aparência da água nas partículas (o campo da superfície entra no quadro).
+        ...(new URLSearchParams(location.search).get('look') === null
+            ? {}
+            : { look: freshWater() }),
     });
     for (const e of wet.entities) app.world.insert(e);
     populate(app);

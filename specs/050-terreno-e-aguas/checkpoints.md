@@ -262,3 +262,21 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   quadrado mais escuro (a malha da água do lago continua desenhada por cima da superfície das partículas — duas
   camadas de água); a superfície das partículas é encaroçada ao lado da do lago, lisa; e com a região viva a cena cai
   para 6 a 8 quadros por segundo.
+
+## 2026-12-26 — A junção no desenho: o buraco na malha do lago e a água de fora no campo (T076, em andamento)
+
+- **Buraco na malha do lago**: nó novo `set.cullTriangles` (tira os triângulos com vértice selecionado) e o nó
+  `held` das águas rasas; a malha da superfície não cobre mais a região — sumiu o quadrado escuro (duas camadas).
+- **A água de fora no campo da superfície** (`FieldBath`, em `elements/fields`): numa faixa de meia célula em volta das
+  paredes da região o campo recebe a água do lago como densidade (do chão à superfície), os limites do campo no plano
+  passam a ser os da região com a faixa, e a malha e o raio do campo acabam ali. Sumiu a parede lateral.
+- **O nível do campo** conservava o volume de todas as partículas do corpo, inclusive a reserva retirada: com 16 mil
+  vivas de 20 mil, o nível ia ao mínimo e a superfície inchava (o platô de antes). Agora conta as vivas (na marcação) e
+  soma a água de fora que o campo cobre. Vale para qualquer corpo com reserva (a torneira).
+- **A troca**: a partícula que entra nasce sobre o topo da coluna, até 2 por quadro numa camada só, em lugares que
+  mudam a cada quadro, e só quando o volume acumulado passa de meia camada. Antes nasciam dentro das que estavam ali
+  (gotas a 4 m/s sem parar) e, depois, em colunas visíveis.
+- **Visto num quadro de perto** (cena `pedra-no-lago`): a superfície das partículas fica no nível do lago, sem parede
+  e sem colunas. **Ainda errado**: a água da região e da faixa sai mais clara que a do lago (a mesma aparência, por
+  dois caminhos: volume do campo e malha); a região não se desfez em 6,5 s no aplicativo; 6 a 8 quadros por segundo.
+- Regressões: `waterCoupling` (4 casos) e `fluidSurface` passam; 3 194 testes de unidade.
