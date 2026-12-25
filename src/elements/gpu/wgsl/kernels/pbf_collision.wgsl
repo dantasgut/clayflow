@@ -19,7 +19,8 @@ fn pbf_collision_main(
     // A massa e a restituição do material do corpo da partícula (spec 045), que a predição deixou em `curl.xy`.
     let mass           = particles[i].curl.x;
     let restitution    = particles[i].curl.y;
-    let bound_min      = pbf_params.bound_min;
+    let bound_min      = particle_walls.low.xyz;
+    let bound_max      = particle_walls.high.xyz;
 
     var pos = particles[i].pos.xyz;
     var vel = particles[i].vel.xyz;
@@ -34,9 +35,9 @@ fn pbf_collision_main(
         particles[i].vel = vec4f(0.0);
         return;
     }
-    if (pbf_params.open_bounds != 0u) {
+    if (particle_walls.low.w != 0.0) {
         // Domínio aberto (spec 010): quem sai da caixa é retirado.
-        if (fluid_outside(pos, bound_min, pbf_params.bound_max)) {
+        if (fluid_outside(pos, bound_min, bound_max)) {
             particle_retire(i);
             particles[i].pos = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[i].pos.w);
             // A velocidade sai de (pos − posOld)/dt: a posição anterior vai junto, parada.
@@ -46,7 +47,7 @@ fn pbf_collision_main(
         }
     } else {
         // O chão e as quatro paredes do domínio (C30 da 045).
-        fluid_walls_clamp(&pos, &vel, bound_min, pbf_params.bound_max, restitution);
+        fluid_walls_clamp(&pos, &vel, bound_min, bound_max, restitution);
     }
 
     if (particle_retired(i)) { particle_revive(i); }

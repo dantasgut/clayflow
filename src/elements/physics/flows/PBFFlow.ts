@@ -3,7 +3,7 @@ import { bodySleepSlots } from '../sleep/shaders';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import type { World } from '../../../scene/world/World';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
-import type { ComputePass, Frame } from '../../../scene/contracts/gpu';
+import type { AnyBufferSpec, ComputePass, Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Flow } from '../../../scene/flows/Flow';
@@ -35,8 +35,11 @@ import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics } from '../ParticlePhysics';
+import { ParticleRegion } from '../ParticleRegion';
 import { PBFSimParamsSchema, WET_PINNING_VECS } from '../schemas/simParams';
+import { ParticleWallsSchema } from '../schemas/particleWalls';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
+import { ParticleWalls } from './ParticleWalls';
 import { MaterialTable } from '../material/MaterialTable';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { FluidMaterialRowSchema } from '../material/schemas';
@@ -96,6 +99,7 @@ export interface PBFSlots extends SlotMap {
     readonly gravity: SingletonSlot<true>;
     /** Comportamento das partículas (opcional; padrões do solver). */
     readonly physics: SingletonSlot<true>;
+    readonly region: SingletonSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
     /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
@@ -141,6 +145,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         use.pool(SurfaceCollider.cellSchema.name),
         // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
         use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
+        // As paredes da região posta pela GPU (spec 050, P4).
+        use.descriptor(ParticleRegion.schema, 'walls'),
     ];
     readonly slots: PBFSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
@@ -181,6 +187,10 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
     private readonly materials: MaterialTable;
     /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
     private readonly rebase: ParticleRebase;
+    /** As paredes do domínio no trabalho do estágio (spec 050, P4): os programas leem estas ou as da região da cena. */
+    private readonly walls: ParticleWalls;
+    /** As paredes da região da cena (a fonte da cópia de cada quadro), ou `undefined` sem região. */
+    private regionWalls: AnyBufferSpec | undefined;
 
     constructor(ctx: FlowContext, options: PBFFlowOptions = {}) {
         super();
@@ -209,6 +219,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
+            // A região posta pela GPU (spec 050, P4): com ela, as paredes vêm do descritor `walls` dela.
+            region: slot.singleton(ParticleRegion.schema, { optional: true }),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
@@ -233,6 +245,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         });
         this.params.reserve(1);
         this.rebase = new ParticleRebase(this.work, PBFSchema);
+        this.walls = new ParticleWalls(this.work);
         this.materials = new MaterialTable(this.work, {
             discriminator: 'pbf_materials',
             schema: FluidMaterialRowSchema,
@@ -332,6 +345,10 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
     /** Antes dos subpassos: as partículas de outro bloco passam à âncora do domínio (spec 044). */
     recordBegin(frame: Frame, bound: BoundFlow): void {
         const b = bound as BoundFlow<PBFSlots>;
+        // As paredes da região (spec 050, P4), como a GPU as deixou, para o uniforme que os programas leem.
+        const own = this.walls.buffer;
+        if (this.regionWalls !== undefined && own !== undefined)
+            frame.copy(this.regionWalls, own, ParticleWallsSchema.stride);
         const rebase = b.compute(PARTICLE_REBASE.id);
         frame.compute('PBFFlow.rebase', (pass) => {
             pass.marker('PBFFlow.rebase');
@@ -511,6 +528,13 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         const count = bound.slots.bodies.count;
         this.seenCount = count;
         this.rebase.write(count, physics.anchor);
+        // As paredes: as do `ParticlePhysics`; com uma região na cena, as dela, copiadas a cada quadro (`recordBegin`).
+        const region = bound.slots.region?.resource as ParticleRegion | undefined;
+        this.regionWalls =
+            region === undefined ? undefined : this.work.resources.bufferOf(region, 'walls');
+        if (region === undefined)
+            this.walls.write(physics.domainMin, physics.domainMax, physics.openBounds);
+        else if (this.regionWalls === undefined) this.paramsDirty = true;
         const spacingRatio = physics.particleSpacing / 0.05;
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {

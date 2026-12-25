@@ -27,6 +27,7 @@ import pbfVorticitySource from '../../gpu/wgsl/kernels/pbf_vorticity.wgsl?raw';
 import pbfXsphSource from '../../gpu/wgsl/kernels/pbf_xsph.wgsl?raw';
 import pbfBoundarySource from '../../gpu/wgsl/kernels/pbf_boundary.wgsl?raw';
 import { PBFSchema } from '../../physics/bodies/schemas/PBFSchema';
+import { ParticleWallsSchema, particleWalls } from '../../physics/schemas/particleWalls';
 import { PBFSimParamsSchema } from '../../physics/schemas/simParams';
 
 // Kernels do Position Based Fluids.
@@ -81,6 +82,8 @@ export const pbfResources = Object.freeze({
 });
 const R = pbfResources;
 const own = [WORKGROUP_SIZE.module, stepClock, R.params, R.particles, R.live] as const;
+/** As paredes do domínio (spec 050, P4): do trabalho do estágio ou da região da cena. */
+const walls = [particleWalls] as const;
 const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 
 /** Predição. */
@@ -96,8 +99,9 @@ export const pbfPredict = wgslModule({
         fieldAccelReady,
         fluidMaterial,
         ...own,
+        ...walls,
     ],
-    structs: [PBFSimParamsSchema, PBFSchema],
+    structs: [PBFSimParamsSchema, PBFSchema, ParticleWallsSchema],
 });
 
 /** Fronteira sólida por partícula (Akinci et al. 2012; spec 034): o volume do núcleo nos sólidos e o gradiente dele. */
@@ -111,9 +115,10 @@ export const pbfBoundary = wgslModule({
         colliderSurface,
         fluidMaterial,
         ...own,
+        ...walls,
         R.boundary,
     ],
-    structs: [PBFSimParamsSchema, PBFSchema],
+    structs: [PBFSimParamsSchema, PBFSchema, ParticleWallsSchema],
 });
 
 /** Densidade e λ (restrição unilateral), com a fronteira sólida. */
@@ -144,8 +149,8 @@ export const pbfApply = wgslModule({
 export const pbfExit = wgslModule({
     name: 'pbf_exit',
     source: pbfExitSource,
-    requires: [poolLive, fluidBounds, ...own, fluidParticleLife, fluidExit],
-    structs: [PBFSimParamsSchema, PBFSchema],
+    requires: [poolLive, fluidBounds, ...own, ...walls, fluidParticleLife, fluidExit],
+    structs: [PBFSimParamsSchema, PBFSchema, ParticleWallsSchema],
 });
 
 /** Colisão com o domínio e os colliders. */
@@ -158,10 +163,11 @@ export const pbfCollision = wgslModule({
         fluidBounds,
         fluidMaterial,
         ...own,
+        ...walls,
         fluidParticleLife,
         R.boundaryRead,
     ],
-    structs: [PBFSimParamsSchema, PBFSchema],
+    structs: [PBFSimParamsSchema, PBFSchema, ParticleWallsSchema],
 });
 
 /** Velocidade a partir das posições, com o ancoramento da gota solta (spec 034). */

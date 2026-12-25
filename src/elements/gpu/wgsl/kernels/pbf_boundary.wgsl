@@ -16,8 +16,8 @@ fn pbf_boundary_main(
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
     if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
-    let lo = fluid_walls_min(pbf_params.bound_min, pbf_params.open_bounds);
-    let hi = fluid_walls_max(pbf_params.bound_max, pbf_params.open_bounds);
+    let lo = fluid_walls_min(particle_walls.low.xyz, u32(particle_walls.low.w));
+    let hi = fluid_walls_max(particle_walls.high.xyz, u32(particle_walls.low.w));
     let p = particles[i].pos.xyz;
     let b = fluid_boundary(p, pbf_params.h, pbf_params.h, lo, hi);
     pbf_boundary[i] = b.term;
