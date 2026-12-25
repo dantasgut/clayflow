@@ -22,6 +22,13 @@ export interface TerrainMaterialOptions {
     readonly rock?: readonly [number, number, number];
     /** Rugosidade. Padrão 0,92. */
     readonly roughness?: number;
+    /**
+     * O relevo tem rede de água (`terrain({ water })`): a malha leva a marca de leito e margem, e o material pinta o
+     * leito de cascalho e escurece a margem molhada. Padrão `false`.
+     */
+    readonly water?: boolean;
+    /** A cor do leito dos rios. Padrão cascalho (0,36, 0,33, 0,28). */
+    readonly bed?: readonly [number, number, number];
 }
 
 /**
@@ -52,6 +59,23 @@ export function terrainMaterial(options: TerrainMaterialOptions = {}): MaterialF
             flat: nodes.math.smoothstep,
             color: nodes.math.mix3,
             rough: nodes.math.value.with({ value: options.roughness ?? 0.92 }),
+            ...(options.water === true
+                ? {
+                      mark: nodes.math.split2,
+                      bank: nodes.math.value.with({ value: 0.85 }),
+                      inBed: nodes.math.smoothstep,
+                      bed: nodes.math.value3.with({
+                          value: [...(options.bed ?? [0.36, 0.33, 0.28])],
+                      }),
+                      withBed: nodes.math.mix3,
+                      one: nodes.math.value.with({ value: 1 }),
+                      dark: nodes.math.value.with({ value: 0.6 }),
+                      dim: nodes.math.mix,
+                      wet: nodes.math.scale3,
+                      slick: nodes.math.value.with({ value: 0.45 }),
+                      smooth: nodes.math.mix,
+                  }
+                : {}),
             out: nodes.output.surfaceParams,
         },
         links: [
@@ -64,8 +88,31 @@ export function terrainMaterial(options: TerrainMaterialOptions = {}): MaterialF
             ['rock.value', 'color.a'],
             ['ground.color', 'color.b'],
             ['flat.value', 'color.t'],
-            ['color.value', 'out.base_color'],
-            ['rough.value', 'out.roughness'],
+            ...(options.water === true
+                ? ([
+                      // A marca do relevo (a coordenada de textura da malha): 1 no leito, de 1 a 0 pela margem.
+                      ['s.uv', 'mark.v'],
+                      ['bank.value', 'inBed.edge0'],
+                      ['mark.x', 'inBed.x'],
+                      ['color.value', 'withBed.a'],
+                      ['bed.value', 'withBed.b'],
+                      ['inBed.value', 'withBed.t'],
+                      // Molhado: mais escuro e mais liso.
+                      ['one.value', 'dim.a'],
+                      ['dark.value', 'dim.b'],
+                      ['mark.x', 'dim.t'],
+                      ['withBed.value', 'wet.v'],
+                      ['dim.value', 'wet.s'],
+                      ['rough.value', 'smooth.a'],
+                      ['slick.value', 'smooth.b'],
+                      ['mark.x', 'smooth.t'],
+                      ['wet.value', 'out.base_color'],
+                      ['smooth.value', 'out.roughness'],
+                  ] as const)
+                : ([
+                      ['color.value', 'out.base_color'],
+                      ['rough.value', 'out.roughness'],
+                  ] as const)),
         ],
         output: 'out.value',
     });

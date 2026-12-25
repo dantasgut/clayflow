@@ -114,7 +114,7 @@ async function scene(
     if (extra.rays === true) app.world.insert(new RayScene());
     const head = terrain(options);
     const ground = new StandardMaterial({ roughness: 0.9 });
-    head.add(terrainMaterial());
+    head.add(terrainMaterial(options.water === undefined ? {} : { water: true }));
     app.world.insert(head.add(ground).add(new Transform({ position: [...owner, 1] })));
     const geometry = app.world
         .resourcesOf(app.world.entityIdOfResource(head)!)

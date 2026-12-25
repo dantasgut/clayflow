@@ -254,11 +254,13 @@ defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
 });
 // A malha em anéis leva o nome do atributo de altura no nome (spec 050).
 defaultNodeRegistry.family('set.cellsMesh.', (rest) => {
-    const [height, shift, ...more] = rest.split('.');
+    // altura[.deslocamento[.marcas]]; '-' no lugar do deslocamento = sem ele.
+    const [height, shift, marks, ...more] = rest.split('.');
     const ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
     if (height === undefined || !ident.test(height) || more.length > 0) return undefined;
-    if (shift !== undefined && !ident.test(shift)) return undefined;
-    return cellsMesh(height, shift);
+    if (shift !== undefined && shift !== '-' && !ident.test(shift)) return undefined;
+    if (marks !== undefined && !ident.test(marks)) return undefined;
+    return cellsMesh(height, shift === '-' ? undefined : shift, marks);
 });
 // O nó que lê uma célula vizinha leva o atributo, o tipo e o deslocamento no nome (spec 050).
 defaultNodeRegistry.family('input.cellNeighbor.', (rest) => {

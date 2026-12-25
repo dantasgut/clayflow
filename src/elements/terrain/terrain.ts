@@ -165,6 +165,10 @@ export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
                       terrain_ground: nodes.math.sub,
                       terrain_channel: net.channel,
                       terrain_carved: nodes.math.split3,
+                      // As marcas que o material lê: (leito e margem, o nível da água do rio, —).
+                      terrain_none: nodes.math.value.with({ value: 0 }),
+                      terrain_mark: nodes.math.combine3,
+                      terrain_marks: storeAttribute('marks', 'vec3f', 'cell', 'cells'),
                   }),
             terrain_eye: nodes.view.position,
             terrain_cells: nodes.set.cells.with({
@@ -173,7 +177,8 @@ export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
                 levels: shape.levels,
             }),
             terrain_height: storeAttribute('height', 'f32', 'cell', 'cells'),
-            terrain_mesh: cellsMesh('height'),
+            terrain_mesh:
+                net === undefined ? cellsMesh('height') : cellsMesh('height', undefined, 'marks'),
             terrain_out: nodes.set.meshOutput,
             ...(options.collider === false
                 ? {}
@@ -190,11 +195,19 @@ export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
                       ['terrain_at.value', 'terrain_channel.position'],
                       ['terrain_ground.value', 'terrain_channel.ground'],
                       ['terrain_channel.value', 'terrain_carved.v'],
+                      ['terrain_carved.y', 'terrain_mark.x'],
+                      ['terrain_carved.z', 'terrain_mark.y'],
+                      ['terrain_none.value', 'terrain_mark.z'],
+                      ['terrain_height.cells', 'terrain_marks.cells'],
+                      ['terrain_mark.value', 'terrain_marks.value'],
                   ] as const)),
             ['terrain_eye.value', 'terrain_cells.center'],
             ['terrain_cells.cells', 'terrain_height.cells'],
             [height, 'terrain_height.value'],
-            ['terrain_height.cells', 'terrain_mesh.cells'],
+            [
+                net === undefined ? 'terrain_height.cells' : 'terrain_marks.cells',
+                'terrain_mesh.cells',
+            ],
             ['terrain_mesh.mesh', 'terrain_out.mesh'],
             ...(options.collider === false
                 ? []

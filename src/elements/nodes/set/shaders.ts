@@ -186,6 +186,15 @@ export const cellsMeshShift: BindablePoint = Object.freeze({
     }),
 });
 
+/** A coordenada de textura da amostra `index` do campo, para `set.cellsMesh`: pronta, o ponto do plano. */
+export const cellsMeshMark: BindablePoint = Object.freeze({
+    name: 'cells_mesh_mark',
+    ready: wgslModule({
+        name: 'cells_mesh_mark_ready',
+        source: '// Sem atributo de marcas no campo: a coordenada de textura é o ponto do plano (spec 050).\nfn cells_mesh_mark(index: u32, plane: vec2f) -> vec2f {\n    return plane;\n}',
+    }),
+});
+
 /** Os retângulos e as contagens da malha em anéis (spec 050). */
 const cellsMeshCommon = wgslModule({
     name: 'set_cells_mesh_common',
@@ -204,6 +213,7 @@ export const setCellsMesh = wgslModule({
         R.verticesOut,
         cellsMeshHeight.ready,
         cellsMeshShift.ready,
+        cellsMeshMark.ready,
     ],
     structs: [CellsMeshParamsSchema, CellGridSchema, MeshVertexSchema],
 });

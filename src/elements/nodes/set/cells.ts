@@ -18,6 +18,7 @@ import {
 import {
     cellsCenter,
     cellsMeshHeight,
+    cellsMeshMark,
     cellsMeshShift,
     setCells,
     setCellsMesh,
@@ -327,13 +328,35 @@ function cellShiftReader(layout: AttributeLayout, name: string): WgslModule {
     return module;
 }
 
+const markReaders = new Map<string, WgslModule>();
+
+/** A leitura do atributo de marcas `name` (um `vec3f`: x e y vão à coordenada de textura) por célula. */
+function cellMarkReader(layout: AttributeLayout, name: string): WgslModule {
+    const schema = layout.schema('cell')!;
+    const key = `${schema.name}:${name}`;
+    let module = markReaders.get(key);
+    if (module === undefined) {
+        const buffer = attributeBuffer(schema, 'cell', 'in');
+        module = wgslModule({
+            name: `cells_mesh_mark_${name}_${schema.name}`,
+            source: `// A coordenada de textura da amostra \`index\`: x e y do atributo '${name}' por célula (spec 050; gerado do layout).\nfn cells_mesh_mark(index: u32, plane: vec2f) -> vec2f {\n    return ${buffer.name}[index].${name}.xy;\n}`,
+            requires: [buffer],
+            structs: [schema],
+        });
+        markReaders.set(key, module);
+    }
+    return module;
+}
+
 const meshes = new Map<string, ReturnType<typeof defineSetNode>>();
 
 /**
- * `cellsMesh(altura, deslocamento?)`: a malha em anéis de um campo em grade (spec 050) — o nível 0 inteiro e, de cada nível seguinte, o
+ * `cellsMesh(altura, deslocamento?, marcas?)`: a malha em anéis de um campo em grade (spec 050) — o nível 0 inteiro e, de cada nível seguinte, o
  * anel em volta do anterior, com a altura do atributo por célula `height` (um `f32`), a normal pela inclinação e, como
  * coordenada de textura, a posição no plano em metros. Com `shift` (um atributo `vec3f` por célula: as ondas de um mar),
- * o vértice sai do lugar em x e em z pelo deslocamento; a coordenada de textura segue sendo o ponto do plano de antes. Sem fresta entre níveis: junto à borda de fora de um nível os
+ * o vértice sai do lugar em x e em z pelo deslocamento; a coordenada de textura segue sendo o ponto do plano de antes. Com
+ * `marks` (um atributo `vec3f` por célula), a coordenada de textura leva o x e o y dele no lugar do ponto do plano — as
+ * marcas do relevo que o material lê (o leito e a margem dos rios). Sem fresta entre níveis: junto à borda de fora de um nível os
  * vértices e as alturas passam aos do nível seguinte.
  *
  * A contagem de vértices e de triângulos e os índices são fixos — não dependem de onde o campo está —, então quem lê a
@@ -342,8 +365,17 @@ const meshes = new Map<string, ReturnType<typeof defineSetNode>>();
  *
  * @throws RangeError na criação do grafo se a resolução do campo não serve.
  */
-export function cellsMesh(height = 'height', shift?: string): ReturnType<typeof defineSetNode> {
-    const key = shift === undefined ? height : `${height}.${shift}`;
+export function cellsMesh(
+    height = 'height',
+    shift?: string,
+    marks?: string,
+): ReturnType<typeof defineSetNode> {
+    const key =
+        marks !== undefined
+            ? `${height}.${shift ?? '-'}.${marks}`
+            : shift === undefined
+              ? height
+              : `${height}.${shift}`;
     const known = meshes.get(key);
     if (known !== undefined) return known;
     /** As células por lado e os níveis do campo de entrada, pelas capacidades dele. */
@@ -364,6 +396,7 @@ export function cellsMesh(height = 'height', shift?: string): ReturnType<typeof 
             reads: [
                 { name: height, domain: 'cell' },
                 ...(shift === undefined ? [] : [{ name: shift, domain: 'cell' as const }]),
+                ...(marks === undefined ? [] : [{ name: marks, domain: 'cell' as const }]),
             ],
         },
         capacity: ({ input }) => {
@@ -391,6 +424,9 @@ export function cellsMesh(height = 'height', shift?: string): ReturnType<typeof 
                                   : ([
                                         [cellsMeshShift, cellShiftReader(c.layout, shift)],
                                     ] as const)),
+                              ...(marks === undefined
+                                  ? []
+                                  : ([[cellsMeshMark, cellMarkReader(c.layout, marks)]] as const)),
                           ]),
                       );
             const vertices = c.output('mesh', 'vertices');
