@@ -423,6 +423,16 @@ export interface WaterUnavailablePayload {
 }
 
 /**
+ * Payload do evento `waterRegionDenied` (spec 050, FR-034): um toque na água ampla pediu a região de partículas e não
+ * a teve — ela já estava em outro lugar, ou o orçamento de partículas não enche a caixa. O toque segue pela água
+ * ampla (a onda da esteira). `denied` são os pedidos negados desde o último aviso.
+ */
+export interface WaterRegionDeniedPayload {
+    readonly denied: number;
+    readonly message: string;
+}
+
+/**
  * Payload do evento `graphTargetMissing` (spec 031, N2): um nó de saída de um grafo de conjunto pediu o alvo da entidade
  * (a geometria que ele escreve) e a entidade não o tem — a saída não grava nada até o alvo entrar (`World.attach`).
  */
@@ -646,6 +656,8 @@ export interface EventMap {
     graphTargetMissing: GraphTargetMissingPayload;
     /** O `OceanFlow` emite uma vez quando há mar na cena sem estrutura de raios (spec 050). */
     waterUnavailable: WaterUnavailablePayload;
+    /** O `WaterCouplingFlow` emite quando um toque pediu a região de partículas e ela foi negada (spec 050). */
+    waterRegionDenied: WaterRegionDeniedPayload;
     /**
      * O `GraphFlow` emite quando um conjunto de um grafo de geometria pediu mais elementos do que a capacidade dele
      * (spec 049, FR-028): o excesso foi descartado na GPU. A contagem é lida com atraso, sem parar o quadro.

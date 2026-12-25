@@ -59,6 +59,7 @@ fn coupling_region_main() {
         }
     }
     region.alive = alive;
+    region.denied = f32(atomicLoad(&coupling_counters[COUPLING_DENIED]));
     coupling_region = region;
     // As paredes do domínio das partículas: as faces de fora das células da borda, relativas à âncora; o chão mais
     // baixo da caixa (o relevo acima dele é collider). Sem região, uma caixa vazia.

@@ -342,7 +342,13 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
 
     /** Os subpassos do quadro (0 sem partículas ou sem passo). */
     substepCount(bound: BoundFlow): number {
-        return (bound as BoundFlow<PBFSlots>).slots.bodies.count === 0 ? 0 : this.iterations;
+        const slots = (bound as BoundFlow<PBFSlots>).slots;
+        if (slots.bodies.count === 0) return 0;
+        // A região posta pela GPU sem partículas, e nenhum outro corpo no pool: nada a simular (spec 050, FR-027).
+        const region = slots.region?.resource as ParticleRegion | undefined;
+        if (region !== undefined && !region.awake && slots.bodies.count <= region.particles)
+            return 0;
+        return this.iterations;
     }
 
     /** Antes dos subpassos: as partículas de outro bloco passam à âncora do domínio (spec 044). */

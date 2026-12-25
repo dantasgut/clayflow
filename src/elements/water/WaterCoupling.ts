@@ -60,7 +60,8 @@ const RegionSchema = new StructSchema('WaterCouplingRegion', {
     age: FieldType.u32,
     alive: FieldType.u32,
     floor: FieldType.f32,
-    _pad0: FieldType.f32,
+    /** Os pedidos negados desde o começo (contador). */
+    denied: FieldType.f32,
     _pad1: FieldType.f32,
     _pad2: FieldType.f32,
 });

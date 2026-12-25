@@ -5,17 +5,22 @@
 //   - massa (SC-010): o ciclo inteiro (acionar, agitar, acalmar, desfazer) conserva a água a menos de 0,5 %; em
 //     repouso, com a região viva, a água das partículas e a de fora ficam no mesmo nível (a menos de 1 cm); desfeita a
 //     região, nenhuma partícula viva.
+//   - custo (SC-014): o que a região viva acrescenta ao quadro não passa do que as mesmas partículas custam num
+//     tanque com a mesma física, medido na mesma rodada.
 import {
     Application,
     Camera,
     createScene,
     graphArgument,
     nodes,
+    FluidBody,
+    ParticlePhysics,
     particleWater,
     RigidBody,
     shallowWater,
     Transform,
     WaterBodies,
+    type GpuFrameTimedPayload,
     type ParticleWater,
     type ShallowWater,
     type ShallowWaterRules,
@@ -91,7 +96,7 @@ interface Scene {
 /** O lago, a água de partículas acionada e a câmera a 5 m do ponto `x` (onde a pedra cai). */
 async function scene(
     populate: (app: Application) => void,
-    options: { cells?: number; x?: number; calm?: number } = {},
+    options: { cells?: number; x?: number; calm?: number; profiling?: boolean } = {},
 ): Promise<Scene> {
     NX = options.cells ?? 96;
     const canvas = document.createElement('canvas');
@@ -103,6 +108,9 @@ async function scene(
         scene: createScene(),
         autoResize: false,
         captureErrors: true,
+        ...(options.profiling === true
+            ? { profiling: 'passes' as const, profilingCapacity: 256 }
+            : {}),
     });
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
     app.world.insert(
@@ -338,10 +346,104 @@ async function caseMass(): Promise<void> {
     s.app.dispose();
 }
 
+// Os estágios da água e das partículas: o que a região viva pode acrescentar ao quadro. (O estágio da apresentação
+// fica de fora: na tela de 128 px do smoke o tempo dele varia de 5 a 15 ms de uma medida para a outra.)
+const WATER_STAGES = [
+    'PBFFlow',
+    'WaterCouplingFlow',
+    'ShallowWaterFlow',
+    'WaterBodyFlow',
+    'ParticleContactFlow',
+    'FluidFieldFlow',
+    'FluidSourceFlow',
+];
+
+/** A média do tempo de GPU dos estágios da água e das partículas (ms) em `frames` quadros. */
+async function gpuCost(app: Application, frames: number): Promise<number> {
+    const timings: GpuFrameTimedPayload[] = [];
+    const off = app.events.on('gpuFrameTimed', (e) => timings.push(e));
+    for (let k = 0; k < frames; k++) {
+        app.step(1 / 60);
+        await nextGpuFrame(app);
+    }
+    off();
+    const each = timings.map((t) =>
+        WATER_STAGES.reduce((a, name) => a + (t.flowsMs[name] ?? 0), 0),
+    );
+    return each.reduce((a, v) => a + v, 0) / Math.max(1, each.length);
+}
+
+async function caseCost(): Promise<void> {
+    log('caso custo');
+    const s = await scene(
+        (app) => {
+            app.world.insert(stoneAt(0));
+        },
+        { calm: 30, profiling: true },
+    );
+    // Sem região: os 15 primeiros quadros, com a pedra ainda no ar (toca a água no quadro 21).
+    await gpuCost(s.app, 4);
+    const idle = await gpuCost(s.app, 12);
+    await run(s.app, 120);
+    const active = await gpuCost(s.app, 40);
+    const alive = (await regionOf(s)).alive;
+    const substeps = s.wet.physics.substeps;
+    const spacing = s.wet.physics.particleSpacing;
+    s.app.dispose();
+    // O tanque: as mesmas partículas, o mesmo espaçamento e os mesmos subpassos, numa caixa de 2 × 2 m.
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    document.body.appendChild(canvas);
+    const tank = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        profiling: 'passes' as const,
+        profilingCapacity: 256,
+    });
+    tank.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
+    tank.world.insert(new Camera({ fov: 1, near: 0.1, far: 100 }).add(new Transform()));
+    tank.world.insert(
+        new ParticlePhysics({
+            particleSpacing: spacing,
+            substeps,
+            domainMin: [-1, 0, -1],
+            domainMax: [1, 4, 1],
+        }),
+    );
+    const side = Math.round(2 / spacing);
+    const layers = Math.ceil(alive / (side * side));
+    const position: number[] = [];
+    for (let j = 0; j < layers; j++)
+        for (let k = 0; k < side; k++)
+            for (let i = 0; i < side; i++)
+                position.push(
+                    -1 + (i + 0.5) * spacing,
+                    (j + 0.5) * spacing,
+                    -1 + (k + 0.5) * spacing,
+                );
+    tank.world.insert(new FluidBody({ solver: 'PBF', position, sleeps: false }));
+    await tank.whenReady({ timeoutMs: 120_000 });
+    await gpuCost(tank, 20);
+    const alone = await gpuCost(tank, 40);
+    tank.dispose();
+    log(
+        `  a água e as partículas sem região ${idle.toFixed(2)} ms de GPU por quadro; com a região viva (${alive} partículas, ${substeps} subpassos) ${active.toFixed(2)} ms: ${(active - idle).toFixed(2)} ms a mais; as ${position.length / 3} partículas no tanque, com a mesma física: ${alone.toFixed(2)} ms`,
+    );
+    check(alive > 10000, 'custo: a região está viva na medida');
+    check(
+        active - idle <= 1.15 * alone,
+        `custo: a região não custa mais que as mesmas partículas no tanque (${(active - idle).toFixed(2)} de ${alone.toFixed(2)} ms; SC-014)`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     parado: caseStill,
     pedra: caseStone,
     massa: caseMass,
+    custo: caseCost,
 };
 
 async function main(): Promise<void> {

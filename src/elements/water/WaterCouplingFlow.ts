@@ -4,7 +4,7 @@ import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescrip
 import { Flow } from '../../scene/flows/Flow';
 import type { BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
 import type { FlowContext } from '../../scene/flows/FlowRegistry';
-import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
+import type { FlowEvent, FlowTransitions } from '../../scene/flows/FlowTransitions';
 import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { slot, type SingletonSlot, type SlotMap } from '../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
@@ -39,6 +39,9 @@ const pipeline = (kernel: (typeof KERNELS)[number]): PipelineDescriptor => ({
     entryPoints: [kernel === 'place' ? 'coupling_region_main' : `coupling_${kernel}_main`],
 });
 const PIPELINES = KERNELS.map(pipeline);
+
+/** De quantos em quantos quadros o estágio lê a região da GPU. */
+const REGION_READ_FRAMES = 2;
 
 /**
  * O estágio da água de partículas acionada (spec 050, US4): na fase `physics`, depois dos corpos na água (a esteira do
@@ -76,6 +79,8 @@ export class WaterCouplingFlow extends Flow<WaterCouplingSlots, 'idle'> {
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
 
     private readonly resources: ResourceDirectory;
+    private readonly events: FlowContext['events'];
+    private denied = 0;
     private prepared = false;
     private steps = 0;
     private cells = 0;
@@ -84,6 +89,7 @@ export class WaterCouplingFlow extends Flow<WaterCouplingSlots, 'idle'> {
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
+        this.events = ctx.events;
         const changed = {
             to: 'idle' as const,
             run: (_e: unknown, c: Ctx): void => {
@@ -92,7 +98,16 @@ export class WaterCouplingFlow extends Flow<WaterCouplingSlots, 'idle'> {
         };
         this.transitions = {
             '*': {
-                slotsResolved: changed,
+                slotsResolved: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        this.prepare(c);
+                        c.timer(REGION_READ_FRAMES);
+                    },
+                },
+                // A região como a GPU a deixou (lida com atraso): se há partículas, e os pedidos negados.
+                timerElapsed: { to: 'idle', run: (_e, c) => this.readRegion(c) },
+                readDelivered: { to: 'idle', run: (e, c) => this.regionDelivered(e, c) },
                 slotChanged: changed,
                 slotLost: changed,
                 poolReallocated: changed,
@@ -114,6 +129,32 @@ export class WaterCouplingFlow extends Flow<WaterCouplingSlots, 'idle'> {
     dispatch(frame: Frame, bound: BoundFlow<WaterCouplingSlots>): void {
         if (!this.prepared || this.steps === 0) return;
         record(frame, bound, this.cells, this.capacity);
+    }
+
+    /** Pede a leitura da região (vencida a espera); sem acoplamento na cena, a espera seguinte. */
+    private readRegion(c: Ctx): void {
+        const coupling = c.bound.slots.coupling?.resource as WaterCoupling | undefined;
+        if (coupling !== undefined && this.prepared) c.read(coupling, 'region');
+        else c.timer(REGION_READ_FRAMES);
+    }
+
+    /** A região chegou: o solver das partículas acorda ou dorme, e os pedidos negados viram aviso. */
+    private regionDelivered(e: FlowEvent, c: Ctx): void {
+        if (e.type !== 'readDelivered' || e.descId !== 'region') return;
+        c.timer(REGION_READ_FRAMES);
+        const region = c.bound.slots.region?.resource as ParticleRegion | undefined;
+        if (e.record === undefined || region === undefined) return;
+        const one = (name: string): number =>
+            (e.record?.[name] as ArrayLike<number> | undefined)?.[0] ?? 0;
+        region.awake = one('state') !== 0 || one('alive') > 0;
+        const denied = one('denied');
+        if (denied > this.denied)
+            this.events.emit('waterRegionDenied', {
+                denied: denied - this.denied,
+                message:
+                    'WaterCouplingFlow: um toque pediu a região de partículas e não a teve (ela está em outro lugar, ou o orçamento não enche a caixa); o toque segue pela água ampla.',
+            });
+        this.denied = denied;
     }
 
     /** Os programas existem com o acoplamento, as águas rasas e a região na cena; a faixa do corpo no pool, no dado. */

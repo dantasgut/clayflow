@@ -143,14 +143,16 @@ contorno e nenhum limite declarado no lugar de corrigir.
       Feito de outro modo, dito ao usuário em 2026-12-25: a região é uma caixa de paredes dentro do domínio (`ParticleRegion`), posta pela GPU; o PBF lê as paredes de um uniforme copiado dela a cada quadro, sem recriar a busca. A âncora por bloco acompanhando a vista segue aberta.
 - [x] T072 [US4] O Resource `WaterCoupling` (orçamento, raio, faixa de mistura, tempo de calma) em `src/elements/water/WaterCoupling.ts`
 - [ ] T073 [US4] Os pedidos de região: contato de corpo com a água ampla perto de uma vista, e os pontos de quebra (Jacobiano, condição das águas rasas, base de queda, corredeira); o orçamento e o evento `waterRegionDenied`
-- [ ] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
+      Feito: o toque de um corpo perto de uma vista (a célula onde um casco mais deslocou água), o orçamento (a caixa encolhe até caber; senão o pedido é negado) e o evento `waterRegionDenied`. Aberto: os pontos de quebra (a onda na praia, a base da queda, a corredeira).
+- [x] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
       Feito: a região nasce, enche, troca pela borda e desfaz, com a água conservada (smoke `waterCoupling`: `parado`, `pedra`, `massa`). Aberto: o momento das partículas retiradas não volta às águas rasas.
 - [ ] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
 - [ ] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
 - [ ] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
 - [ ] T078 [US4] As partículas secundárias com a água ampla como segunda fonte (quebra longe de região e dentro dela), em `src/elements/particles/DiffuseFlow.ts`
 - [ ] T079 [US4] O contato longe das vistas: a onda e a espuma na água ampla, sem região (FR-033)
-- [ ] T080 [US4] O smoke `src/__smokes__/waterCoupling.ts`: casos `parado` (SC-011), `pedra` (SC-012), `massa` (SC-010), `custo` (SC-014)
+- [x] T080 [US4] O smoke `src/__smokes__/waterCoupling.ts`: casos `parado` (SC-011), `pedra` (SC-012), `massa` (SC-010), `custo` (SC-014)
+      Os quatro passam: sem toque, nenhuma partícula e o solver parado; a região um quadro depois do toque e a onda a 3,09 m/s (√(g h) = 3,13); a água total a 0,005 % no ciclo e o degrau de 0,01 cm na borda; a região viva custa 1,95 ms de GPU, as mesmas partículas no tanque 4,10 ms.
 - [ ] T081 Ponto de controle da fase G
 
 ## Fase H — As cachoeiras (US6)

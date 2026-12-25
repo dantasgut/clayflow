@@ -253,3 +253,7 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
 - **A calma** é medida pela velocidade média das partículas (em repouso o PBF treme a 0,06 m/s; o limiar padrão é 0,12).
 - **Falta da fase G**: o custo (SC-014), a junção no desenho (T075, T076), a espuma (T077), as secundárias (T078), o
   evento do pedido negado, o momento das partículas retiradas, a âncora por bloco.
+- **Depois, no mesmo dia**: sem partículas na região o solver não grava passo nenhum (o estágio do acoplamento lê a
+  região da GPU a cada 2 quadros e acorda ou adormece o solver; a água parada custava 3 ms de PBF por quadro, agora
+  zero). O pedido negado vira o evento `waterRegionDenied`. Caso `custo` (SC-014): a região viva acrescenta 1,95 ms de
+  GPU; as mesmas partículas num tanque com a mesma física custam 4,10 ms.

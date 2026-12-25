@@ -35,8 +35,19 @@ export class ParticleRegion extends Entity<ParticleRegionData> implements Resour
 
     state: ResourceState = ResourceState.Uninitialized;
 
-    constructor() {
+    /**
+     * Há partículas na região? Escrito por quem a põe, do que a GPU diz (lido com alguns quadros de atraso): com `false`
+     * e só o corpo da região no pool, o solver não grava passo nenhum — sem toque, nada é simulado (spec 050, FR-027).
+     */
+    awake = false;
+
+    /** As partículas do corpo da região (a capacidade dele): com só elas no pool e a região vazia, o solver dorme. */
+    readonly particles: number;
+
+    /** @param particles - A capacidade do corpo de fluido da região. */
+    constructor(particles = 0) {
         super();
+        this.particles = Math.max(0, Math.trunc(particles));
         this.data = { _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0 };
     }
 

@@ -75,7 +75,7 @@ export function particleWater(
         sleeps: false,
     });
     if (options.look !== undefined) particles.add(options.look);
-    const region = new ParticleRegion();
+    const region = new ParticleRegion(particles.reserve);
     const coupling = new WaterCoupling({
         particles,
         cells: water.cells,
