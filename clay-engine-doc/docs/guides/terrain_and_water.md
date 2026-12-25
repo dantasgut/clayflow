@@ -168,10 +168,14 @@ Nas águas rasas o corpo mexe na água: a que ele desloca ao entrar sai para os 
 empurra. Não há nada a declarar — basta o `WaterBodies({ water: 'shallow' })`. O corpo que já está na água quando a cena
 começa não levanta onda.
 
-## A queda
+## A queda e a espuma
 
 Onde o leito cai de uma vez, a água sai pela borda na velocidade crítica, √(g h), e a vazão acima e abaixo da queda é a
 mesma. A malha da superfície liga as duas alturas com a lâmina da queda.
+
+A espuma é uma cobertura por célula das águas rasas: nasce na frente íngreme (a onda que arrebenta), na borda e na
+base de uma queda e na água agitada da região de partículas; a correnteza a leva e ela se desfaz em uns 4 s. Para
+desenhá-la, a malha da superfície leva o material com `freshWater({ foam: true })`.
 
 ## A água de partículas acionada
 
@@ -202,7 +206,8 @@ for (const e of agua.entities) app.world.insert(e);
 | `reach` | até que distância da câmera (m) um toque aciona a região | 30 |
 | `calm` | o tempo (s) com a água parada depois do qual a região se desfaz | 2 |
 | `depth` | a maior profundidade (m) onde a região pode nascer (dá os subpassos do solver) | 1 |
-| `look` | a aparência da água de partículas; com ela vêm a espuma, o borrifo e as bolhas | — |
+| `look` | a aparência da água de partículas (a mesma da água ampla) | — |
+| `spray` | a espuma, o borrifo e as bolhas pelas partículas secundárias | não |
 
 Sem toque não há partícula nenhuma e o solver não roda. O toque longe da câmera, ou com a região ocupada em outro
 lugar, segue pela água ampla (a onda da esteira); o segundo caso emite `waterRegionDenied`. O domínio das partículas é
@@ -223,6 +228,7 @@ um por cena: a cena com esta água não declara outro `ParticlePhysics`.
 | Empuxo | a fração submersa a 0,2 % da razão das densidades |
 | Esteira | uma balsa de 96 kg desloca 96,1 L; a onda a 2 m chega a 36 mm |
 | Queda de 5 m | a vazão acima e abaixo a 0,19 %; a água sai pela borda a 1,91 m/s (a crítica: 1,91) |
+| Espuma na queda | 1,00 na base, 0,43 a 5 m rio abaixo, 0,00 no trecho calmo de cima |
 | Água de partículas: sem toque | nenhuma partícula, o solver parado |
 | Água de partículas: pedra a 5 m da câmera | a região um quadro depois do toque; a onda a 3,09 m/s (√(g h) = 3,13) |
 | Água de partículas: o ciclo inteiro | a água total varia 0,005 %; na borda, 0,01 cm de degrau em repouso |
@@ -236,6 +242,9 @@ um por cena: a cena com esta água não declara outro `ParticlePhysics`.
   relevo a vazão é a que o leito e a declividade dão com o nível da rede na borda, não a vazão da rede imposta.
 - A região de partículas é uma só, nasce do toque de um corpo e só sobre as águas rasas (não sobre o mar por espectro);
   a quebra de onda e a base da queda ainda não a acionam. O momento das partículas devolvidas não volta às águas rasas.
-- A espuma sobre a água ampla (fora da região) ainda não existe; a da região é a das partículas secundárias.
+- Com `spray`, as bolhas das partículas secundárias seguem subindo depois de a região se desfazer (uma coluna sobre
+  o toque): por isso vem desligado.
+- A lâmina da queda é a malha da água entre a borda e a base; o pé dela fica atrás do paredão quando o relevo está
+  num nível grosso.
 - Com a água ampla na cena o quadro é dominado pela óptica dela (82 ms de 125 ms na cena `pedra-no-lago` a 1280 × 720,
   perfil alto, com ou sem a região viva).

@@ -33,7 +33,9 @@ export interface ParticleWaterOptions {
     readonly look?: Entity<object>;
     /**
      * A espuma, o borrifo e as bolhas da água de partículas (as partículas secundárias, `DiffuseParticles`, com o corpo
-     * da região como origem): nascem onde a água prende ar, na crista e no impacto. Padrão: com `look`, sim.
+     * da região como origem): nascem onde a água prende ar, na crista e no impacto. Padrão: não — com a região as
+     * bolhas ainda sobem sem parar depois de ela se desfazer (uma coluna no céu sobre o toque, vista na cena
+     * `pedra-no-lago`).
      */
     readonly spray?: boolean;
 }
@@ -106,10 +108,7 @@ export function particleWater(
         radius: options.radius ?? 1.5,
         depth: options.depth ?? 1,
     });
-    const spray =
-        (options.spray ?? options.look !== undefined)
-            ? new DiffuseParticles({ source: particles })
-            : undefined;
+    const spray = options.spray === true ? new DiffuseParticles({ source: particles }) : undefined;
     return {
         coupling,
         particles,
