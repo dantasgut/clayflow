@@ -532,6 +532,29 @@ async function caseCost(): Promise<void> {
     s.app.step(1 / 60);
     const image = capture(s.app.canvas);
     if (query.get('shot') === '1') await writeFixture('zz-ocean-custo.png', await toPng(image));
+    // O grão: dois quadros seguidos com o tempo e a câmera parados (as mesmas ondas, a mesma vista) — o que muda de um
+    // para o outro na água é sorteio, não onda.
+    s.app.step(0);
+    await nextGpuFrame(s.app);
+    s.app.step(0);
+    const first = capture(s.app.canvas);
+    await nextGpuFrame(s.app);
+    s.app.step(0);
+    const second = capture(s.app.canvas);
+    let [changed, differs, water] = [0, 0, 0];
+    for (let y = Math.floor(first.height * 0.45); y < first.height; y++)
+        for (let x = 0; x < first.width; x++) {
+            const i = (y * first.width + x) * 4;
+            const a = luminanceLinear([first.data[i]!, first.data[i + 1]!, first.data[i + 2]!]);
+            const b = luminanceLinear([second.data[i]!, second.data[i + 1]!, second.data[i + 2]!]);
+            const d = Math.abs(a - b) / Math.max(1, 0.5 * (a + b));
+            changed += d;
+            if (d > 0.1) differs++;
+            water++;
+        }
+    log(
+        `  grão da água entre dois quadros parados: diferença média ${((100 * changed) / water).toFixed(2)} %; ${((100 * differs) / water).toFixed(2)} % dos pixels mudam mais de 10 %`,
+    );
     const last = timings.slice(-60);
     const mean = (f: (t: GpuFrameTimedPayload) => number): number =>
         last.reduce((a, t) => a + f(t), 0) / Math.max(1, last.length);
