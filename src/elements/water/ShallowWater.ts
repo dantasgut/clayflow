@@ -16,7 +16,10 @@ export interface ShallowWaterOptions {
     readonly cell?: number;
     /** O passo de tempo (s). Padrão 1/120. A onda mais rápida não pode atravessar meia célula num passo. */
     readonly step?: number;
-    /** Passos por quadro. Padrão 2 (com o passo padrão, o tempo real a 60 quadros por segundo). */
+    /**
+     * Passos por passo da física da cena. Padrão 2 (com o passo padrão de 1/120 s e a física a 60 Hz, o tempo real). A
+     * água anda com o relógio da cena: no quadro com vários passos da física ela dá os dela para cada um.
+     */
     readonly stepsPerFrame?: number;
     /** A gravidade (m/s²). Padrão 9,80665. */
     readonly gravity?: number;

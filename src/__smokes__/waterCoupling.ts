@@ -135,6 +135,7 @@ async function scene(
         ...(new URLSearchParams(location.search).get('look') === null
             ? {}
             : { look: freshWater() }),
+        spray: new URLSearchParams(location.search).get('spray') !== null,
     });
     for (const e of wet.entities) app.world.insert(e);
     populate(app);
@@ -445,7 +446,34 @@ async function caseCost(): Promise<void> {
     );
 }
 
+async function caseZZ(): Promise<void> {
+    log('caso zz');
+    // Como no aplicativo a 8 quadros por segundo: 1/8 s por quadro (vários passos de física por quadro).
+    const slow = Number(new URLSearchParams(location.search).get('dt') ?? 1 / 60);
+    const s = await scene((app) => {
+        app.world.insert(stoneAt(0));
+    }, { calm: 30 });
+    let born = -1;
+    for (let f = 0; f < 60; f++) {
+        s.app.step(slow);
+        await nextGpuFrame(s.app);
+        const region = await regionOf(s);
+        if (born < 0 && region.state === 1) born = f;
+        if (born < 0) continue;
+        const body = (await s.app.resources.read(s.wet.particles, 'body')) as { pos: ArrayLike<number> };
+        const ys: number[] = [];
+        for (let k = 0; k < body.pos.length / 4; k++) if (body.pos[4 * k + 1]! > -1e6) ys.push(body.pos[4 * k + 1]!);
+        ys.sort((a, b) => a - b);
+        const st = await stateOf(s);
+        const row = Math.floor(NZ / 2) * NX + NX / 2;
+        log(`  ZZ +${f - born} (${((f - born) * slow).toFixed(2)} s): ${ys.length} vivas; y mediana ${ys[ys.length >> 1]?.toFixed(3)}, 95 % ${ys[Math.floor(0.95 * ys.length)]?.toFixed(3)}, 99 % ${ys[Math.floor(0.99 * ys.length)]?.toFixed(3)}; lago ao lado ${st[4 * (row + 5)]!.toFixed(3)} e a 3 m ${st[4 * (row + 12)]!.toFixed(3)}; borda segurada ${st[4 * (row + 3)]!.toFixed(3)}`);
+        if (f - born > 14) break;
+    }
+    s.app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    zz: caseZZ,
     parado: caseStill,
     pedra: caseStone,
     massa: caseMass,
