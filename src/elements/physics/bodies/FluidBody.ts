@@ -59,7 +59,10 @@ export interface FluidBodyDomainOptions {
     readonly solver?: FluidAlgorithm;
     /** Sinônimo de `solver` (o nome de antes). Os dois juntos têm de ser iguais. */
     readonly algorithm?: FluidAlgorithm;
-    /** Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. Ou `fill`. */
+    /**
+     * Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. Ou `fill`. Sem as duas e com `capacity`, o
+     * corpo nasce sem partículas (só a reserva).
+     */
     readonly position?: ParticlePositions;
     /** O volume a preencher de partículas no espaçamento do domínio (spec 045, T063), no lugar de `position`. */
     readonly fill?: BodyFill;
@@ -154,10 +157,14 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             };
             return;
         }
+        // Só a reserva (spec 050, US4): o corpo nasce sem partículas, e quem as faz nascer é outro (a água de
+        // partículas acionada, `WaterCoupling`).
+        const empty =
+            input.position === undefined && input.fill === undefined && (input.capacity ?? 0) > 0;
         const options = {
             ...input,
             algorithm: fluidSolverOf(input),
-            position: positionsOf('FluidBody', input.position, input.fill),
+            position: empty ? [] : positionsOf('FluidBody', input.position, input.fill),
         };
         // O material contra o solver escolhido (spec 045, T058).
         checkSupport('FluidBody', `líquido (${options.algorithm})`, options.material);
@@ -171,7 +178,7 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             throw new Error(
                 "FluidBody: o fluido não é cinemático (motion: 'dynamic' ou 'static'); mova à mão um RigidBody ou um SoftBody.",
             );
-        const count = particleCount('FluidBody', options.position);
+        const count = empty ? 0 : particleCount('FluidBody', options.position);
         const capacity = options.capacity ?? count;
         if (!Number.isInteger(capacity) || capacity < count)
             throw new RangeError(

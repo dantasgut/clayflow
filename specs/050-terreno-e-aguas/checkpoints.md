@@ -189,3 +189,146 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   outros smokes pesados). Não mexi na névoa; a medida já constava como instável nas pendências.
 - **Portões**: lint (0 erros), formatação, ciclos, código morto, tipos, 3 194 testes com cobertura, documentação e a
   construção da biblioteca passam.
+
+## 2026-12-25 — A esteira dos corpos nas águas rasas (fase I fechada)
+
+- **O que entrou**: o corpo que entra, sai ou anda na água rasa mexe nela. O estágio dos corpos soma por célula o volume
+  submerso, o volume deslocado no quadro e o impulso do arrasto (`ShallowWater.wake`, em ponto fixo); o estágio das
+  águas rasas os aplica uma vez por quadro, antes dos passos. Os corpos leem a água do quadro anterior (a física vem
+  antes das águas rasas no quadro).
+- **Medidas** (caso `esteira`, uma balsa de 96 kg solta de 60 cm num lago com praia): a onda a 2 m chega a 36 mm; em
+  repouso a coluna de água do lago tem 96,1 L a mais (o peso da balsa em água) e a balsa fica 49,8 % submersa; o
+  balanço dela cai até o da água do lago (5 mm aos 18 s, 2,8 mm aos 63 s). O custo do passo das águas rasas de 512²
+  foi de 1,04 para 1,24 ms por quadro.
+- **O que deu errado no caminho, e por quê**:
+  - A água deslocada posta na célula em que o casco mede o nível fecha uma volta de ganho 1 (o casco se levanta com a
+    própria água). Posta só na borda do casco, a onda voltava para baixo dele um quarto de período depois e empurrava
+    a balsa a favor do movimento. Ficou: o volume na célula do casco, o nível lido na primeira célula além da borda.
+  - A velocidade que o corpo traz do solver tem a gravidade do passo e ainda não tem o empuxo: o corpo parado parecia
+    descer, o arrasto o segurava 0,4 % acima do equilíbrio e a esteira somava 6 L que ele não deslocou. O arrasto e a
+    esteira usam agora o que o corpo andou no último passo (`step_shift`).
+  - O empuxo do começo do quadro chega um quadro atrasado; o do fim do quadro (com o que a parcela vai afundar) tirou
+    a troca crescente de energia entre o casco e a água.
+  - Tentei a célula coberta como escoamento sob pressão (a fenda de Preissmann). Não fechou: a carga de pressão debaixo
+    do casco não serve de linha da água para contar o volume deslocado, e o lago ganhava água. Desfeito.
+- **O caso `empuxo` mudou de cena**: era um tanque fechado sem atrito, onde a onda que as caixas agora fazem nunca
+  morria. É um lago com praia, e a fração submersa é a média de 4 s (30,1 / 50,2 / 80,2 %).
+- **Corpos que já estão na água quando ela é posta** não levantam onda: o volume deles é adotado no primeiro quadro.
+
+## 2026-12-25 (noite) — A água de partículas acionada: a região nasce e troca água (fase G em andamento)
+
+- **O que existe**: `particleWater(aguasRasas, opções)` cria o domínio das partículas, o corpo de fluido só com reserva,
+  a região (`ParticleRegion`) e o acoplamento (`WaterCoupling`). O `WaterCouplingFlow`, na GPU: acha o toque (a célula
+  onde um casco mais deslocou água no quadro, perto de uma vista), põe a região (a maior caixa que o orçamento de
+  partículas enche), faz a água dela virar partículas do PBF, troca água pela borda com o volume que o passo das águas
+  rasas acumula nas células seguradas (`ShallowWater.held`), e desfaz a região depois do tempo de calma. As paredes do
+  PBF passaram a vir de um uniforme do estágio, copiado a cada quadro das paredes da região.
+- **Medido** (smoke `waterCoupling`): sem toque, nenhuma região e nenhuma partícula (SC-011); a pedra solta a 5 m da
+  câmera aciona a região um quadro depois do toque (SC-012, a primeira metade); 16 381 partículas na caixa de 2 × 2 × 1 m.
+- **Defeito aberto, com a causa medida**: o PBF não guarda o volume da coluna. A coluna de 1 m posta em grade afunda
+  (a altura de 95 % das partículas vai de 0,90 a 0,70 m em 8 quadros), volta, e assenta com 30 % menos partículas do que
+  a grade teria na mesma altura — mais densa embaixo, rala em cima. Como a troca compara a água das partículas (a
+  contagem) com o nível de fora, a região exporta 1,1 m³ dos 4 m³ no respingo e fica com a superfície no nível de fora
+  mas com menos água. A água total se conserva (a de fora sobe), mas ao desfazer a região a coluna devolvida é 30 % mais
+  baixa que a vizinha. Falta: a densidade de repouso do PBF (a soma do núcleo na grade de espaçamento s) ou o nível
+  das partículas medido pela superfície delas.
+- **Falta da fase G**: o caso `massa` (o ciclo inteiro) e a onda a 20 m; a junção das duas superfícies no desenho
+  (T075, T076); a espuma (T077); as secundárias com a água ampla como fonte (T078); o evento do pedido negado.
+
+## 2026-12-25 (fim) — A água de partículas acionada conserva a água e passa a onda (SC-010, SC-011, SC-012)
+
+- **O defeito do volume, resolvido em duas partes**:
+  - O PBF cedia sob o peso da coluna porque um subpasso por quadro não leva a pressão ao fundo de 16 camadas. O
+    `ParticlePhysics` ganhou `substeps` (o mínimo por passo) e o `particleWater` o calcula da profundidade (um a cada
+    2,7 camadas: 6 para 1 m a 6 cm). Com 1, 3 e 6 subpassos a região guardava 70, 81 e 93 % da água.
+  - Os 7 % que faltavam eram um erro meu: a partícula encostada nas paredes do lado maior caía, pelo arredondamento, na
+    célula vizinha de fora, era retirada e devolvida ali — uma saída contínua pela borda. A célula da partícula agora
+    é uma das da região.
+- **Medidas** (smoke `waterCoupling`, os três casos passam):
+  - `parado`: sem toque, nenhuma região e nenhuma partícula (SC-011).
+  - `pedra`: a região nasce um quadro depois do toque; a onda anda 10 m em 196 quadros — 3,06 m/s contra √(g h) =
+    3,13 m/s (2 %; SC-012).
+  - `massa`: com a região viva e a água assentada, na borda a água de dentro fica a 0,03 cm da de fora (média de meio
+    segundo); a água total no ciclo inteiro varia 0,005 % (SC-010); desfeita, zero partículas.
+- **A calma** é medida pela velocidade média das partículas (em repouso o PBF treme a 0,06 m/s; o limiar padrão é 0,12).
+- **Falta da fase G**: o custo (SC-014), a junção no desenho (T075, T076), a espuma (T077), as secundárias (T078), o
+  evento do pedido negado, o momento das partículas retiradas, a âncora por bloco.
+- **Depois, no mesmo dia**: sem partículas na região o solver não grava passo nenhum (o estágio do acoplamento lê a
+  região da GPU a cada 2 quadros e acorda ou adormece o solver; a água parada custava 3 ms de PBF por quadro, agora
+  zero). O pedido negado vira o evento `waterRegionDenied`. Caso `custo` (SC-014): a região viva acrescenta 1,95 ms de
+  GPU; as mesmas partículas num tanque com a mesma física custam 4,10 ms.
+- **Visto num quadro do aplicativo** (cena `pedra-no-lago`, 1280 × 720, perfil alto): o respingo e a coroa aparecem, e
+  a onda segue pelo lago. Três defeitos à vista, todos da junção que ainda não foi feita (T075, T076): a região é um
+  quadrado mais escuro (a malha da água do lago continua desenhada por cima da superfície das partículas — duas
+  camadas de água); a superfície das partículas é encaroçada ao lado da do lago, lisa; e com a região viva a cena cai
+  para 6 a 8 quadros por segundo.
+
+## 2026-12-26 — A junção no desenho: o buraco na malha do lago e a água de fora no campo (T076, em andamento)
+
+- **Buraco na malha do lago**: nó novo `set.cullTriangles` (tira os triângulos com vértice selecionado) e o nó
+  `held` das águas rasas; a malha da superfície não cobre mais a região — sumiu o quadrado escuro (duas camadas).
+- **A água de fora no campo da superfície** (`FieldBath`, em `elements/fields`): numa faixa de meia célula em volta das
+  paredes da região o campo recebe a água do lago como densidade (do chão à superfície), os limites do campo no plano
+  passam a ser os da região com a faixa, e a malha e o raio do campo acabam ali. Sumiu a parede lateral.
+- **O nível do campo** conservava o volume de todas as partículas do corpo, inclusive a reserva retirada: com 16 mil
+  vivas de 20 mil, o nível ia ao mínimo e a superfície inchava (o platô de antes). Agora conta as vivas (na marcação) e
+  soma a água de fora que o campo cobre. Vale para qualquer corpo com reserva (a torneira).
+- **A troca**: a partícula que entra nasce sobre o topo da coluna, até 2 por quadro numa camada só, em lugares que
+  mudam a cada quadro, e só quando o volume acumulado passa de meia camada. Antes nasciam dentro das que estavam ali
+  (gotas a 4 m/s sem parar) e, depois, em colunas visíveis.
+- **Visto num quadro de perto** (cena `pedra-no-lago`): a superfície das partículas fica no nível do lago, sem parede
+  e sem colunas. **Ainda errado**: a água da região e da faixa sai mais clara que a do lago (a mesma aparência, por
+  dois caminhos: volume do campo e malha); a região não se desfez em 6,5 s no aplicativo; 6 a 8 quadros por segundo.
+- Regressões: `waterCoupling` (4 casos) e `fluidSurface` passam; 3 194 testes de unidade.
+- **Depois, no mesmo dia**: a água da região saía clara porque o campo acabava no chão — a face de baixo dele era uma
+  interface água–ar rente ao chão, e o raio refletia por dentro. O campo agora segue cheio abaixo do chão na região
+  inteira (o raio acha o chão da cena, como na água do lago): a cor das duas águas é a mesma. A calma passou a contar
+  passos da física (no aplicativo, a 8 quadros por segundo, a região demorava 11 s para se desfazer): desfaz-se em 2 s.
+  O tempo por estágio no aplicativo, com a região viva e sem ela: a refração leva 82 ms dos 125 ms do quadro nos dois
+  casos — é o custo da óptica da água ampla (o mesmo da costa, SC-013), não o das partículas (PBF abaixo de 1 ms ali).
+- **O nível do campo com a água de fora**: a soma do volume do campo inclui a faixa e o que fica abaixo do chão, com a
+  borda dos blocos de fora contada pela metade; somar isso ao alvo deixava o campo sempre 2 % abaixo dele, e o acerto
+  levava o nível ao mínimo (0,15) — a superfície das partículas inchava em caroços. Com a água de fora no campo o nível
+  fica o de base (0,42). Sem ela (os tanques), segue o acerto pelo volume das partículas vivas.
+- **Borrifo, espuma e bolhas da região**: `particleWater({ look })` cria também as partículas secundárias que já
+  existiam (`DiffuseParticles` com o corpo da região como origem); `spray: false` as tira.
+- Regressões: `waterCoupling` (4 casos), `fluidSurface`, 3 194 testes.
+
+## 2026-12-26 (tarde) — A queda nas águas rasas (fase H, a parte da vazão)
+
+- **A condição da queda livre**: na face em que a superfície de um lado fica abaixo do chão do outro, a água do alto
+  sai na velocidade crítica √(g h). Antes o desnível inteiro acelerava a face até o limite e o trecho de cima
+  esvaziava. A mesma regra na referência da CPU.
+- **Caso `queda`** (smoke `shallowWater`: o canal do caso `rio` com 5 m de queda): a vazão acima, na queda e abaixo
+  2,998 / 2,999 / 2,993 m³/s (a fonte: 3); na borda 0,373 m de água a 1,91 m/s (a crítica: 1,91 m/s).
+- Regressões: `shallowWater` rio, barragem, repouso; `terrain` rede.
+- **Falta da fase H**: de perto, a água da queda em partículas com a névoa (T083 — pede o pedido de região pela
+  quebra, T073); de longe, a espuma na lâmina (T084 — pede a espuma, T077).
+
+## 2026-12-26 (noite) — Regressões e portões antes do pedido de integração
+
+- **Uma regressão minha, achada pela bateria**: o estágio do acoplamento escrevia as partículas do PBF entre a torneira e
+  o solver — dentro do grupo de subpassos das partículas. Um estágio de fora entre os membros desfaz a intercalação dos
+  subpassos: no smoke `coupling` o fluido atravessava o pano (216 partículas) e o cubo mole boiava a 51 % em vez de
+  36 %. O acoplamento agora vem antes do grupo inteiro (a torneira depois dele). O caso `torneira` também acusava um
+  ciclo na ordem do quadro pelo mesmo motivo.
+- **Passam** (um smoke por vez): `waterCoupling`, `waterBodies`, `shallowWater` (barragem, repouso, rio, queda, custo),
+  `terrain` (rede), `geometryGraph`, `particleEffects`, `coupling`, `fluidSurface`, `particles`, `softSurface`,
+  `rigidContacts`.
+- **Portões**: lint (0 erros), formatação, ciclos, código morto, tipos, 3 194 testes com cobertura (89,37 % das linhas),
+  documentação, construção da biblioteca.
+
+## 2026-12-27 — A espuma na água ampla, a lâmina da queda, e dois nós meus que duplicavam os que existiam
+
+- **A espuma** (T077): cobertura por célula das águas rasas (descritor `foam`); nasce na frente íngreme, na base e na
+  borda de uma queda e na água agitada da região de partículas; a correnteza a leva e ela decai em 4 s. A malha da
+  superfície a leva por vértice até o material (`freshWater({ foam: true })`: branca e fosca onde a cobertura é 1).
+  No caso `queda`: 1,00 na base, 0,43 a 5 m rio abaixo, 0,00 no trecho calmo de cima.
+- **A lâmina da queda**: os vértices da borda e da base andam para fora do paredão (`brink`), e a malha entre eles é a
+  lâmina, branca. Queda é o degrau de mais de uma célula e meia (a margem com um fio de água não é).
+- **Um erro meu, corrigido**: criei `set.cullTriangles` e `set.markVertices` sem conferir o catálogo; `set.deleteGeometry`
+  e os atributos até o material (`storeAttribute`, `meshOutputWith`) já faziam as duas coisas. Os dois nós saíram.
+- **A cena `rio` estava errada desde o pedido anterior**: o canal começava seco e leva um minuto para encher; a cena tem
+  15 s. O quadro que eu dei como conferido mostrava só a água da cabeceira. O rio começa agora com meio metro de água.
+- **Cena nova** `rio-e-cachoeira` (o canal com 5 m de queda). Visto num quadro: o trecho de cima, a borda e a base
+  brancas, a espuma descendo o rio e se desfazendo; a lâmina desce 3 m e o pé dela fica atrás do paredão do relevo.

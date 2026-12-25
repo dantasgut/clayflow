@@ -3,6 +3,7 @@
 //     a fração submersa da razão das densidades (a menos de 2 %); uma caixa mais densa que a água afunda.
 //   - ondas: uma balsa sobre o mar por espectro sobe e desce com as ondas e não afunda.
 //   - consulta: a altura da superfície, a profundidade e a correnteza em pontos dados.
+//   - esteira: a balsa que cai desloca a água (a onda a 2 m; o volume deslocado é o submerso).
 //   - correnteza (SC-009): uma caixa solta num canal com água corrente chega à velocidade da correnteza (a menos de 5 %).
 import {
     Application,
@@ -58,6 +59,45 @@ const flat = (tag: string, value: number): ShallowWaterRules['bed'] => ({
     output: `${tag}_v.value`,
 });
 
+// Um lago de fundo plano com praia: a 8 m do centro o fundo sobe 0,5 m por metro e sai da água (a onda morre na
+// praia em vez de voltar da parede). `level` = 0 dá o fundo; `level` = o nível da água dá a profundidade.
+const shore = (tag: string, level: number): ShallowWaterRules['bed'] => ({
+    nodes: {
+        [`${tag}_at`]: graphArgument('position'),
+        [`${tag}_xyz`]: nodes.math.split3,
+        [`${tag}_ax`]: nodes.math.abs,
+        [`${tag}_az`]: nodes.math.abs,
+        [`${tag}_far`]: nodes.math.max,
+        [`${tag}_from`]: nodes.math.value.with({ value: 8 }),
+        [`${tag}_past`]: nodes.math.sub,
+        [`${tag}_zero`]: nodes.math.value.with({ value: 0 }),
+        [`${tag}_beach`]: nodes.math.max,
+        [`${tag}_slope`]: nodes.math.value.with({ value: level === 0 ? 0.5 : -0.5 }),
+        [`${tag}_rise`]: nodes.math.mul,
+        [`${tag}_base`]: nodes.math.value.with({ value: level }),
+        [`${tag}_sum`]: nodes.math.add,
+        [`${tag}_out`]: nodes.math.max,
+    },
+    links: [
+        [`${tag}_at.value`, `${tag}_xyz.v`],
+        [`${tag}_xyz.x`, `${tag}_ax.x`],
+        [`${tag}_xyz.z`, `${tag}_az.x`],
+        [`${tag}_ax.value`, `${tag}_far.a`],
+        [`${tag}_az.value`, `${tag}_far.b`],
+        [`${tag}_far.value`, `${tag}_past.a`],
+        [`${tag}_from.value`, `${tag}_past.b`],
+        [`${tag}_past.value`, `${tag}_beach.a`],
+        [`${tag}_zero.value`, `${tag}_beach.b`],
+        [`${tag}_beach.value`, `${tag}_rise.a`],
+        [`${tag}_slope.value`, `${tag}_rise.b`],
+        [`${tag}_rise.value`, `${tag}_sum.a`],
+        [`${tag}_base.value`, `${tag}_sum.b`],
+        [`${tag}_sum.value`, `${tag}_out.a`],
+        [`${tag}_zero.value`, `${tag}_out.b`],
+    ],
+    output: `${tag}_out.value`,
+});
+
 async function run(app: Application, frames: number): Promise<void> {
     for (let i = 0; i < frames; i++) {
         app.step(1 / 60);
@@ -69,6 +109,8 @@ async function run(app: Application, frames: number): Promise<void> {
 async function caseBuoyancy(): Promise<void> {
     log('caso empuxo');
     const DEPTH = 2;
+    // Um lago com praia (as caixas entram na água e fazem onda; na praia ela morre).
+    const [NX, NZ, CELL] = [96, 96, 0.25];
     // Caixas largas e baixas (0,8 × 0,3 × 0,8 m): boiam deitadas em qualquer densidade (o cubo de densidade média vira de
     // quina, e a fração submersa já não se lê pela altura do fundo).
     const [WIDE, HALF] = [0.4, 0.15];
@@ -80,8 +122,8 @@ async function caseBuoyancy(): Promise<void> {
     let sunk: RigidBody | undefined;
     const app = await scene((a) => {
         water = shallowWater(
-            { resolution: [48, 24], cell: 0.25, manning: 0 },
-            { bed: flat('bed', 0), depth: flat('depth', DEPTH) },
+            { resolution: [NX, NZ], cell: CELL },
+            { bed: shore('bed', 0), depth: shore('depth', DEPTH) },
         );
         a.world.insert(water);
         a.world.insert(new WaterBodies({ water: 'shallow', density: 1000 }));
@@ -90,7 +132,7 @@ async function caseBuoyancy(): Promise<void> {
                 shape: 'box',
                 halfExtents: [WIDE, HALF, WIDE],
                 mass: 1000 * ratio * volume,
-                position: [-3.5 + 2.2 * k, DEPTH + 0.1, 0],
+                position: [-4.4 + 2.2 * k, DEPTH + 0.1, 0],
             });
             boxes.push(box);
             a.world.insert(box);
@@ -104,34 +146,53 @@ async function caseBuoyancy(): Promise<void> {
         a.world.insert(sunk);
     });
     await run(app, 840);
-    const before = await Promise.all(
-        boxes.map(
-            async (b) => ((await app.resources.read(b, 'body')) as { pos: number[] }).pos[1]!,
-        ),
-    );
-    await run(app, 60);
-    const level = async (): Promise<number> => {
+    // Os últimos 4 s: a média e o balanço do centro de cada caixa, e os da água (o nível médio do lago plano, e o
+    // balanço num ponto longe das caixas).
+    const heights = boxes.map(() => ({ low: Infinity, high: -Infinity, sum: 0 }));
+    const lake = { low: Infinity, high: -Infinity, sum: 0 };
+    const probe = Math.round(NZ / 2 + 5 / CELL) * NX + Math.round(NX / 2);
+    const READS = 80;
+    for (let r = 0; r < READS; r++) {
+        await run(app, 3);
+        for (const [k, box] of boxes.entries()) {
+            const y = ((await app.resources.read(box, 'body')) as { pos: number[] }).pos[1]!;
+            const h = heights[k]!;
+            [h.low, h.high, h.sum] = [Math.min(h.low, y), Math.max(h.high, y), h.sum + y];
+        }
         const raw = await readBuffer(
             app,
             app.resources.bufferOf(water!, 'state')!,
             'shallow_state',
         );
-        return new Float32Array(raw.buffer, raw.byteOffset, 4)[0]!;
-    };
-    const surface = await level();
-    for (const [k, box] of boxes.entries()) {
-        const body = (await app.resources.read(box, 'body')) as { pos: number[]; vel: number[] };
-        const under = (surface - (body.pos[1]! - HALF)) / (2 * HALF);
-        // Quanto o centro andou no último segundo.
-        const speed = Math.abs(body.pos[1]! - before[k]!);
+        const state = new Float32Array(raw.buffer, raw.byteOffset, 4 * NX * NZ);
+        let [sum, count] = [0, 0];
+        for (let j = 0; j < NZ; j++)
+            for (let i = 0; i < NX; i++) {
+                const [x, z] = [(i - 0.5 * (NX - 1)) * CELL, (j - 0.5 * (NZ - 1)) * CELL];
+                if (Math.abs(x) < 7.5 && Math.abs(z) < 7.5)
+                    [sum, count] = [sum + state[4 * (j * NX + i)]!, count + 1];
+            }
+        const here = state[4 * probe]!;
+        [lake.low, lake.high, lake.sum] = [
+            Math.min(lake.low, here),
+            Math.max(lake.high, here),
+            lake.sum + sum / count,
+        ];
+    }
+    const surface = lake.sum / READS;
+    const ambient = 0.5 * (lake.high - lake.low);
+    for (const [k, h] of heights.entries()) {
+        const centre = h.sum / READS;
+        const under = (surface - (centre - HALF)) / (2 * HALF);
+        const sway = 0.5 * (h.high - h.low);
         log(
-            `  caixa de densidade ${ratios[k]} da água: ${(100 * under).toFixed(1)} % submersa (o centro em y = ${body.pos[1]!.toFixed(3)}, a água em ${surface.toFixed(3)}); andou ${speed.toExponential(1)} m no último segundo`,
+            `  caixa de densidade ${ratios[k]} da água: ${(100 * under).toFixed(1)} % submersa (o centro em y = ${centre.toFixed(3)}, a água em ${surface.toFixed(3)}); balança ${(1000 * sway).toFixed(1)} mm (a água do lago: ${(1000 * ambient).toFixed(1)} mm)`,
         );
         check(
             Math.abs(under - ratios[k]!) < 0.02,
             `empuxo: a fração submersa é a razão das densidades (${(100 * under).toFixed(1)} % de ${100 * ratios[k]!} %; SC-009)`,
         );
-        check(speed < 2e-3, `empuxo: a caixa de densidade ${ratios[k]} assenta`);
+        check(sway < 1.5 * ambient + 2e-3, `empuxo: a caixa de densidade ${ratios[k]} assenta`);
     }
     const heavy = (await app.resources.read(sunk!, 'body')) as { pos: number[] };
     log(`  caixa de densidade 2,5: o centro em y = ${heavy.pos[1]!.toFixed(2)} (afundou)`);
@@ -352,7 +413,110 @@ async function caseQuery(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * A esteira (US7-4): uma balsa de 96 kg solta de 60 cm de altura numa água parada. A água que ela desloca sai para os
+ * lados (a onda chega a 2 m dela), o balanço dela se apaga até o da água do lago (a onda leva a energia), e em repouso a coluna de água do
+ * domínio tem a mais o volume submerso da balsa, que é o peso dela em água.
+ */
+async function caseWake(): Promise<void> {
+    log('caso esteira');
+    const [NX, NZ, CELL, DEPTH] = [96, 96, 0.25, 1.5];
+    const [WIDE, HALF] = [0.4, 0.15];
+    // Fora do centro do tanque: no centro as ondas refletidas pelas quatro paredes voltariam juntas para a balsa.
+    const [X, Z] = [-3.1, 1.7];
+    const mass = 1000 * 0.5 * (2 * WIDE) * (2 * HALF) * (2 * WIDE);
+    let water: ShallowWater | undefined;
+    let raft: RigidBody | undefined;
+    const app = await scene((a) => {
+        water = shallowWater(
+            { resolution: [NX, NZ], cell: CELL },
+            { bed: shore('bed', 0), depth: shore('depth', DEPTH) },
+        );
+        a.world.insert(water);
+        a.world.insert(new WaterBodies({ water: 'shallow' }));
+        raft = new RigidBody({
+            shape: 'box',
+            halfExtents: [WIDE, HALF, WIDE],
+            mass,
+            position: [X, DEPTH + 0.6, Z],
+        });
+        a.world.insert(raft);
+    });
+    const state = async (): Promise<Float32Array> => {
+        const raw = await readBuffer(
+            app,
+            app.resources.bufferOf(water!, 'state')!,
+            'shallow_state',
+        );
+        return new Float32Array(raw.buffer, raw.byteOffset, 4 * NX * NZ).slice();
+    };
+    const cellOf = (x: number, z: number): number =>
+        Math.round((z + 0.5 * (NZ - 1) * CELL) / CELL) * NX
+        + Math.round((x + 0.5 * (NX - 1) * CELL) / CELL);
+    const bottom = async (): Promise<number> =>
+        ((await app.resources.read(raft!, 'body')) as { pos: number[] }).pos[1]! - HALF;
+    // O balanço da balsa numa janela: a metade da distância entre o ponto mais alto e o mais baixo, e a média.
+    const window = async (
+        frames: number,
+        each?: (s: Float32Array) => void,
+    ): Promise<[number, number]> => {
+        let [low, high, sum, count] = [Infinity, -Infinity, 0, 0];
+        for (let f = 0; f < frames; f += 3) {
+            await run(app, 3);
+            const y = await bottom();
+            [low, high, sum, count] = [Math.min(low, y), Math.max(high, y), sum + y, count + 1];
+            if (each !== undefined && count % 4 === 0) each(await state());
+        }
+        return [0.5 * (high - low), sum / count];
+    };
+    await run(app, 2);
+    const first = await state();
+    // A queda e a entrada (1 s), depois o primeiro balanço (2 s): a onda a 2 m.
+    const probe = cellOf(X + 2, Z);
+    let swell = 0;
+    await window(60, (s) => (swell = Math.max(swell, Math.abs(s[4 * probe]! - DEPTH))));
+    const [early] = await window(
+        120,
+        (s) => (swell = Math.max(swell, Math.abs(s[4 * probe]! - DEPTH))),
+    );
+    await run(app, 900);
+    let [volume, reads] = [0, 0];
+    // A água a 2 m, na mesma janela: o que sobra de onda no lago (a praia devolve uma parte).
+    let [ebb, crest] = [Infinity, -Infinity];
+    const [late, mean] = await window(240, (s) => {
+        [ebb, crest] = [Math.min(ebb, s[4 * probe]!), Math.max(crest, s[4 * probe]!)];
+        for (let k = 0; k < NX * NZ; k++) {
+            volume += (s[4 * k]! - first[4 * k]!) * CELL * CELL;
+        }
+        reads++;
+    });
+    volume /= reads;
+    const sunk = (DEPTH - mean) / (2 * HALF);
+    log(
+        `  a balsa de ${mass.toFixed(0)} kg: a onda a 2 m chegou a ${(1000 * swell).toFixed(1)} mm; o balanço foi de ${(1000 * early).toFixed(1)} mm (do 2º ao 3º segundo) a ${(1000 * late).toFixed(1)} mm (depois de 18 s, com a água a 2 m balançando ${(1000 * (0.5 * (crest - ebb))).toFixed(1)} mm); ${(100 * sunk).toFixed(1)} % submersos; a coluna de água do domínio cresceu ${(volume * 1000).toFixed(1)} L (o peso da balsa em água: ${mass.toFixed(0)} L)`,
+    );
+    check(
+        swell > 1e-3,
+        `esteira: a balsa que cai levanta onda a 2 m (${(1000 * swell).toFixed(1)} mm)`,
+    );
+    const ambient = 0.5 * (crest - ebb);
+    check(
+        late < 0.5 * early && late < 1.5 * ambient + 2e-3,
+        `esteira: o balanço da balsa se apaga até o da água do lago (${(1000 * early).toFixed(1)} → ${(1000 * late).toFixed(1)} mm; a água a 2 m: ${(1000 * ambient).toFixed(1)} mm)`,
+    );
+    check(
+        Math.abs(volume - mass / 1000) / (mass / 1000) < 0.05,
+        'esteira: em repouso a coluna de água tem a mais o peso da balsa em água (a água se conserva)',
+    );
+    check(
+        Math.abs(sunk - 0.5) < 0.03,
+        `esteira: a fração submersa segue a das densidades (${(100 * sunk).toFixed(1)} %)`,
+    );
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    esteira: caseWake,
     consulta: caseQuery,
     ondas: caseWaves,
     empuxo: caseBuoyancy,

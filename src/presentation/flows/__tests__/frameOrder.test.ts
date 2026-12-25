@@ -319,6 +319,9 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'FluidFieldFlow → EmitterFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → EmitterFlow: pool:PBFSchema',
             'FluidFieldFlow → EmitterFlow: pool:SPHSchema',
+            // A água de fora em volta da região das partículas (spec 050, T076): o campo lê o chão das águas rasas
+            // antes de o estágio tardio dos grafos o gravar (o trecho de rio): desse, o do quadro anterior.
+            'FluidFieldFlow → GraphQueryFlow: desc:ShallowWater.ground',
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',

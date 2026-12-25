@@ -295,14 +295,15 @@ async function caseRest(): Promise<void> {
  * 1 %) e é a da fonte; a profundidade é a do escoamento uniforme de Manning; e a malha da superfície tem a altura da
  * água do próprio quadro.
  */
-async function caseRiver(): Promise<void> {
-    log('caso rio');
+async function caseRiver(drop = 0): Promise<void> {
+    log(drop > 0 ? 'caso queda' : 'caso rio');
     const [NX, NZ, CELL, STEP, PER] = [160, 32, 0.5, 1 / 120, 60];
     const [SLOPE, HALF, FLOW, MANNING] = [0.005, 2, 3, 0.03];
     const x = (i: number): number => (i - 0.5 * (NX - 1)) * CELL;
     const z = (j: number): number => (j - 0.5 * (NZ - 1)) * CELL;
+    // Com `drop`, o leito cai essa altura de uma vez em x = 0 (a queda).
     const bedAt = (px: number, pz: number): number =>
-        -SLOPE * px + Math.max(Math.abs(pz) - HALF, 0);
+        -SLOPE * px + Math.max(Math.abs(pz) - HALF, 0) - (px > 0 ? drop : 0);
     // A cabeceira: as quatro primeiras colunas, sobre o fundo; a foz: as duas últimas colunas.
     const head = x(3) + 0.5 * CELL;
     const mouth = x(NX - 3) + 0.5 * CELL;
@@ -323,6 +324,15 @@ async function caseRiver(): Promise<void> {
             [`${t}_bank`]: nodes.math.max,
             ...value(`${t}_slope`, -SLOPE),
             [`${t}_fall`]: nodes.math.mul,
+            [`${t}_slab`]: nodes.math.add,
+            // A queda: −drop onde x > 0.
+            ...value(`${t}_edge`, 0),
+            [`${t}_past`]: nodes.math.sub,
+            ...value(`${t}_sharp`, 1e6),
+            [`${t}_ramp`]: nodes.math.mul,
+            [`${t}_step`]: nodes.math.clamp,
+            ...value(`${t}_drop`, -drop),
+            [`${t}_down`]: nodes.math.mul,
             [`${t}_bed`]: nodes.math.add,
         },
         links: [
@@ -334,8 +344,17 @@ async function caseRiver(): Promise<void> {
             [`${t}_zero.value`, `${t}_bank.b`],
             [`${t}_xyz.x`, `${t}_fall.a`],
             [`${t}_slope.value`, `${t}_fall.b`],
-            [`${t}_fall.value`, `${t}_bed.a`],
-            [`${t}_bank.value`, `${t}_bed.b`],
+            [`${t}_fall.value`, `${t}_slab.a`],
+            [`${t}_bank.value`, `${t}_slab.b`],
+            [`${t}_xyz.x`, `${t}_past.a`],
+            [`${t}_edge.value`, `${t}_past.b`],
+            [`${t}_past.value`, `${t}_ramp.a`],
+            [`${t}_sharp.value`, `${t}_ramp.b`],
+            [`${t}_ramp.value`, `${t}_step.x`],
+            [`${t}_step.value`, `${t}_down.a`],
+            [`${t}_drop.value`, `${t}_down.b`],
+            [`${t}_slab.value`, `${t}_bed.a`],
+            [`${t}_down.value`, `${t}_bed.b`],
         ],
     });
     /** 1 onde `port` < `edge` (com `sign` = 1) ou > `edge` (−1), 0 fora: um degrau. */
@@ -399,7 +418,7 @@ async function caseRiver(): Promise<void> {
         nodes: {
             ...lvlFrame.nodes,
             ...downstream.nodes,
-            ...value('lvl_depth', NORMAL),
+            ...value('lvl_depth', NORMAL - drop),
             lvl_surface: nodes.math.add,
             ...value('lvl_none', -3e38),
             lvl_out: nodes.math.mix,
@@ -449,6 +468,42 @@ async function caseRiver(): Promise<void> {
         if (Math.max(...flows) - Math.min(...flows) < 0.002 * FLOW && round >= 2) break;
     }
     const middle = Math.floor(NZ / 2);
+    if (drop > 0) {
+        // A borda da queda: a coluna 79 é a última de cima, e a face oeste da 80 é a da queda.
+        const brink = state[4 * (middle * NX + 79)]!;
+        const over = state[4 * (middle * NX + 80) + 1]!;
+        const critical = Math.sqrt(9.80665 * brink);
+        const below = state[4 * (middle * NX + 100)]!;
+        log(
+            `  ${water.stepped} passos: a vazão acima da queda ${flows[0]!.toFixed(4)} m³/s, na queda ${flows[1]!.toFixed(4)}, abaixo ${flows[2]!.toFixed(4)} (a fonte: ${FLOW}); na borda ${brink.toFixed(3)} m de água a ${over.toFixed(2)} m/s (a crítica: ${critical.toFixed(2)} m/s); embaixo ${below.toFixed(3)} m`,
+        );
+        const range = (Math.max(...flows) - Math.min(...flows)) / FLOW;
+        check(
+            range < 0.01,
+            `queda: a vazão acima e abaixo da queda é a mesma (${(100 * range).toFixed(3)} %)`,
+        );
+        check(Math.abs(flows[1]! - FLOW) / FLOW < 0.01, 'queda: a vazão é a da fonte');
+        check(
+            Math.abs(over - critical) / critical < 0.05,
+            `queda: a água sai pela borda na velocidade crítica (${over.toFixed(2)} de ${critical.toFixed(2)} m/s)`,
+        );
+        check(brink > 0.05 && below > 0.05, 'queda: há água acima e abaixo');
+        // A espuma (T077): a base da queda fica coberta; o trecho calmo de cima, não.
+        const rawFoam = await readBuffer(
+            app,
+            app.resources.bufferOf(water, 'foam')!,
+            'shallow_foam',
+        );
+        const foam = new Float32Array(rawFoam.buffer, rawFoam.byteOffset, 4 * NX * NZ);
+        const [base, calm] = [foam[4 * (middle * NX + 80)]!, foam[4 * (middle * NX + 40)]!];
+        log(
+            `  a espuma na base da queda ${base.toFixed(2)}, 5 m abaixo ${foam[4 * (middle * NX + 90)]!.toFixed(2)}, no trecho de cima ${calm.toFixed(2)}`,
+        );
+        check(base > 0.8, `queda: a base da queda fica coberta de espuma (${base.toFixed(2)})`);
+        check(calm < 0.05, `queda: o trecho calmo de cima fica sem espuma (${calm.toFixed(2)})`);
+        app.dispose();
+        return;
+    }
     const depth = state[4 * (middle * NX + 80)]!;
     const speed = state[4 * (middle * NX + 80) + 1]!;
     // O escoamento uniforme de Manning na seção (o fundo de 4 m e as margens a 45° até a profundidade h).
@@ -536,7 +591,8 @@ async function caseCost(): Promise<void> {
 
 const CASES: Record<string, () => Promise<void>> = {
     custo: caseCost,
-    rio: caseRiver,
+    rio: () => caseRiver(),
+    queda: () => caseRiver(5),
     barragem: caseDam,
     repouso: caseRest,
 };

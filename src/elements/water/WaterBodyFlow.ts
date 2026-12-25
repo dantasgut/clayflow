@@ -12,6 +12,7 @@ import { RigidReactionSchema } from '../physics/bodies/schemas/RigidReactionSche
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../physics/collision/CollisionScene';
 import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
 import { GravityField } from '../physics/forcefields/GravityField';
+import { ShallowWater } from './ShallowWater';
 import { waterBodyKernels } from './shaders';
 import { WaterBodies } from './WaterBodies';
 
@@ -57,6 +58,12 @@ export class WaterBodyFlow extends Flow<WaterBodySlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
         use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
+        // A esteira nas águas rasas: o estágio delas aplica e zera a soma, depois.
+        use.descriptor(ShallowWater.schema, 'wake', { access: 'accumulate' }),
+        // A água que os corpos sentem é a do quadro anterior (a física vem antes das águas rasas no quadro).
+        use.descriptor(ShallowWater.schema, 'ground', { previous: true }),
+        use.descriptor(ShallowWater.schema, 'state', { previous: true }),
+        use.descriptor(ShallowWater.schema, 'held', { previous: true }),
     ];
     readonly slots: WaterBodySlots = {
         settings: slot.singleton(WaterBodies.schema, { optional: true }),

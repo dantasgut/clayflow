@@ -42,13 +42,14 @@ export interface ShallowWaterData {
 }
 
 const WordSchema = new StructSchema('ShallowWaterWord', { value: FieldType.vec4f });
+const WakeSchema = new StructSchema('ShallowWaterWake', { value: FieldType.vec4i });
 
 /**
  * Um corpo de águas rasas (spec 050, US5): a água sobre um chão num domínio retangular em grade, simulada na GPU pelo
  * `ShallowWaterFlow` — a profundidade e a velocidade por célula, com frentes, remansos, molhar e secar, a massa
  * conservada. O descritor `ground` (um `vec4f` por célula: o chão, a fonte de água em m/s, o nível imposto ou −3·10³⁸, a
  * profundidade inicial) é gravado pelo grafo da entidade (`shallowWaterInput`); o `state` (profundidade, velocidade em
- * x na face oeste, em z na face sul, —) é o da simulação. Quem desenha a água, as partículas e as consultas leem dali
+ * x na face oeste, em z na face sul, o volume submerso dos cascos na célula) é o da simulação. Quem desenha a água, as partículas e as consultas leem dali
  * (`shallowWaterSample`). Um por cena.
  */
 export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
@@ -164,6 +165,34 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
             },
             {
                 id: 'state',
+                role: 'storage-rw',
+                schema: WordSchema,
+                upload: 'never',
+                count: this.cells,
+            },
+            // A esteira dos corpos (spec 050, US7): por célula, em ponto fixo, o volume submerso dos cascos, o
+            // impulso que deram à água no quadro (x, z) e o volume que deslocaram — somados pelo estágio dos corpos,
+            // aplicados e zerados pelo das águas rasas.
+            {
+                id: 'wake',
+                role: 'storage-rw',
+                schema: WakeSchema,
+                upload: 'never',
+                count: this.cells,
+            },
+            // As células seguradas pela água de partículas (spec 050, US4; `WaterCoupling`): por célula, a profundidade
+            // imposta mais 1 (0: a célula é livre), o volume que os fluxos das faces fariam entrar (m³, acumulado
+            // pelo passo da profundidade) e dois valores do acoplador.
+            {
+                id: 'held',
+                role: 'storage-rw',
+                schema: WordSchema,
+                upload: 'never',
+                count: this.cells,
+            },
+            // A espuma (spec 050, T077): por célula, a cobertura (0 a 1) e a do quadro em preparo.
+            {
+                id: 'foam',
                 role: 'storage-rw',
                 schema: WordSchema,
                 upload: 'never',

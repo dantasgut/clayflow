@@ -24,9 +24,21 @@ fn field_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         // O nível e o volume do quadro anterior: a fatia anterior do canal temporal (`field_state_previous`).
         let previous = bitcast<f32>(field_state_previous[0]);
         let volume = f32(field_state_previous[1]) / FIELD_VOLUME_ONE;
-        let wanted = f32(fluid_field.sizes.x) * pow(fluid_field.grid.x / fluid_field.grid.y, 3.0);
+        // O volume a conservar é o das partículas vivas (as do quadro anterior, contadas na marcação): a reserva
+        // retirada de um corpo não é água (spec 050: com ela na conta, o nível descia ao mínimo e a superfície da
+        // região de partículas inchava).
+        let counted = field_state_previous[2];
+        let living = select(fluid_field.sizes.x, counted, counted > 0u);
+        let wanted = f32(living) * pow(fluid_field.grid.x / fluid_field.grid.y, 3.0);
         var iso = fluid_field.tuning.w;
-        if (previous > 0.0 && time.steps == 0u) {
+        if (field_state_previous[3] > 0u) {
+            // Com a água de fora em volta da região das partículas (spec 050, T076; os voxels dela, contados por
+            // `field_bath_fill_main`), o volume do campo não é só o das partículas — a faixa e o que fica abaixo do
+            // chão entram na soma, com a borda dos blocos de fora contada pela metade —, e o acerto do nível por ele
+            // levava o nível ao mínimo (a superfície das partículas inchava em caroços sobre a do lago): fica o nível
+            // de base.
+            iso = fluid_field.tuning.w;
+        } else if (previous > 0.0 && time.steps == 0u) {
             iso = previous;
         } else if (previous > 0.0 && volume > 0.0 && wanted > 0.0) {
             iso = clamp(previous * pow(volume / wanted, FIELD_ISO_GAIN), FIELD_ISO_MIN, FIELD_ISO_MAX);
@@ -34,6 +46,8 @@ fn field_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         // O nível do quadro: no estado (o seguinte o lê) e no cabeçalho das consultas; o volume do quadro recomeça.
         atomicStore(&field_state[0], bitcast<u32>(iso));
         atomicStore(&field_state[1], 0u);
+        atomicStore(&field_state[2], 0u);
+        atomicStore(&field_state[3], 0u);
         atomicStore(&field_data_atomic[FIELD_ISO_WORD], bitcast<u32>(iso));
     }
     if (i > fluid_field.sizes.z) { return; }
@@ -61,6 +75,7 @@ fn field_mark_main(
     let i = t;
     if (live) { live = field_sorted[t].w >= 0.0; }
     if (live) {
+        atomicAdd(&field_state[2], 1u);
         let center = field_kernel[i * 3u].xyz;
         let reach = field_kernel[i * 3u + 2u].z;
         let lo = field_brick_of(center - vec3f(reach));

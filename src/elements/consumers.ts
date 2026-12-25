@@ -17,7 +17,10 @@ import { CloudSchema } from './media/clouds/schemas';
 import { Refraction } from './lighting/refraction/Refraction';
 import { Camera } from './scene/Camera';
 import { Ocean } from './water/Ocean';
+import { FieldBath } from './fields/FieldBath';
+import { ParticleRegion } from './physics/ParticleRegion';
 import { ShallowWater } from './water/ShallowWater';
+import { WaterCoupling } from './water/WaterCoupling';
 import { WaterNetwork } from './water/WaterNetwork';
 import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
@@ -64,6 +67,16 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(ShallowWater.schema, 'params', { name: 'ShallowWater.params' }),
     new SingletonResolver(ShallowWater.schema, 'state', { name: 'ShallowWater.state' }),
     new SingletonResolver(ShallowWater.schema, 'ground', { name: 'ShallowWater.ground' }),
+    new SingletonResolver(ShallowWater.schema, 'wake', { name: 'ShallowWater.wake' }),
+    new SingletonResolver(ShallowWater.schema, 'held', { name: 'ShallowWater.held' }),
+    new SingletonResolver(ShallowWater.schema, 'foam', { name: 'ShallowWater.foam' }),
+    // A água de partículas acionada (spec 050, US4): o acoplamento e as paredes da região das partículas.
+    ...(['params', 'region', 'cells', 'free', 'counters'] as const).map(
+        (id) => new SingletonResolver(WaterCoupling.schema, id, { name: `WaterCoupling.${id}` }),
+    ),
+    new SingletonResolver(ParticleRegion.schema, 'walls', { name: 'ParticleRegion.walls' }),
+    // A água de fora em volta da região das partículas, para o campo da superfície (spec 050, T076).
+    new SingletonResolver(FieldBath.schema, 'params', { name: 'FieldBath.params' }),
     // O céu físico (spec 033): parâmetros, tabelas e amostrador.
     ...(
         [

@@ -8,9 +8,9 @@
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn pbf_exit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i) || pbf_params.open_bounds == 0u) { return; }
+    if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i) || particle_walls.low.w == 0.0) { return; }
     let pos = particles[i].pos.xyz;
-    if (fluid_retired(pos) || !fluid_outside(pos, pbf_params.bound_min, pbf_params.bound_max)) { return; }
+    if (fluid_retired(pos) || !fluid_outside(pos, particle_walls.low.xyz, particle_walls.high.xyz)) { return; }
     let vel = (pos - particles[i].posOld.xyz) / pbf_params.dt;
     let step = time.stepCount + pbf_params.iteration / max(pbf_params.substeps, 1u);
     fluid_record_exit(i, pos, vel, particles[i].block, step);

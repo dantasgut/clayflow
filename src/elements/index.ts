@@ -32,6 +32,7 @@ export * from './physics/queries/index';
 export * from './physics/wetting/index';
 export * from './physics/material/index';
 export { ParticlePhysics, TAIT_GAMMA, type ParticlePhysicsData } from './physics/ParticlePhysics';
+export { ParticleRegion, type ParticleRegionData } from './physics/ParticleRegion';
 export type {
     ParticlePhysicsOptions,
     LameParameters,

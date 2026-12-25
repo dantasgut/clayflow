@@ -140,35 +140,46 @@ contorno e nenhum limite declarado no lugar de corrigir.
 ## Fase G — A água de partículas acionada (US4)
 
 - [ ] T071 [US4] A âncora do domínio de partículas acompanhando a vista (P4), sem recriar a busca de vizinhos, em `src/elements/physics/ParticlePhysics.ts` e nos solvers; medir (M6)
-- [ ] T072 [US4] O Resource `WaterCoupling` (orçamento, raio, faixa de mistura, tempo de calma) em `src/elements/water/WaterCoupling.ts`
+      Feito de outro modo, dito ao usuário em 2026-12-25: a região é uma caixa de paredes dentro do domínio (`ParticleRegion`), posta pela GPU; o PBF lê as paredes de um uniforme copiado dela a cada quadro, sem recriar a busca. A âncora por bloco acompanhando a vista segue aberta.
+- [x] T072 [US4] O Resource `WaterCoupling` (orçamento, raio, faixa de mistura, tempo de calma) em `src/elements/water/WaterCoupling.ts`
 - [ ] T073 [US4] Os pedidos de região: contato de corpo com a água ampla perto de uma vista, e os pontos de quebra (Jacobiano, condição das águas rasas, base de queda, corredeira); o orçamento e o evento `waterRegionDenied`
-- [ ] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
-- [ ] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
-- [ ] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
-- [ ] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
+      Feito: o toque de um corpo perto de uma vista (a célula onde um casco mais deslocou água), o orçamento (a caixa encolhe até caber; senão o pedido é negado) e o evento `waterRegionDenied`. Aberto: os pontos de quebra (a onda na praia, a base da queda, a corredeira).
+- [x] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
+      Feito: a região nasce, enche, troca pela borda e desfaz, com a água conservada (smoke `waterCoupling`: `parado`, `pedra`, `massa`). Aberto: o momento das partículas retiradas não volta às águas rasas.
+- [x] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
+      Feito sem faixa de partículas presas: a água ampla recebe a superfície das partículas (a profundidade das células seguradas é a delas) e o momento das que saem (o impulso entra na soma da esteira); a partícula que entra nasce com a velocidade da água ampla.
+- [x] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
+      Feito pelo `FieldBath` (a água de fora como densidade numa faixa em volta da região, cheia abaixo do chão) e pelo buraco na malha das águas rasas (`set.cullTriangles`). Visto na cena `pedra-no-lago`: sem parede, sem degrau, a mesma cor.
+- [x] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
+      Feito dentro do `ShallowWater` (o descritor `foam`), sem recurso novo: a cobertura por célula nasce na frente íngreme, na base e na borda de uma queda e na água agitada da região de partículas; é levada pela correnteza e decai (4 s). Chega ao material por um atributo por vértice da malha (`freshWater({ foam: true })`). Medido no caso `queda`: 1,00 na base, 0,43 a 5 m rio abaixo, 0,00 no trecho calmo.
 - [ ] T078 [US4] As partículas secundárias com a água ampla como segunda fonte (quebra longe de região e dentro dela), em `src/elements/particles/DiffuseFlow.ts`
 - [ ] T079 [US4] O contato longe das vistas: a onda e a espuma na água ampla, sem região (FR-033)
-- [ ] T080 [US4] O smoke `src/__smokes__/waterCoupling.ts`: casos `parado` (SC-011), `pedra` (SC-012), `massa` (SC-010), `custo` (SC-014)
-- [ ] T081 Ponto de controle da fase G
+- [x] T080 [US4] O smoke `src/__smokes__/waterCoupling.ts`: casos `parado` (SC-011), `pedra` (SC-012), `massa` (SC-010), `custo` (SC-014)
+      Os quatro passam: sem toque, nenhuma partícula e o solver parado; a região um quadro depois do toque e a onda a 3,09 m/s (√(g h) = 3,13); a água total a 0,005 % no ciclo e o degrau de 0,01 cm na borda; a região viva custa 1,95 ms de GPU, as mesmas partículas no tanque 4,10 ms.
+- [x] T081 Ponto de controle da fase G
 
 ## Fase H — As cachoeiras (US6)
 
-- [ ] T082 [US6] A face de queda nas águas rasas: onde o leito cai mais que o limiar, o fluxo sai da grade e entra embaixo, com a vazão conservada
+- [x] T082 [US6] A face de queda nas águas rasas: onde o leito cai mais que o limiar, o fluxo sai da grade e entra embaixo, com a vazão conservada
+      Feito pela condição da queda livre no passo das águas rasas (GPU e referência): com a superfície de baixo abaixo do chão de cima, a água sai pela borda na velocidade crítica √(g h); a vazão cai na célula de baixo vizinha (a parábola da queda não desloca o ponto de chegada).
 - [ ] T083 [US6] Perto da vista: o fluxo da face vira partículas (o acoplador da fase G), com a névoa pelas secundárias
 - [ ] T084 [US6] Longe da vista: a lâmina da queda na malha da água com a cobertura de espuma pela vazão e pela altura
-- [ ] T085 [US6] O caso `queda` do smoke `waterCoupling`
-- [ ] T086 Ponto de controle da fase H
+      Feito em parte: a lâmina é a malha da água entre a borda e a base da queda (os vértices andam para fora do paredão, `brink`), branca pela espuma das duas. Aberto: a cobertura pela vazão e pela altura, e o pé da lâmina, que o paredão do relevo cobre quando o relevo está num nível grosso.
+- [x] T085 [US6] O caso `queda` do smoke `waterCoupling`
+      Ficou no smoke `shallowWater` (caso `queda`, o canal do caso `rio` com 5 m de queda): a vazão acima, na queda e abaixo a 0,19 %; a água sai pela borda a 1,91 m/s (a crítica: 1,91).
+- [x] T086 Ponto de controle da fase H
 
 ## Fase I — Corpos na água e a consulta (US7)
 
 - [x] T087 [US7] O `WaterBodyFlow`: empuxo, arrasto e sustentação por amostragem do casco contra a água ampla, somados em `RigidReaction`; corpos moles pelos pontos deles, em `src/elements/water/WaterBodyFlow.ts`
       Feito para os corpos rígidos (`WaterBodies`, `WaterBodyFlow`, `water_body.wgsl`): o empuxo e o arrasto por amostragem das formas dos colliders, com o mar ou com as águas rasas. A sustentação e os corpos moles não entraram
-- [ ] T088 [US7] A esteira: o volume varrido depositado na grade de águas rasas e a velocidade puxada para a do corpo
+- [x] T088 [US7] A esteira: o volume varrido depositado na grade de águas rasas e a velocidade puxada para a do corpo
+      O estágio dos corpos soma por célula (`ShallowWater.wake`) o volume submerso, o volume deslocado no quadro e o impulso do arrasto; o das águas rasas os aplica antes dos passos. O casco lê o nível da água à volta dele.
 - [x] T089 [US7] O Resource `WaterQuery` (par de pools) e o kernel no `SpatialQueryFlow`, em `src/elements/water/WaterQuery.ts` e `src/elements/physics/queries/`
       Feito de outro jeito: `WaterQuery` (até 16 pontos num uniforme) e o `WaterQueryFlow` próprio, com o mar ou com as águas rasas; não é um par de pools nem um kernel do `SpatialQueryFlow`
-- [ ] T090 [US7] O smoke `src/__smokes__/waterBodies.ts`: casos `empuxo` (SC-009), `esteira`, `consulta`
-      Passando: `empuxo` (a fração submersa a 0,2 % da razão das densidades), `correnteza` (a caixa a 1,8 % da correnteza), `ondas` (a balsa no mar). Faltam `esteira` e `consulta`
-- [ ] T091 Ponto de controle da fase I
+- [x] T090 [US7] O smoke `src/__smokes__/waterBodies.ts`: casos `empuxo` (SC-009), `esteira`, `consulta`
+      Passando: `empuxo` (30,1 / 50,2 / 80,2 % submersos, num lago com praia), `esteira` (a balsa de 96 kg desloca 96,1 L, a onda a 2 m chega a 36 mm, o balanço cai até o da água), `correnteza`, `ondas`, `consulta`
+- [x] T091 Ponto de controle da fase I
 
 ## Fase J — Bordas
 

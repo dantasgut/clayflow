@@ -9,14 +9,15 @@ import { bindPoints, type BindablePoint } from '../../scene/shaders/bindPoints';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { GraphGeometry } from '../geometry/GraphGeometry';
-import { nodes, storeAttribute } from '../nodes';
+import { attributeChannels } from '../geometry/AttributeChannels';
+import { deleteGeometry, meshOutputWith, nodes, storeAttribute } from '../nodes';
 import { attributeBuffer } from '../nodes/set/attributeShaders';
 import { CELLS } from '../nodes/set/schemas';
 import { setCommon } from '../nodes/set/shaders';
 import { SetNodeKernels } from '../nodes/set/SetNodeKernels';
 import type { ReliefRule } from './network';
 import { ShallowWater, type ShallowWaterOptions } from './ShallowWater';
-import { shallowWaterSample } from './shaders';
+import { shallowWaterFoamResource, shallowWaterHeldResource, shallowWaterSample } from './shaders';
 
 // As águas rasas montadas pelo caminho de autoria (spec 050, US5): o grafo que grava o chão, a fonte, o nível imposto e
 // a profundidade inicial do `ShallowWater` (regras por célula), os nós que leem a água, e a malha da superfície.
@@ -232,9 +233,64 @@ fn node_shallow_water_stream(at: vec2f) -> vec3f {
     let s = shallow_water_at(at);
     return vec3f(s.z, s.y, s.w);
 }
+
+// 1 se a célula do ponto está segurada pela água de partículas (spec 050, US4), 0 se não.
+fn node_shallow_water_held(position: vec3f) -> f32 {
+    let c = vec2i(round((position.xz - shallow_water.origin) / shallow_water.cell));
+    if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) { return 0.0; }
+    return select(0.0, 1.0, shallow_water_held[u32(c.y) * shallow_water.width + u32(c.x)].x > 0.0);
+}
+
+// A borda de uma queda (spec 050, US6): a célula molhada do ponto despeja numa vizinha de superfície abaixo do chão
+// dela — devolve o passo (0,6 célula) na direção dessa vizinha, para a lâmina da queda sair da borda e ficar à frente
+// do paredão; na base da queda, o passo para longe do paredão; zero no resto.
+fn node_shallow_water_brink(position: vec3f) -> vec3f {
+    let c = vec2i(round((position.xz - shallow_water.origin) / shallow_water.cell));
+    if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) { return vec3f(0.0); }
+    let i = shallow_water_index(c);
+    if (shallow_water_state[i].x <= shallow_water.dry) { return vec3f(0.0); }
+    let bed = shallow_water_ground[i].x;
+    let sides = array<vec2i, 4>(vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1));
+    // Queda é o degrau de mais de uma célula e meia de altura (a margem inclinada com um fio de água não é).
+    let steep = 1.5 * shallow_water.cell;
+    for (var k = 0; k < 4; k++) {
+        let n = c + sides[k];
+        if (n.x < 0 || n.y < 0 || n.x >= i32(shallow_water.width) || n.y >= i32(shallow_water.height)) { continue; }
+        if (shallow_water_cell(n).x < bed - steep) {
+            return 0.6 * shallow_water.cell * vec3f(f32(sides[k].x), 0.0, f32(sides[k].y));
+        }
+    }
+    // A base da queda: a célula que recebe a água de uma vizinha de chão acima da superfície dela anda para longe do
+    // paredão (a água cai adiante dele).
+    let level = bed + shallow_water_state[i].x;
+    for (var k = 0; k < 4; k++) {
+        let n = c + sides[k];
+        if (n.x < 0 || n.y < 0 || n.x >= i32(shallow_water.width) || n.y >= i32(shallow_water.height)) { continue; }
+        let j = shallow_water_index(n);
+        if (shallow_water_state[j].x > shallow_water.dry && shallow_water_ground[j].x > level + steep) {
+            return -0.45 * shallow_water.cell * vec3f(f32(sides[k].x), 0.0, f32(sides[k].y));
+        }
+    }
+    return vec3f(0.0);
+}
+
+// A cobertura de espuma (0 a 1) no ponto, interpolada das quatro células em volta (spec 050, T077).
+fn node_shallow_water_foam(position: vec3f) -> f32 {
+    let g = (position.xz - shallow_water.origin) / shallow_water.cell;
+    let base = vec2i(floor(g));
+    let f = g - vec2f(base);
+    let a = shallow_water_foam[shallow_water_index(base)].x;
+    let b = shallow_water_foam[shallow_water_index(base + vec2i(1, 0))].x;
+    let c = shallow_water_foam[shallow_water_index(base + vec2i(0, 1))].x;
+    let d = shallow_water_foam[shallow_water_index(base + vec2i(1, 1))].x;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
 `,
-    requires: [shallowWaterSample],
+    requires: [shallowWaterSample, shallowWaterHeldResource, shallowWaterFoamResource],
 });
+
+/** Os atributos por vértice da malha da superfície das águas rasas que chegam ao material: a espuma. */
+export const SHALLOW_WATER_CHANNELS = attributeChannels([{ name: 'foam', type: 'f32' }]);
 
 /** Os nós de regra que leem um corpo de águas rasas. */
 export interface ShallowWaterNodes {
@@ -242,6 +298,12 @@ export interface ShallowWaterNodes {
     readonly surface: NodeDefinition;
     /** `stream(at)`: no ponto do plano `at`, (a velocidade em x, a profundidade, a velocidade em z). */
     readonly stream: NodeDefinition;
+    /** `held(position)`: 1 onde a água do ponto é de partículas (a região da água acionada), 0 onde é do corpo. */
+    readonly held: NodeDefinition;
+    /** `foam(position)`: a cobertura de espuma da água no ponto (0 a 1). */
+    readonly foam: NodeDefinition;
+    /** `brink(position)`: na borda de uma queda, o passo para fora dela (a lâmina sai da borda); zero no resto. */
+    readonly brink: NodeDefinition;
 }
 
 const readers = new WeakMap<ShallowWater, ShallowWaterNodes>();
@@ -272,6 +334,30 @@ export function shallowWaterNodes(water: ShallowWater): ShallowWaterNodes {
                 fn: 'node_shallow_water_stream',
                 subject: water,
             }),
+            held: defineNode({
+                name: `water.shallow.held.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_shallow_water_held',
+                subject: water,
+            }),
+            foam: defineNode({
+                name: `water.shallow.foam.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_shallow_water_foam',
+                subject: water,
+            }),
+            brink: defineNode({
+                name: `water.shallow.brink.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'vec3f' },
+                code: readerCode,
+                fn: 'node_shallow_water_brink',
+                subject: water,
+            }),
         });
         readers.set(water, known);
     }
@@ -298,8 +384,18 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             world: nodes.math.add3,
             level: shallowWaterNodes(water).surface,
             lift: nodes.set.displace.with({ scale: 1 }),
+            // Onde a água é de partículas (a região da água acionada), a malha tem um buraco: a superfície ali é a
+            // das partículas. A regra lê o ponto do corpo antes de a altura entrar (a grade plana).
+            held: shallowWaterNodes(water).held,
+            // A lâmina da queda: o vértice da borda anda para fora dela.
+            edge: shallowWaterNodes(water).brink,
+            nappe: nodes.set.setPosition,
+            open: deleteGeometry('point'),
             normals: nodes.set.recomputeNormals,
-            out: nodes.set.meshOutput,
+            // A espuma por vértice, para o material (`freshWater({ foam: true })`).
+            froth: shallowWaterNodes(water).foam,
+            foam: storeAttribute('foam', 'f32'),
+            out: meshOutputWith(SHALLOW_WATER_CHANNELS),
         },
         links: [
             ['at.value', 'world.a'],
@@ -307,14 +403,24 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             ['world.value', 'level.position'],
             ['level.value', 'lift.height'],
             ['grid.mesh', 'lift.mesh'],
-            ['lift.mesh', 'normals.mesh'],
-            ['normals.mesh', 'out.mesh'],
+            ['world.value', 'held.position'],
+            ['held.value', 'open.selection'],
+            ['world.value', 'edge.position'],
+            ['edge.value', 'nappe.offset'],
+            ['lift.mesh', 'nappe.mesh'],
+            ['nappe.mesh', 'open.mesh'],
+            ['open.mesh', 'normals.mesh'],
+            ['world.value', 'froth.position'],
+            ['froth.value', 'foam.value'],
+            ['normals.mesh', 'foam.mesh'],
+            ['foam.mesh', 'out.mesh'],
         ],
     });
     return new SetGraph({ graph }).add(
         new GraphGeometry({
             vertexCapacity: width * height,
             indexCapacity: (width - 1) * (height - 1) * 6,
+            attributes: SHALLOW_WATER_CHANNELS,
         }),
     );
 }

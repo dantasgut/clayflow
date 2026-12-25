@@ -45,6 +45,14 @@ export {
     type ShallowWaterRules,
 } from './shallow';
 export { WaterBodies, type WaterBodiesData, type WaterBodiesOptions } from './WaterBodies';
+export { particleWater, type ParticleWater, type ParticleWaterOptions } from './coupling';
+export {
+    WaterCoupling,
+    WATER_REGION_STATE,
+    type WaterCouplingData,
+    type WaterCouplingOptions,
+} from './WaterCoupling';
+export { WaterCouplingFlow, type WaterCouplingSlots } from './WaterCouplingFlow';
 export { WaterBodyFlow, type WaterBodySlots } from './WaterBodyFlow';
 export {
     WATER_QUERY_POINTS,

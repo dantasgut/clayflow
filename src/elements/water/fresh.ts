@@ -3,6 +3,7 @@ import { SetGraph } from '../../scene/graph/SetGraph';
 import { MaterialFunction } from '../extension/MaterialFunction';
 import { GraphGeometry } from '../geometry/GraphGeometry';
 import { cellsMesh, nodes, storeAttribute } from '../nodes';
+import { SHALLOW_WATER_CHANNELS } from './shallow';
 import { waterNetworkNodes } from './network';
 import { oceanSurfaceShape, type OceanSurfaceShape } from './sea';
 import type { WaterNetwork } from './WaterNetwork';
@@ -108,6 +109,11 @@ export interface FreshWaterOptions {
     readonly depth?: number;
     /** A rugosidade da superfície (as ondulações menores que o pixel). Padrão 0,06. */
     readonly roughness?: number;
+    /**
+     * Com a espuma da malha das águas rasas (`shallowWaterSurface`; spec 050, T077): onde a cobertura é 1 a água é
+     * branca e fosca (a luz espalhada pelas bolhas), no meio mistura. Só para a malha de `shallowWaterSurface`.
+     */
+    readonly foam?: boolean;
 }
 
 /**
@@ -129,12 +135,29 @@ export function freshWater(options: FreshWaterOptions = {}): MaterialFunction {
                     roughness,
                 }),
                 surface: nodes.closure.add,
+                ...(options.foam === true
+                    ? {
+                          cover: SHALLOW_WATER_CHANNELS.input('foam'),
+                          white: nodes.bsdf.diffuse.with({
+                              color: [0.92, 0.94, 0.95],
+                              roughness: 1,
+                          }),
+                          foamy: nodes.closure.mix,
+                      }
+                    : {}),
                 out: nodes.output.closure,
             },
             links: [
                 ['reflect.value', 'surface.a'],
                 ['transmit.value', 'surface.b'],
-                ['surface.value', 'out.closure'],
+                ...(options.foam === true
+                    ? ([
+                          ['surface.value', 'foamy.a'],
+                          ['white.value', 'foamy.b'],
+                          ['cover.foam', 'foamy.t'],
+                          ['foamy.value', 'out.closure'],
+                      ] as [string, string][])
+                    : ([['surface.value', 'out.closure']] as [string, string][])),
             ],
             output: 'out.value',
         }),

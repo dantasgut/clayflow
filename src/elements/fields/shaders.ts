@@ -1,5 +1,6 @@
 import { frameReferenceResource } from '../scene/resources';
 import { positionBlock } from '../gpu/shaders/math';
+import type { BindablePoint } from '../../scene/shaders/bindPoints';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -9,12 +10,18 @@ import {
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { SetCountSchema } from '../../scene/graph/SetCountSchema';
 import { HashGridParamsSchema } from '../gpu/compute/schemas';
+import { ParticleRegion } from '../physics/ParticleRegion';
+import { ParticleWallsSchema } from '../physics/schemas/particleWalls';
+import { FieldBath } from './FieldBath';
 import { poolLive, spatialHash } from '../gpu/compute/shaders';
 import fieldCommonSource from '../gpu/wgsl/fields/field_common.wgsl?raw';
 import fieldBricksAtomicSource from '../gpu/wgsl/fields/field_bricks_atomic.wgsl?raw';
 import fieldLookupSource from '../gpu/wgsl/fields/field_lookup.wgsl?raw';
 import fieldAtlasSource from '../gpu/wgsl/fields/field_atlas.wgsl?raw';
 import fieldGatherSource from '../gpu/wgsl/fields/field_gather.wgsl?raw';
+import fieldBathSource from '../gpu/wgsl/fields/field_bath.wgsl?raw';
+import fieldBathFillSource from '../gpu/wgsl/fields/field_bath_fill.wgsl?raw';
+import fieldBathMarkSource from '../gpu/wgsl/fields/field_bath_mark.wgsl?raw';
 import fieldFunctionMarkSource from '../gpu/wgsl/fields/field_function_mark.wgsl?raw';
 import fieldFunctionFillSource from '../gpu/wgsl/fields/field_function_fill.wgsl?raw';
 import fieldSortSource from '../gpu/wgsl/fields/field_sort.wgsl?raw';
@@ -456,6 +463,72 @@ export const fieldFunctionFill = wgslModule({
         R.fn,
         densityFieldPointTypes,
         densityFieldFnReady,
+    ],
+});
+
+/** O ponto da água de fora da região das partículas (spec 050, T076): `field_bath_level(xz) -> vec2f`; pronto = sem água. */
+export const fieldBathPoint: BindablePoint = Object.freeze({
+    name: 'field_bath_level',
+    ready: wgslModule({
+        name: 'field_bath_level_ready',
+        source: '// A água de fora pronta (spec 050, T076): nenhuma — a superfície e o chão na mesma altura.\nfn field_bath_level(xz: vec2f) -> vec2f {\n    return vec2f(0.0);\n}\n',
+    }),
+});
+
+/** A região com a faixa: os parâmetros do `FieldBath` e as paredes da `ParticleRegion` da cena. */
+const fieldBath = wgslModule({
+    name: 'field_bath_region',
+    source: fieldBathSource,
+    requires: [
+        wgslResource({
+            name: 'field_bath',
+            binding: { uniform: true },
+            type: { schema: FieldBath.schema },
+            frequency: 'frame',
+            provider: { consumer: `${FieldBath.schema.name}.params` },
+        }),
+        wgslResource({
+            name: 'field_bath_walls',
+            binding: { storage: 'read' },
+            type: { schema: ParticleWallsSchema },
+            frequency: 'frame',
+            provider: { consumer: `${ParticleRegion.schema.name}.walls` },
+        }),
+    ],
+    structs: [FieldBath.schema, ParticleWallsSchema],
+});
+
+/** Os blocos da faixa da água de fora e os limites do campo no plano (spec 050, T076). */
+export const fieldBathMark = wgslModule({
+    name: 'field_bath_mark',
+    source: fieldBathMarkSource,
+    requires: [
+        NONE.module,
+        R.params,
+        fieldCommon,
+        fieldBricks.layout,
+        fieldBricksInsert,
+        R.dataAtomic,
+        R.countsWrite,
+        fieldBath,
+        fieldBathPoint.ready,
+    ],
+});
+
+/** A densidade da água de fora nos voxels da faixa (spec 050, T076). */
+export const fieldBathFill = wgslModule({
+    name: 'field_bath_fill',
+    source: fieldBathFillSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        R.params,
+        fieldCommon,
+        fieldLookup,
+        R.counts,
+        R.densityWrite,
+        R.state,
+        fieldBath,
+        fieldBathPoint.ready,
     ],
 });
 

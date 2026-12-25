@@ -232,7 +232,7 @@ export class ParticleContactFlow
                     optional: true,
                     access: 'readWrite',
                     // A torneira (spec 047, T027) faz nascer antes, no mesmo passo.
-                    after: [k.solver, 'FluidSourceFlow'],
+                    after: [k.solver, 'FluidSourceFlow', 'WaterCouplingFlow'],
                 }),
             ]),
         ) as Record<KindId, PoolSlot<true>>;

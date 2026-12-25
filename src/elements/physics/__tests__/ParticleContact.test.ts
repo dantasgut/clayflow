@@ -45,7 +45,10 @@ describe('o contato entre partículas de solvers diferentes (P7)', () => {
                 poolKey: schema.name,
                 optional: true,
                 // Depois do solver e da torneira (spec 047, T027: ela faz nascer antes, no mesmo passo).
-                direction: { access: 'readWrite', after: [solver, 'FluidSourceFlow'] },
+                direction: {
+                    access: 'readWrite',
+                    after: [solver, 'FluidSourceFlow', 'WaterCouplingFlow'],
+                },
             });
         }
         expect(Object.keys(pools).length).toBeLessThanOrEqual(PARTICLE_CONTACT_KINDS);
