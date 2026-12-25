@@ -36,9 +36,9 @@ export interface ParticleWaterOptions {
     readonly look?: Entity<object>;
     /**
      * A espuma, o borrifo e as bolhas da água de partículas (as partículas secundárias, `DiffuseParticles`, com o corpo
-     * da região como origem): nascem onde a água prende ar, na crista e no impacto. Padrão: não — com a região as
-     * bolhas ainda sobem sem parar depois de ela se desfazer (uma coluna no céu sobre o toque, vista na cena
-     * `pedra-no-lago`).
+     * da região como origem): nascem onde a água prende ar, na crista e no impacto. Padrão: não — DEFEITO ABERTO: com elas
+     * ligadas aparece uma coluna fina de partículas secundárias subindo ao céu fora da região (cena
+     * `lago-de-montanha`, 4 s depois do toque); a causa ainda não foi achada.
      */
     readonly spray?: boolean;
 }
