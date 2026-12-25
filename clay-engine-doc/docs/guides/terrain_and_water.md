@@ -162,6 +162,52 @@ corpo rígido tem amortecimento linear próprio (0,1 por segundo, o do ar): com 
 `WaterQuery` responde, a cada quadro, a altura da superfície, a profundidade do ponto abaixo dela e a correnteza em até
 16 pontos (`results`: um `vec4f` por ponto), para outros estágios ou para a aplicação ler de volta.
 
+## A esteira dos corpos
+
+Nas águas rasas o corpo mexe na água: a que ele desloca ao entrar sai para os lados e levanta a onda, e o arrasto a
+empurra. Não há nada a declarar — basta o `WaterBodies({ water: 'shallow' })`. O corpo que já está na água quando a cena
+começa não levanta onda.
+
+## A queda
+
+Onde o leito cai de uma vez, a água sai pela borda na velocidade crítica, √(g h), e a vazão acima e abaixo da queda é a
+mesma. A malha da superfície liga as duas alturas com a lâmina da queda.
+
+## A água de partículas acionada
+
+Onde um corpo toca as águas rasas perto da câmera, a água de uma caixa em volta do toque passa a ser de partículas — o
+respingo, a coroa, as gotas — e volta a ser das águas rasas quando acalma. A água total é a mesma do começo ao fim, e a
+onda atravessa a borda da caixa nos dois sentidos.
+
+```ts
+const lago = shallowWater({ resolution: [96, 96], cell: 0.25 }, { bed, depth });
+app.world.insert(lago);
+app.world.insert(
+    shallowWaterSurface(lago)
+        .add(new StandardMaterial())
+        .add(freshWater())
+        .add(new Transform({ position: [...lago.center, 1] })),
+);
+app.world.insert(new WaterBodies({ water: 'shallow' }));
+// A água de partículas: até 20 000 partículas numa caixa de até 1 m de meio lado, com a aparência da água do lago.
+const agua = particleWater(lago, { capacity: 20000, radius: 1, depth: 1, look: freshWater() });
+for (const e of agua.entities) app.world.insert(e);
+```
+
+| Opção | O que é | Padrão |
+|---|---|---|
+| `capacity` | o orçamento de partículas; a caixa encolhe até ele a encher | 65 536 |
+| `perSide` | partículas por lado de célula das águas rasas | 4 |
+| `radius` | o meio lado da caixa (m), no máximo | 1,5 |
+| `reach` | até que distância da câmera (m) um toque aciona a região | 30 |
+| `calm` | o tempo (s) com a água parada depois do qual a região se desfaz | 2 |
+| `depth` | a maior profundidade (m) onde a região pode nascer (dá os subpassos do solver) | 1 |
+| `look` | a aparência da água de partículas; com ela vêm a espuma, o borrifo e as bolhas | — |
+
+Sem toque não há partícula nenhuma e o solver não roda. O toque longe da câmera, ou com a região ocupada em outro
+lugar, segue pela água ampla (a onda da esteira); o segundo caso emite `waterRegionDenied`. O domínio das partículas é
+um por cena: a cena com esta água não declara outro `ParticlePhysics`.
+
 ## O que foi medido
 
 | Medida | Resultado |
@@ -175,6 +221,12 @@ corpo rígido tem amortecimento linear próprio (0,1 por segundo, o do ar): com 
 | Águas rasas: rompimento de barragem | 0,36 % de Stoker; 0,65 % de Ritter |
 | Águas rasas: rio | a mesma vazão em três seções (0,075 %) |
 | Empuxo | a fração submersa a 0,2 % da razão das densidades |
+| Esteira | uma balsa de 96 kg desloca 96,1 L; a onda a 2 m chega a 36 mm |
+| Queda de 5 m | a vazão acima e abaixo a 0,19 %; a água sai pela borda a 1,91 m/s (a crítica: 1,91) |
+| Água de partículas: sem toque | nenhuma partícula, o solver parado |
+| Água de partículas: pedra a 5 m da câmera | a região um quadro depois do toque; a onda a 3,09 m/s (√(g h) = 3,13) |
+| Água de partículas: o ciclo inteiro | a água total varia 0,005 %; na borda, 0,01 cm de degrau em repouso |
+| Água de partículas: custo | 16 mil partículas vivas: +1,95 ms de GPU; as mesmas num tanque: 4,10 ms |
 
 ## Limites de hoje
 
@@ -182,4 +234,8 @@ corpo rígido tem amortecimento linear próprio (0,1 por segundo, o do ar): com 
   quadros por segundo. Sem a óptica da água a cena custa 14 ms.
 - As águas rasas vivem num domínio fixo declarado (um corpo por cena); ainda não acompanham a vista. No trecho de rio do
   relevo a vazão é a que o leito e a declividade dão com o nível da rede na borda, não a vazão da rede imposta.
-- A água de partículas acionada pelo contato, as cachoeiras e a esteira dos corpos ainda não entraram.
+- A região de partículas é uma só, nasce do toque de um corpo e só sobre as águas rasas (não sobre o mar por espectro);
+  a quebra de onda e a base da queda ainda não a acionam. O momento das partículas devolvidas não volta às águas rasas.
+- A espuma sobre a água ampla (fora da região) ainda não existe; a da região é a das partículas secundárias.
+- Com a água ampla na cena o quadro é dominado pela óptica dela (82 ms de 125 ms na cena `pedra-no-lago` a 1280 × 720,
+  perfil alto, com ou sem a região viva).
