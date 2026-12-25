@@ -210,3 +210,11 @@ O que fica para a fase E: o traçado da água ampla custa 17 ms no perfil alto, 
 da luminância 0,8 em 255) com uma grade fraca de período ~275 m (autocorrelação 0,55). Duas causas a tratar: a malha em
 anéis só acompanha a vista em x e z (de 2 km de altura o nível de 25 cm fica sob a câmera: o detalhe tem de subir de
 nível com a altura), e a grade (a investigar depois da fase E, que muda a imagem).
+
+**M5 — as águas rasas** (2026-12-27, smoke `shallowWater`, caso `custo`; a água em movimento, dois passos por quadro —
+três programas por passo): 512² células, 1,04 ms de GPU por quadro; 1024², 3,37 ms.
+
+**O mar depois da correção da hierarquia, da mistura e da pirâmide** (2026-12-27, caso `superficie`, com o céu; 1280 ×
+720, perfil alto): 24,1 ms de GPU por quadro (o traçado 15,9; o desenho 3,9). A pirâmide das cascatas numa passada só
+custava 6,6 ms — uma invocação somava as 65 536 amostras da cascata para o último nível —; em duas passadas de blocos
+de até 256 amostras ela some da lista dos passes.

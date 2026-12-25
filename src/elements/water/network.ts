@@ -1,5 +1,5 @@
 import { defineNode, type NodeDefinition } from '../../scene/graph/NodeDefinition';
-import { NodeGraph } from '../../scene/graph/NodeGraph';
+import { NodeGraph, graphArgument } from '../../scene/graph/NodeGraph';
 import { SetGraph } from '../../scene/graph/SetGraph';
 import { defineSetNode } from '../../scene/graph/SetNode';
 import { FieldType } from '../../scene/descriptors/FieldType';
@@ -199,7 +199,23 @@ export function waterNetworkGraph(network: WaterNetwork, relief: ReliefRule): No
         cell: network.cell,
         center: [...o.center],
     });
-    graph.net_runoff = nodes.terrain.runoff.with({ rain: network.rainRate });
+    graph.net_rain = nodes.terrain.runoff.with({ rain: network.rainRate });
+    // A água que cada célula recebe: a chuva e as nascentes que caem nela.
+    let base = 'net_rain.value';
+    if (o.springs.length > 0) graph.net_spring_at = graphArgument('position');
+    o.springs.forEach((spring, k) => {
+        graph[`net_spring${k}`] = nodes.terrain.spring.with({
+            at: [...spring.at],
+            flow: spring.flow,
+        });
+        graph[`net_base${k}`] = nodes.math.add;
+        links.push(
+            ['net_spring_at.value', `net_spring${k}.position`],
+            [base, `net_base${k}.a`],
+            [`net_spring${k}.value`, `net_base${k}.b`],
+        );
+        base = `net_base${k}.value`;
+    });
     store('net_relief', 'relief', 'f32', relief.output);
     /** O enchimento, o receptor e a vazão sobre o chão do atributo `ground`. */
     const drain = (tag: string, ground: string): void => {
@@ -212,12 +228,12 @@ export function waterNetworkGraph(network: WaterNetwork, relief: ReliefRule): No
             [`${tag}_ground.value`, `${tag}_seed.ground`],
             [`${tag}_ground.value`, `${tag}_fill.ground`],
             [`${tag}_ground.value`, `${tag}_to.ground`],
-            ['net_runoff.value', `${tag}_sum.base`],
+            [base, `${tag}_sum.base`],
         );
         store(`${tag}_water0`, 'water', 'f32', `${tag}_seed.value`);
         repeat(`${tag}_water`, 'water', `${tag}_fill.value`, long);
         store(`${tag}_receiver`, 'receiver', 'i32', `${tag}_to.value`);
-        store(`${tag}_flow0`, 'flow', 'f32', 'net_runoff.value');
+        store(`${tag}_flow0`, 'flow', 'f32', base);
         repeat(`${tag}_flow`, 'flow', `${tag}_sum.value`, long);
     };
     drain('net_a', 'relief');

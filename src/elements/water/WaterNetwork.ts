@@ -9,6 +9,12 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
 /** Segundos de um ano (a chuva é declarada em m/ano). */
 const YEAR = 365.25 * 24 * 3600;
 
+/** Uma nascente: o ponto (x, z) no plano e a vazão (m³/s). */
+export interface WaterSpring {
+    readonly at: readonly [number, number];
+    readonly flow: number;
+}
+
 /** Opções de uma `WaterNetwork`. Unidades do SI, salvo a chuva. */
 export interface WaterNetworkOptions {
     /** O centro do domínio no plano (x, z), no espaço local do terreno. Padrão (0, 0). */
@@ -21,6 +27,8 @@ export interface WaterNetworkOptions {
     readonly seaLevel?: number;
     /** A chuva que escoa (m por ano). Padrão 1. */
     readonly rain?: number;
+    /** As nascentes: onde (x, z) e com que vazão (m³/s) a água brota. Padrão nenhuma. */
+    readonly springs?: readonly WaterSpring[];
     /** A declividade mínima do plano da água nas depressões (m/m). Padrão 10⁻⁵. */
     readonly minSlope?: number;
     /** A declividade de equilíbrio de um rio de 1 m³/s (m/m). Padrão 0,015. */
@@ -118,6 +126,12 @@ export class WaterNetwork extends Entity<WaterNetworkData> implements Resource {
             resolution,
             seaLevel: options.seaLevel ?? 0,
             rain: positive('rain', options.rain ?? 1),
+            springs: Object.freeze(
+                (options.springs ?? []).map((s) => ({
+                    at: [s.at[0], s.at[1]] as const,
+                    flow: positive('springs[].flow', s.flow),
+                })),
+            ),
             minSlope: positive('minSlope', options.minSlope ?? 1e-5),
             steepness: positive('steepness', options.steepness ?? 0.015),
             concavity: positive('concavity', options.concavity ?? 0.5),

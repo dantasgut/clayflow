@@ -91,6 +91,14 @@ fn node_terrain_runoff(rain: f32) -> f32 {
     return rain * cell_size * cell_size;
 }
 
+// A nascente em \`at\` (x, z) com a vazão \`flow\` (m³/s): entra na célula que a contém.
+fn node_terrain_spring(position: vec3f, at: vec2f, flow: f32) -> f32 {
+    // Uma célula só: o ponto na divisa de duas é da de baixo.
+    let d = position.xz - at;
+    let inside = all(d >= vec2f(-0.5 * cell_size)) && all(d < vec2f(0.5 * cell_size));
+    return select(0.0, flow, inside);
+}
+
 // Uma passada da vazão acumulada: a própria (\`base\`) mais a das vizinhas que escoam para cá, como estavam.
 fn node_terrain_accumulate(base: f32) -> f32 {
     var sum = base;
@@ -149,6 +157,7 @@ const READS_BED = attributeTag('cell', 'bed', 'f32');
  * - `waterFill(ground, sea, slope)`: uma passada do enchimento das depressões (lê `water` das vizinhas).
  * - `receiver(ground, sea)`: a direção de maior declive do nível da água (lê `water`).
  * - `runoff(rain)`: a chuva (m/s) sobre a célula, em m³/s.
+ * - `spring(position)`: a vazão (m³/s) de uma nascente em `at`, na célula que a contém.
  * - `accumulate(base)`: uma passada da vazão acumulada (lê `receiver` e `flow`).
  * - `profile()`: uma passada do perfil de equilíbrio do rio (lê `receiver`, `flow`, `water` e `bed`).
  * - `talus()`: uma passada do talude das encostas (lê `bed`).
@@ -187,6 +196,14 @@ export const terrain = {
         params: { rain: { type: 'f32', default: 3e-8 } },
         code: flowCode,
         fn: 'node_terrain_runoff',
+    }),
+    spring: defineNode({
+        name: 'terrain.spring',
+        inputs: { position: 'vec3f', at: 'vec2f', flow: 'f32' },
+        outputs: { value: 'f32' },
+        params: { at: { type: 'vec2f', default: [0, 0] }, flow: { type: 'f32', default: 1 } },
+        code: flowCode,
+        fn: 'node_terrain_spring',
     }),
     accumulate: defineNode({
         name: 'terrain.accumulate',

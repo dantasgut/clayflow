@@ -628,6 +628,8 @@ async function caseNetwork(): Promise<void> {
         steepness: 0.01,
         riverFlow: 0.5,
         passesPerFrame: 128,
+        // Uma nascente de 2 m³/s num ponto do domínio.
+        springs: [{ at: [400, -300] as const, flow: 2 }],
     };
     const network = waterNetwork(terrainRelief(base), settings);
     const options: TerrainOptions = { ...base, water: network };
@@ -695,6 +697,14 @@ async function caseNetwork(): Promise<void> {
     const refill = fillLevels(grid, bed, settings.seaLevel, 1e-5).level;
     let [levelWorst, flowWorst] = [0, 0];
     const runoff = new Float64Array(N * N).fill(network.rainRate * cell * cell);
+    {
+        // A nascente na célula que a contém.
+        const [sx, sz] = [
+            Math.ceil((400 + 0.5 * settings.extent) / cell - 0.5),
+            Math.ceil((-300 + 0.5 * settings.extent) / cell - 0.5),
+        ];
+        runoff[sz * N + sx] = runoff[sz * N + sx]! + 2;
+    }
     const reflow = accumulate(grid, receivers, runoff).flow;
     for (let i = 0; i < N * N; i++) {
         if (Math.abs(at(i, 0) - reference.bed[i]!) < 0.05) close++;
@@ -720,7 +730,8 @@ async function caseNetwork(): Promise<void> {
         if (at(next, 1) >= at(i, 1)) rises++;
         if (at(i, 2) > at(top, 2)) top = i;
     }
-    const rain = network.rainRate * cell * cell * N * N;
+    // A água que entra: a chuva de todo o domínio e a nascente.
+    const rain = network.rainRate * cell * cell * N * N + 2;
     log(
         `  contra a referência inteira: ${close} de ${N * N} células com o chão a menos de 5 cm, ${same} receptores iguais`,
     );

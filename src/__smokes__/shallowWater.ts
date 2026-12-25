@@ -17,6 +17,7 @@ import {
     shallowWaterSurface,
     StandardMaterial,
     Transform,
+    type GpuFrameTimedPayload,
     type ShallowWater,
     type ShallowWaterRules,
 } from 'clayflow/web';
@@ -45,6 +46,7 @@ function check(ok: boolean, message: string): void {
 async function scene(
     water: ShallowWater,
     populate?: (app: Application) => void,
+    profiling = false,
 ): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
@@ -55,6 +57,7 @@ async function scene(
         scene: createScene(),
         autoResize: false,
         captureErrors: true,
+        ...(profiling ? { profiling: 'passes' as const, profilingCapacity: 256 } : {}),
     });
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
     app.world.insert(new Camera({ fov: 1, near: 0.1, far: 100 }).add(new Transform()));
@@ -503,7 +506,36 @@ async function caseRiver(): Promise<void> {
     app.dispose();
 }
 
+/** A medida M5: o tempo de GPU das águas rasas por quadro (dois passos), com a água em movimento, em 512² e 1024². */
+async function caseCost(): Promise<void> {
+    log('caso custo');
+    for (const n of [512, 1024]) {
+        const water = shallowWater(
+            { resolution: [n, n], cell: 0.5, stepsPerFrame: 2, manning: 0.03 },
+            { bed: flat('bed', 0), depth: stepRule('depth', 2, 0.5) },
+        );
+        const app = await scene(water, undefined, true);
+        const timings: GpuFrameTimedPayload[] = [];
+        const off = app.events.on('gpuFrameTimed', (e) => timings.push(e));
+        for (let k = 0; k < 90; k++) {
+            app.step(1 / 60);
+            await nextGpuFrame(app);
+        }
+        off();
+        const last = timings.slice(-40);
+        const mean =
+            last.reduce((a, t) => a + (t.flowsMs.ShallowWaterFlow ?? 0), 0)
+            / Math.max(1, last.length);
+        log(
+            `  ${n}² células, 2 passos por quadro: ${mean.toFixed(2)} ms de GPU (${water.stepped} passos dados)`,
+        );
+        check(water.stepped > 100, `custo: as águas rasas de ${n}² avançam`);
+        app.dispose();
+    }
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    custo: caseCost,
     rio: caseRiver,
     barragem: caseDam,
     repouso: caseRest,
