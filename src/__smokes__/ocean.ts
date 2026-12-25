@@ -58,6 +58,9 @@ function check(ok: boolean, message: string): void {
 
 const N = OCEAN_SIZE;
 
+/** Os avisos `waterUnavailable` recebidos pela última cena sem estrutura de raios. */
+let unavailable = 0;
+
 async function scene(options: OceanOptions): Promise<{ app: Application; ocean: Ocean }> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
@@ -70,6 +73,10 @@ async function scene(options: OceanOptions): Promise<{ app: Application; ocean: 
         captureErrors: true,
     });
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
+    // O mar sem estrutura de raios na cena: o motor avisa (uma vez).
+    app.events.on('waterUnavailable', () => {
+        unavailable++;
+    });
     app.world.insert(new Camera({ fov: 1, near: 0.1, far: 100 }).add(new Transform()));
     const ocean = new Ocean(options);
     app.world.insert(ocean);
@@ -112,7 +119,12 @@ async function caseSpectrum(): Promise<void> {
     const sea: SeaState = { wind: 10, fetch: 100_000, depth: 2000 };
     const direction: [number, number] = [0.8, 0.6];
     const lengths = [2048, 256, 32, 4];
+    unavailable = 0;
     const { app, ocean } = await scene({ ...sea, direction, lengths, seed: 11 });
+    check(
+        unavailable === 1,
+        `espectro: o mar sem estrutura de raios avisa uma vez (${unavailable})`,
+    );
     const waves = await wavesOf(app, ocean);
     // A variância da superfície: a soma das variâncias das cascatas (as faixas de onda não se sobrepõem).
     let variance = 0;

@@ -413,6 +413,16 @@ export interface GraphCyclePayload {
 }
 
 /**
+ * Payload do evento `waterUnavailable` (spec 050, FR-041): a cena tem água ampla e falta o que ela precisa para ser
+ * desenhada com a óptica do motor — hoje, a estrutura de raios (`reason: 'rayScene'`: a refração, o reflexo e as
+ * cáusticas são traçados nela).
+ */
+export interface WaterUnavailablePayload {
+    readonly reason: 'rayScene';
+    readonly message: string;
+}
+
+/**
  * Payload do evento `graphTargetMissing` (spec 031, N2): um nó de saída de um grafo de conjunto pediu o alvo da entidade
  * (a geometria que ele escreve) e a entidade não o tem — a saída não grava nada até o alvo entrar (`World.attach`).
  */
@@ -634,6 +644,8 @@ export interface EventMap {
     consumerMissing: ConsumerMissingPayload;
     /** O `GraphFlow` emite quando um nó de saída de um grafo de conjunto fica sem o alvo na entidade (spec 031, N2). */
     graphTargetMissing: GraphTargetMissingPayload;
+    /** O `OceanFlow` emite uma vez quando há mar na cena sem estrutura de raios (spec 050). */
+    waterUnavailable: WaterUnavailablePayload;
     /**
      * O `GraphFlow` emite quando um conjunto de um grafo de geometria pediu mais elementos do que a capacidade dele
      * (spec 049, FR-028): o excesso foi descartado na GPU. A contagem é lida com atraso, sem parar o quadro.

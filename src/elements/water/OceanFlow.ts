@@ -7,7 +7,15 @@ import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/fl
 import type { FlowContext } from '../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
 import { FlowWork, type WorkContext, type WorkPart } from '../../scene/flows/FlowWork';
-import { slot, type EntitiesSlot, type SlotMap, type WorkSlot } from '../../scene/flows/slots';
+import {
+    slot,
+    type EntitiesSlot,
+    type SingletonSlot,
+    type SlotMap,
+    type WorkSlot,
+} from '../../scene/flows/slots';
+import type { EventBus } from '../../scene/events/EventBus';
+import { RaySceneSchema } from '../raytrace/schemas';
 import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { EntityId } from '../../scene/world/EntityId';
@@ -23,6 +31,8 @@ export interface OceanSlots extends SlotMap {
     readonly oceans: EntitiesSlot;
     /** O espaço de trabalho: as amplitudes iniciais e os campos da transformada. */
     readonly work: WorkSlot<OceanWork>;
+    /** A estrutura de raios da cena: sem ela a água não tem a óptica traçada (o estágio avisa). */
+    readonly rays: SingletonSlot<true>;
 }
 
 /** Resource de trabalho do `OceanFlow`. */
@@ -116,6 +126,9 @@ export class OceanFlow extends Flow<OceanSlots, 'idle'> {
     private readonly seas = new Map<EntityId, Sea>();
     /** Os mares ou os buffers deles mudaram: conferir de novo no preparo do quadro. */
     private dirty = true;
+    private readonly events: EventBus;
+    /** O aviso de mar sem estrutura de raios já foi dado. */
+    private warned = false;
 
     constructor(ctx: FlowContext) {
         super();
@@ -125,7 +138,9 @@ export class OceanFlow extends Flow<OceanSlots, 'idle'> {
         this.slots = {
             oceans: slot.entities({ all: [Ocean], owns: [[Ocean, 'waves']] }),
             work: slot.work(() => work),
+            rays: slot.singleton(RaySceneSchema, { optional: true }),
         };
+        this.events = ctx.events;
         const changed = {
             to: 'idle' as const,
             run: (): void => {
@@ -156,10 +171,23 @@ export class OceanFlow extends Flow<OceanSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         if (this.dirty) this.sync(c);
+                        this.warn(c);
                     },
                 },
             },
         };
+    }
+
+    /** Avisa, uma vez, que há mar na cena sem estrutura de raios (volta a avisar se ela sair de novo). */
+    private warn(ctx: Ctx): void {
+        const missing = this.seas.size > 0 && ctx.bound.slots.rays === undefined;
+        if (missing && !this.warned)
+            this.events.emit('waterUnavailable', {
+                reason: 'rayScene',
+                message:
+                    'OceanFlow: há mar na cena sem estrutura de raios (RayScene): a refração, o reflexo e as cáusticas da água não são traçados.',
+            });
+        this.warned = missing;
     }
 
     /** Grava as ondas dos mares prontos. */
