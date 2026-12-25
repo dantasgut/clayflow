@@ -641,6 +641,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
                       // A marca de gravação dos descritores da água consultada (a esteira entre eles).
                       use.descriptor(ShallowWater.schema, 'wake', { after: ['ShallowWaterFlow'] }),
                       use.descriptor(ShallowWater.schema, 'held', { after: ['ShallowWaterFlow'] }),
+                      use.descriptor(ShallowWater.schema, 'foam', { after: ['ShallowWaterFlow'] }),
                   ]),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined

@@ -150,7 +150,8 @@ contorno e nenhum limite declarado no lugar de corrigir.
       Feito sem faixa de partículas presas: a água ampla recebe a superfície das partículas (a profundidade das células seguradas é a delas) e o momento das que saem (o impulso entra na soma da esteira); a partícula que entra nasce com a velocidade da água ampla.
 - [x] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
       Feito pelo `FieldBath` (a água de fora como densidade numa faixa em volta da região, cheia abaixo do chão) e pelo buraco na malha das águas rasas (`set.cullTriangles`). Visto na cena `pedra-no-lago`: sem parede, sem degrau, a mesma cor.
-- [ ] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
+- [x] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
+      Feito dentro do `ShallowWater` (o descritor `foam`), sem recurso novo: a cobertura por célula nasce na frente íngreme, na base e na borda de uma queda e na água agitada da região de partículas; é levada pela correnteza e decai (4 s). Chega ao material por um atributo por vértice da malha (`freshWater({ foam: true })`). Medido no caso `queda`: 1,00 na base, 0,43 a 5 m rio abaixo, 0,00 no trecho calmo.
 - [ ] T078 [US4] As partículas secundárias com a água ampla como segunda fonte (quebra longe de região e dentro dela), em `src/elements/particles/DiffuseFlow.ts`
 - [ ] T079 [US4] O contato longe das vistas: a onda e a espuma na água ampla, sem região (FR-033)
 - [x] T080 [US4] O smoke `src/__smokes__/waterCoupling.ts`: casos `parado` (SC-011), `pedra` (SC-012), `massa` (SC-010), `custo` (SC-014)
@@ -163,6 +164,7 @@ contorno e nenhum limite declarado no lugar de corrigir.
       Feito pela condição da queda livre no passo das águas rasas (GPU e referência): com a superfície de baixo abaixo do chão de cima, a água sai pela borda na velocidade crítica √(g h); a vazão cai na célula de baixo vizinha (a parábola da queda não desloca o ponto de chegada).
 - [ ] T083 [US6] Perto da vista: o fluxo da face vira partículas (o acoplador da fase G), com a névoa pelas secundárias
 - [ ] T084 [US6] Longe da vista: a lâmina da queda na malha da água com a cobertura de espuma pela vazão e pela altura
+      Feito em parte: a lâmina é a malha da água entre a borda e a base da queda (os vértices andam para fora do paredão, `brink`), branca pela espuma das duas. Aberto: a cobertura pela vazão e pela altura, e o pé da lâmina, que o paredão do relevo cobre quando o relevo está num nível grosso.
 - [x] T085 [US6] O caso `queda` do smoke `waterCoupling`
       Ficou no smoke `shallowWater` (caso `queda`, o canal do caso `rio` com 5 m de queda): a vazão acima, na queda e abaixo a 0,19 %; a água sai pela borda a 1,91 m/s (a crítica: 1,91).
 - [x] T086 Ponto de controle da fase H

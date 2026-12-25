@@ -42,6 +42,9 @@ interface Kernels {
     readonly lift: string;
     /** O volume submerso dos corpos que já estavam na água quando ela foi posta: adotado sem levantar a coluna. */
     readonly adopt: string;
+    /** A espuma do quadro: levada, apagada e criada; e a troca. */
+    readonly foam: string;
+    readonly foamSwap: string;
 }
 
 /** O corpo de uma entidade: os estados intermediários, os programas e a semente já aplicada. */
@@ -100,6 +103,9 @@ function recordBody(frame: Frame, work: WorkContext, body: Body): void {
         run(body.kernels.depth);
         run(body.kernels.surface);
     }
+    // A espuma, uma vez por quadro, com a água do fim dos passos.
+    run(body.kernels.foam);
+    run(body.kernels.foamSwap);
     body.water.stepped += body.water.stepsPerFrame;
 }
 
@@ -136,6 +142,10 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             access: 'readWrite',
             after: ['WaterBodyFlow', 'WaterCouplingFlow'],
         }),
+        use.descriptor(ShallowWater.schema, 'foam', {
+            access: 'readWrite',
+            after: ['WaterCouplingFlow'],
+        }),
         // As células seguradas: o acoplador da água de partículas as marca antes; o passo acumula o volume nelas.
         use.descriptor(ShallowWater.schema, 'held', {
             access: 'readWrite',
@@ -162,6 +172,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                 owns: [
                     [ShallowWater, 'state'],
                     [ShallowWater, 'wake'],
+                    [ShallowWater, 'foam'],
                 ],
             }),
             work: slot.work(() => work),
@@ -219,11 +230,13 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             const params = this.resources.bufferOf(water, 'params');
             const wake = this.resources.bufferOf(water, 'wake');
             const held = this.resources.bufferOf(water, 'held');
+            const foam = this.resources.bufferOf(water, 'foam');
             if (
                 state?.subkind !== 'storage'
                 || ground?.subkind !== 'storage'
                 || wake?.subkind !== 'storage'
                 || held?.subkind !== 'storage'
+                || foam?.subkind !== 'storage'
                 || params === undefined
             ) {
                 // Os buffers ainda por alocar: tenta de novo no próximo quadro.
@@ -231,7 +244,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                 continue;
             }
             if (body.bound?.[0] === state && body.bound[1] === ground) continue;
-            this.bind(body, params as BindingSource, state, ground, wake, held);
+            this.bind(body, params as BindingSource, state, ground, wake, held, foam);
         }
         for (const [id, body] of this.bodies) {
             if (present.has(id)) continue;
@@ -269,6 +282,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         ground: StorageBufferSpec,
         wake: StorageBufferSpec,
         held: StorageBufferSpec,
+        foam: StorageBufferSpec,
     ): void {
         this.release(body);
         const kernel = (
@@ -287,6 +301,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                     [R.ground, ground],
                     [R.wake, wake],
                     [R.held, held],
+                    [R.foam, foam],
                 ]),
                 preferAsync: true,
             });
@@ -299,6 +314,8 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             push: kernel('shallow_wake_main', state, body.moved),
             lift: kernel('shallow_wake_lift_main', body.moved, state),
             adopt: kernel('shallow_wake_adopt_main', body.moved, state),
+            foam: kernel('shallow_foam_main', state, body.moved),
+            foamSwap: kernel('shallow_foam_swap_main', state, body.moved),
         };
         body.bound = [state, ground];
         // O estado é novo: a semente volta a ser aplicada.

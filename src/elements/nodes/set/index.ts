@@ -1,6 +1,6 @@
 // Nós de conjunto da C3 (spec 031, US3, R12): malha, pontos, primitivas paralelas e saídas — sobre o contrato da C2
 // (`defineSetNode`, `GraphFlow`).
-export { grid, mesh, displace, cullTriangles, recomputeNormals, type MeshSourceData } from './mesh';
+export { grid, mesh, displace, recomputeNormals, type MeshSourceData } from './mesh';
 export { distributeOnMesh, distributeSpaced, realizeInstances, realizeTable } from './points';
 export { sequence, prefixSum, sort, compact, reduce } from './primitives';
 export { meshOutput, meshOutputWith, pointsOutput } from './output';

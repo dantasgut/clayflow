@@ -175,6 +175,14 @@ export const shallowResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
+    /** A espuma: a cobertura por célula (x) e a do quadro em preparo (y). */
+    foam: wgslResource({
+        name: 'shallow_foam',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
     /** A esteira dos corpos: a soma por célula (volume submerso, impulso em x e em z, volume deslocado), em ponto fixo. */
     wake: wgslResource({
         name: 'shallow_wake',
@@ -197,6 +205,7 @@ export const shallowKernel = wgslModule({
         shallowResources.ground,
         shallowResources.wake,
         shallowResources.held,
+        shallowResources.foam,
     ],
     structs: [ShallowWater.schema],
 });
@@ -296,6 +305,15 @@ export const shallowWaterWakeResource = wgslResource({
     type: { wgsl: 'atomic<i32>', array: true },
     frequency: 'frame',
     provider: { consumer: `${ShallowWater.schema.name}.wake` },
+});
+
+/** A espuma das águas rasas (`ShallowWater.foam`), leitura. */
+export const shallowWaterFoamResource = wgslResource({
+    name: 'shallow_water_foam',
+    binding: { storage: 'read' },
+    type: { wgsl: 'vec4f', array: true },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.foam` },
 });
 
 /** As células seguradas pela água de partículas (`ShallowWater.held`), leitura. */
@@ -489,6 +507,13 @@ const C = Object.freeze({
         frequency: 'frame',
         provider: { consumer: `${ParticleRegion.schema.name}.walls` },
     }),
+    foam: wgslResource({
+        name: 'coupling_foam',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'frame',
+        provider: { consumer: `${ShallowWater.schema.name}.foam` },
+    }),
     held: wgslResource({
         name: 'coupling_held',
         binding: { storage: 'read_write' },
@@ -586,6 +611,7 @@ export const waterCouplingKernels = Object.freeze({
             C.particles,
             C.life,
             C.held,
+            C.foam,
             shallowWaterStateResource,
             shallowWaterGroundResource,
         ],

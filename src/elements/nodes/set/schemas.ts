@@ -148,13 +148,6 @@ export const DisplaceParamsSchema = new StructSchema(
     uniform,
 );
 
-/** Parâmetros de `set.cullTriangles`. */
-export const CullParamsSchema = new StructSchema(
-    'CullParams',
-    { vertices_slot: FieldType.u32, triangles_slot: FieldType.u32 },
-    uniform,
-);
-
 /** Parâmetros de `set.recomputeNormals`. */
 export const NormalsParamsSchema = new StructSchema(
     'NormalsParams',

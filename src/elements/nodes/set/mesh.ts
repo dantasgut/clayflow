@@ -8,7 +8,6 @@ import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
 import {
     MESH,
     MeshTriangleSchema,
-    CullParamsSchema,
     DisplaceParamsSchema,
     GridParamsSchema,
     MeshSourceParamsSchema,
@@ -19,9 +18,6 @@ import {
     displaceHeightTarget,
     displaceSelection,
     displaceSelectionTarget,
-    cullSelection,
-    cullSelectionTarget,
-    setCull,
     setDisplace,
     setGrid,
     setNormals,
@@ -217,48 +213,6 @@ export const displace = defineSetNode({
  * adjacentes ((b − a) × (c − a)); vértice sem face mantém a normal. Determinística: soma em ponto fixo (`fixed_point`,
  * resolução ~1e-6) por `atomicAdd` inteiro, independente da ordem. Posições, uv, triângulos e contagens da entrada.
  */
-/**
- * `set.cullTriangles` (spec 050): tira da malha os triângulos com algum vértice em que a regra `selection` passa de 0,5
- * (um grafo de ponto com os argumentos `position`, `normal` e `uv`; sem grafo, nenhum sai). O triângulo tirado fica com
- * os três índices iguais (área zero): não é desenhado nem acertado por raio. Vértices e contagens seguem iguais.
- */
-export const cullTriangles = defineSetNode({
-    name: 'set.cullTriangles',
-    inputs: {
-        mesh: MESH,
-        selection: setPointInput(cullSelectionTarget, cullSelection, 'cull_selection'),
-    },
-    outputs: { mesh: MESH },
-    ...sameMesh,
-    create: (c) => {
-        const k = new SetNodeKernels(c, CullParamsSchema);
-        const vin = c.input('mesh', 'vertices');
-        const vout = c.output('mesh', 'vertices');
-        const tin = c.input('mesh', 'triangles');
-        const fused = fusedKernel(setCull, cullSelection, c.point('selection'));
-        k.kernel('cull', fused.shader, 'cull_main', [
-            ...fused.bindings,
-            [R.cull, k.params],
-            [R.countsRead, c.counts],
-            [R.verticesIn, vin.buffer],
-            [R.trianglesIn, tin.buffer],
-            [R.trianglesOut, c.output('mesh', 'triangles').buffer],
-        ]);
-        return {
-            update: () => {
-                k.write({ vertices_slot: vin.slot, triangles_slot: tin.slot });
-            },
-            record: (frame) => {
-                k.indirect(frame, 'set.cullTriangles', 'cull', tin.slot);
-                frame.copy(vin.buffer, vout.buffer, vout.capacity * MeshVertexSchema.stride);
-            },
-            dispose: () => {
-                k.dispose();
-            },
-        };
-    },
-});
-
 export const recomputeNormals = defineSetNode({
     name: 'set.recomputeNormals',
     inputs: { mesh: MESH },

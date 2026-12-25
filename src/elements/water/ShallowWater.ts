@@ -190,6 +190,14 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
                 upload: 'never',
                 count: this.cells,
             },
+            // A espuma (spec 050, T077): por célula, a cobertura (0 a 1) e a do quadro em preparo.
+            {
+                id: 'foam',
+                role: 'storage-rw',
+                schema: WordSchema,
+                upload: 'never',
+                count: this.cells,
+            },
         ];
     }
 

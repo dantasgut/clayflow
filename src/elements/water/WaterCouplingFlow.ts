@@ -60,6 +60,8 @@ export class WaterCouplingFlow extends Flow<WaterCouplingSlots, 'idle'> {
             after: ['WaterBodyFlow'],
         }),
         use.descriptor(ShallowWater.schema, 'held', { access: 'readWrite' }),
+        // A espuma que a água agitada da região põe; o estágio das águas rasas a leva e apaga depois.
+        use.descriptor(ShallowWater.schema, 'foam', { access: 'readWrite' }),
         // A água de fora é a do quadro anterior (as águas rasas andam depois).
         use.descriptor(ShallowWater.schema, 'state', { previous: true }),
         use.descriptor(ShallowWater.schema, 'ground', { previous: true }),

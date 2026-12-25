@@ -1,6 +1,6 @@
 // Requer: WORKGROUP_SIZE, BLOCK_SIZE, PARTICLE_ALIVE, water_coupling, water_coupling_region; coupling_cells,
 // coupling_counters, coupling_free, coupling_particles, coupling_life, coupling_held, shallow_water_state,
-// shallow_water_ground.
+// shallow_water_ground, coupling_foam.
 
 // Toma `n` vagas: da pilha das devolvidas, ou das nunca usadas. Devolve a primeira posição na pilha (com `stacked`) ou
 // o primeiro índice novo; −1 sem vaga (o orçamento acabou).
@@ -137,4 +137,9 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     }
     held.x = 1.0 + max(0.0, f32(count) * volume + held.y) / area;
     coupling_held[i] = held;
+    // A espuma da célula (spec 050, T077): a água agitada das partículas (a velocidade média delas, de 0,3 a 1,5 m/s)
+    // a põe; fica na água ampla quando a região se desfaz, e decai lá.
+    let stir = f32(atomicLoad(&coupling_cells[4u * i + COUPLING_STIR])) / 1000.0 / f32(max(count, 1));
+    let froth = clamp((stir - 0.3) / 1.2, 0.0, 1.0);
+    coupling_foam[i].x = max(0.98 * coupling_foam[i].x, froth);
 }

@@ -8,8 +8,11 @@ fn coupling_count_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
     if (!coupling_alive(i)) { return; }
     let c = coupling_particle_cell(i);
     if (!coupling_inside(c)) { return; }
-    atomicAdd(&coupling_cells[4u * (u32(c.y) * shallow_water.width + u32(c.x)) + COUPLING_COUNT], 1);
+    let cell = 4u * (u32(c.y) * shallow_water.width + u32(c.x));
+    let speed = min(length(coupling_particles[i].vel.xyz), 10.0);
+    atomicAdd(&coupling_cells[cell + COUPLING_COUNT], 1);
+    atomicAdd(&coupling_cells[cell + COUPLING_STIR], i32(speed * 1000.0));
     atomicAdd(&coupling_counters[COUPLING_ALIVE], 1u);
     // A soma das velocidades (mm/s, cada uma até 10 m/s): a média diz se a água de dentro parou.
-    atomicAdd(&coupling_counters[COUPLING_SPEED], u32(min(length(coupling_particles[i].vel.xyz), 10.0) * 1000.0));
+    atomicAdd(&coupling_counters[COUPLING_SPEED], u32(speed * 1000.0));
 }

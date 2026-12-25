@@ -488,6 +488,19 @@ async function caseRiver(drop = 0): Promise<void> {
             `queda: a água sai pela borda na velocidade crítica (${over.toFixed(2)} de ${critical.toFixed(2)} m/s)`,
         );
         check(brink > 0.05 && below > 0.05, 'queda: há água acima e abaixo');
+        // A espuma (T077): a base da queda fica coberta; o trecho calmo de cima, não.
+        const rawFoam = await readBuffer(
+            app,
+            app.resources.bufferOf(water, 'foam')!,
+            'shallow_foam',
+        );
+        const foam = new Float32Array(rawFoam.buffer, rawFoam.byteOffset, 4 * NX * NZ);
+        const [base, calm] = [foam[4 * (middle * NX + 80)]!, foam[4 * (middle * NX + 40)]!];
+        log(
+            `  a espuma na base da queda ${base.toFixed(2)}, 5 m abaixo ${foam[4 * (middle * NX + 90)]!.toFixed(2)}, no trecho de cima ${calm.toFixed(2)}`,
+        );
+        check(base > 0.8, `queda: a base da queda fica coberta de espuma (${base.toFixed(2)})`);
+        check(calm < 0.05, `queda: o trecho calmo de cima fica sem espuma (${calm.toFixed(2)})`);
         app.dispose();
         return;
     }

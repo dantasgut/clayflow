@@ -317,3 +317,18 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   `rigidContacts`.
 - **Portões**: lint (0 erros), formatação, ciclos, código morto, tipos, 3 194 testes com cobertura (89,37 % das linhas),
   documentação, construção da biblioteca.
+
+## 2026-12-27 — A espuma na água ampla, a lâmina da queda, e dois nós meus que duplicavam os que existiam
+
+- **A espuma** (T077): cobertura por célula das águas rasas (descritor `foam`); nasce na frente íngreme, na base e na
+  borda de uma queda e na água agitada da região de partículas; a correnteza a leva e ela decai em 4 s. A malha da
+  superfície a leva por vértice até o material (`freshWater({ foam: true })`: branca e fosca onde a cobertura é 1).
+  No caso `queda`: 1,00 na base, 0,43 a 5 m rio abaixo, 0,00 no trecho calmo de cima.
+- **A lâmina da queda**: os vértices da borda e da base andam para fora do paredão (`brink`), e a malha entre eles é a
+  lâmina, branca. Queda é o degrau de mais de uma célula e meia (a margem com um fio de água não é).
+- **Um erro meu, corrigido**: criei `set.cullTriangles` e `set.markVertices` sem conferir o catálogo; `set.deleteGeometry`
+  e os atributos até o material (`storeAttribute`, `meshOutputWith`) já faziam as duas coisas. Os dois nós saíram.
+- **A cena `rio` estava errada desde o pedido anterior**: o canal começava seco e leva um minuto para encher; a cena tem
+  15 s. O quadro que eu dei como conferido mostrava só a água da cabeceira. O rio começa agora com meio metro de água.
+- **Cena nova** `rio-e-cachoeira` (o canal com 5 m de queda). Visto num quadro: o trecho de cima, a borda e a base
+  brancas, a espuma descendo o rio e se desfazendo; a lâmina desce 3 m e o pé dela fica atrás do paredão do relevo.

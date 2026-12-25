@@ -31,10 +31,11 @@ const COUPLING_REQUEST: u32 = 4u;
 const COUPLING_DENIED: u32 = 5u;
 
 // Por célula (`coupling_cells`, 4 inteiros): as partículas vivas, as que a troca manda retirar, as devolvidas ao
-// desfazer.
+// desfazer, e a soma das velocidades das vivas (mm/s: a agitação da água da célula, que vira espuma).
 const COUPLING_COUNT: u32 = 0u;
 const COUPLING_QUOTA: u32 = 1u;
 const COUPLING_RETURNED: u32 = 2u;
+const COUPLING_STIR: u32 = 3u;
 
 // O estado da região.
 const COUPLING_IDLE: u32 = 0u;
