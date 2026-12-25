@@ -17,16 +17,9 @@ fn coupling_take(n: u32) -> CouplingSlots {
     return CouplingSlots(-1, false);
 }
 
-// A partícula `j` da coluna da célula de centro `centre` e chão `bed` nasce na vaga `slot`, com a velocidade `v`: as
-// camadas de `per_side`² partículas, de baixo para cima.
-fn coupling_birth(slot: u32, j: u32, centre: vec2f, bed: f32, v: vec2f) {
-    let m = coupling.per_side;
-    let layer = j / (m * m);
-    let k = j % (m * m);
-    let step = shallow_water.cell / f32(m);
-    let offset = (vec2f(f32(k % m), f32(k / m)) + 0.5) * step - 0.5 * shallow_water.cell;
-    let world = vec3f(centre.x + offset.x, bed + (f32(layer) + 0.5) * coupling.spacing, centre.y + offset.y);
-    let pos = world - vec3f(coupling.anchor.xyz) * BLOCK_SIZE;
+// A partícula de posição `at` (mundo) nasce na vaga `slot`, com a velocidade `v`.
+fn coupling_birth(slot: u32, at: vec3f, v: vec2f) {
+    let pos = at - vec3f(coupling.anchor.xyz) * BLOCK_SIZE;
     let i = coupling.first + slot;
     let record = coupling_particles[i].block.w;
     coupling_particles[i].pos = vec4f(pos, 0.0);
@@ -40,15 +33,35 @@ fn coupling_birth(slot: u32, j: u32, centre: vec2f, bed: f32, v: vec2f) {
     coupling_life[i] = ParticleLife(0.0, 0.0, slot, PARTICLE_ALIVE);
 }
 
-// Faz nascer `n` partículas na coluna da célula, a partir da posição `start` nela. Devolve quantas nasceram.
-fn coupling_spawn(n: u32, start: u32, centre: vec2f, bed: f32, v: vec2f) -> u32 {
+// O lugar `k` da camada de `per_side`² partículas da célula de centro `centre`.
+fn coupling_place(k: u32, centre: vec2f) -> vec2f {
+    let m = coupling.per_side;
+    let step = shallow_water.cell / f32(m);
+    return centre + (vec2f(f32(k % m), f32((k / m) % m)) + 0.5) * step - 0.5 * shallow_water.cell;
+}
+
+// Faz nascer `n` partículas na célula de centro `centre`. Com `column`, a coluna inteira a partir do chão `base`, em
+// camadas; sem, sobre a água que há — empilhadas acima da altura `base` (o topo da coluna da célula), num lugar da
+// camada que muda a cada quadro e só se repete depois de `per_side`² quadros, quando as do quadro de antes já caíram:
+// a partícula que entra pela troca não nasce dentro de outra (nascida dentro, o solver as separava de uma vez e a
+// água saltava em gotas, quadro após quadro). Devolve quantas nasceram.
+fn coupling_spawn(n: u32, centre: vec2f, base: f32, column: bool, v: vec2f) -> u32 {
     if (n == 0u) { return 0u; }
     let slots = coupling_take(n);
     if (slots.first < 0) { return 0u; }
+    let m = coupling.per_side;
     for (var j = 0u; j < n; j++) {
         var slot = u32(slots.first) + j;
         if (slots.stacked) { slot = coupling_free[slot]; }
-        coupling_birth(slot, start + j, centre, bed, v);
+        var at = vec3f(0.0);
+        if (column) {
+            let xz = coupling_place(j, centre);
+            at = vec3f(xz.x, base + (f32(j / (m * m)) + 0.5) * coupling.spacing, xz.y);
+        } else {
+            let xz = coupling_place(coupling_region.age, centre);
+            at = vec3f(xz.x, base + (f32(j) + 0.5) * coupling.spacing, xz.y);
+        }
+        coupling_birth(slot, at, v);
     }
     return n;
 }
@@ -96,7 +109,7 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
         // coluna de partículas; o que não completa uma partícula fica no resto.
         let water = max(0.0, shallow_water_state[i].x * area - shallow_water_state[i].w);
         let n = u32(floor(water / volume));
-        let born = coupling_spawn(n, 0u, centre, bed, v);
+        let born = coupling_spawn(n, centre, bed, true, v);
         held = vec4f(1.0, water - f32(born) * volume, 0.0, 0.0);
         count = i32(born);
     } else if (coupling_region.state == COUPLING_ACTIVE) {
@@ -104,7 +117,11 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
         // partículas a retirar.
         let owed = i32(trunc(held.y / volume));
         if (owed > 0) {
-            let born = coupling_spawn(u32(min(owed, COUPLING_BIRTHS)), u32(count), centre, bed, v);
+            // Sobre a coluna: a altura que as partículas da célula teriam em camadas cheias (a coluna de verdade
+            // fica um pouco abaixo dela — o solver a comprime).
+            let m = coupling.per_side;
+            let top = bed + f32(count) / f32(m * m) * coupling.spacing;
+            let born = coupling_spawn(u32(min(owed, COUPLING_BIRTHS)), centre, top, false, v);
             held.y -= f32(born) * volume;
             count += i32(born);
         } else if (owed < 0) {
