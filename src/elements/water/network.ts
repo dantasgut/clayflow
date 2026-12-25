@@ -265,7 +265,14 @@ export function waterNetworkGraph(network: WaterNetwork, relief: ReliefRule): No
         store('net_bed0', 'bed', 'f32', 'net_level.value');
         repeat('net_bed', 'bed', profile, long);
         store('net_carved', 'bed', 'f32', 'net_lower.value');
-        repeat('net_talus', 'bed', 'net_slide.value', Math.max(64, n / 4));
+        // O talude também respeita a rocha: o paredão duro não desmorona até os 35°.
+        let slide = 'net_slide.value';
+        if (o.resistance !== undefined) {
+            graph.net_stand = nodes.math.max;
+            links.push(['net_slide.value', 'net_stand.a'], ['net_floor.value', 'net_stand.b']);
+            slide = 'net_stand.value';
+        }
+        repeat('net_talus', 'bed', slide, Math.max(64, n / 4));
         drain('net_b', 'bed');
     } else {
         graph.net_same = attributeInput('relief', 'f32', 'cell').with({});
