@@ -42,6 +42,11 @@ fn water_network_inside(c: vec2i) -> bool {
     return c.x >= 0 && c.y >= 0 && c.x < i32(water_network.width) && c.y < i32(water_network.height);
 }
 
+// A rede já foi calculada: o programa que grava o campo marca o segundo `vec4f` da primeira célula (o campo nasce zerado).
+fn water_network_ready() -> bool {
+    return water_network_field[1].w > 0.5;
+}
+
 // A posição do ponto `xz` na grade (em células, a partir da célula (0, 0)).
 fn water_network_coord(xz: vec2f) -> vec2f {
     return (xz - water_network.origin) / water_network.cell;
@@ -55,7 +60,7 @@ fn water_network_center(c: vec2i) -> vec2f {
 // Quanto da rede vale no ponto: 0 enquanto ela não foi calculada e fora do domínio, 1 dentro, com uma faixa de 8 células
 // de transição na borda.
 fn water_network_weight(xz: vec2f) -> f32 {
-    if (water_network.ready == 0u) { return 0.0; }
+    if (!water_network_ready()) { return 0.0; }
     let g = water_network_coord(xz);
     let size = vec2f(f32(water_network.width - 1u), f32(water_network.height - 1u));
     let edge = min(min(g.x, g.y), min(size.x - g.x, size.y - g.y));
@@ -91,7 +96,7 @@ fn water_network_cut(xz: vec2f) -> f32 {
 // A água parada no ponto: o nível dela (m) e a profundidade no domínio grosso (0 = não há: o chão escoa). O nível é o
 // da célula mais perto com água parada entre as quatro em volta — o plano de um lago não se inclina na margem.
 fn water_network_standing(xz: vec2f) -> vec2f {
-    if (water_network.ready == 0u) { return vec2f(water_network.sea, 0.0); }
+    if (!water_network_ready()) { return vec2f(water_network.sea, 0.0); }
     let g = water_network_coord(xz);
     let base = vec2i(floor(g));
     var level = -3.0e38;
@@ -192,7 +197,7 @@ fn water_network_reach(p: vec2f, at: vec2i, c: WaterNetworkCell, start: vec2f, s
 // O rio mais perto do ponto `xz`, entre os trechos das células a até duas células dele.
 fn water_network_river(xz: vec2f) -> WaterNetworkRiver {
     var best = WaterNetworkRiver(3.0e38, 0.0, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0);
-    if (water_network.ready == 0u) { return best; }
+    if (!water_network_ready()) { return best; }
     let near = vec2i(round(water_network_coord(xz)));
     for (var j = -2; j <= 2; j++) {
         for (var i = -2; i <= 2; i++) {
@@ -233,4 +238,29 @@ fn water_network_channel(xz: vec2f, ground: f32) -> vec3f {
     }
     let out = smoothstep(0.0, 1.0, river.edge / bank);
     return vec3f(mix(river.level, ground, out), 1.0 - river.edge / bank, river.level);
+}
+
+// A superfície da água doce no ponto (rios e lagos): (a altura da superfície, a profundidade da água ali ou 0 onde não
+// há água, a velocidade da correnteza em x e em z). No lago, o plano no nível dele; no rio, o nível ao longo da curva,
+// de margem a margem e por baixo delas; onde não há água, a superfície mergulha (fica debaixo do chão): 1 m por metro a
+// partir da margem do rio, e 50 m abaixo do nível do mar longe de qualquer água.
+fn water_network_surface(xz: vec2f) -> vec4f {
+    let dry = vec4f(water_network.sea - 50.0, 0.0, 0.0, 0.0);
+    if (!water_network_ready()) { return dry; }
+    let river = water_network_river(xz);
+    let lake = water_network_standing(xz);
+    let bank = max(2.0, river.width);
+    var out = dry;
+    if (river.edge < 3.0e37) {
+        // A velocidade média pela vazão e pela seção do leito (largura × profundidade): Q = v · A.
+        let speed = river.flow / max(river.width * river.depth, 1e-3);
+        let sink = max(river.edge - bank, 0.0);
+        out = vec4f(river.level - sink, select(0.0, river.depth, river.edge <= 0.0), river.direction * speed);
+        if (river.edge > 0.0) { out = vec4f(out.x, 0.0, 0.0, 0.0); }
+    }
+    // O lago (acima do nível do mar: o mar é do `Ocean`) vale sobre o rio que entra nele.
+    if (lake.y > 0.0 && lake.x > water_network.sea + 1e-3 && lake.x >= out.x) {
+        out = vec4f(lake.x, lake.y, 0.0, 0.0);
+    }
+    return out;
 }

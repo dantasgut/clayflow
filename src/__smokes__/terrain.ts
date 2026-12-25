@@ -30,6 +30,9 @@ import {
     terrainRelief,
     terrainShape,
     Transform,
+    freshWater,
+    freshWaters,
+    freshWaterShape,
     waterNetwork,
     type GpuFrameTimedPayload,
     type RayQueryHit,
@@ -628,9 +631,20 @@ async function caseNetwork(): Promise<void> {
     };
     const network = waterNetwork(terrainRelief(base), settings);
     const options: TerrainOptions = { ...base, water: network };
+    // A água doce: a superfície dos rios e dos lagos da rede.
+    const freshOptions = { cells: 64, nearResolution: 0.5, extent: 4000 };
+    const fresh = freshWaters(network, freshOptions);
+    let freshGeometry: GraphGeometry | undefined;
     const s = await scene(options, [0, 400, 0], [0, 0, 0], {
+        rays: new URLSearchParams(location.search).get('rays') !== '0',
         populate: (app) => {
             app.world.insert(network);
+            app.world.insert(
+                fresh.add(new StandardMaterial()).add(freshWater()).add(new Transform()),
+            );
+            freshGeometry = app.world
+                .resourcesOf(app.world.entityIdOfResource(fresh)!)
+                .find((r) => r instanceof GraphGeometry);
         },
     });
     let frames = 0;
@@ -774,6 +788,11 @@ async function caseNetwork(): Promise<void> {
     ];
     const [p0, p1, p2] = [mid(center(d0), center(c0)), center(c0), mid(center(c0), center(r0))];
     const [l0, l1, l2] = [0.5 * (at(d0, 1) + at(c0, 1)), at(c0, 1), 0.5 * (at(c0, 1) + at(r0, 1))];
+    const surface = await meshOf(
+        { app: s.app, eye: s.eye, geometry: freshGeometry! },
+        freshWaterShape(network, freshOptions),
+    );
+    let [afloat, sunk] = [0, 0];
     let [climb, above, deepest, before] = [0, 0, 0, Infinity];
     const profile: string[] = [];
     for (let k = 0; k <= 16; k++) {
@@ -783,6 +802,11 @@ async function caseNetwork(): Promise<void> {
         const [x, z] = [q(p0[0], p1[0], p2[0]), q(p0[1], p1[1], p2[1])];
         const h = meshHeight(mesh.vertices, mesh.indices, x, z);
         const level = q(l0, l1, l2);
+        // A superfície da água doce sobre a curva: no nível do rio.
+        afloat = Math.max(
+            afloat,
+            Math.abs(meshHeight(surface.vertices, surface.indices, x, z) - level),
+        );
         if (k % 4 === 0) profile.push(`${h.toFixed(2)} (${level.toFixed(2)})`);
         climb = Math.max(climb, h - before);
         before = Math.min(before, h);
@@ -805,6 +829,20 @@ async function caseNetwork(): Promise<void> {
         Math.abs(deepest - 0.6 * flowHere ** 0.36) < 0.1,
         'rede: a profundidade do leito é a da vazão',
     );
+    // A 60 m do rio, de lado: a superfície da água está debaixo do chão.
+    {
+        const [tx, tz] = [p2[0] - p0[0], p2[1] - p0[1]];
+        const run = Math.hypot(tx, tz);
+        const [x, z] = [p1[0] - (tz / run) * 60, p1[1] + (tx / run) * 60];
+        sunk =
+            meshHeight(mesh.vertices, mesh.indices, x, z)
+            - meshHeight(surface.vertices, surface.indices, x, z);
+    }
+    log(
+        `  a água doce: a superfície a ${afloat.toExponential(2)} m do nível do rio ao longo da curva; a 60 m do rio, ${sunk.toFixed(1)} m debaixo do chão`,
+    );
+    check(afloat < 0.02, 'rede: a superfície da água do rio está no nível dele');
+    check(sunk > 1, 'rede: longe do rio a superfície da água fica debaixo do chão');
     if (new URLSearchParams(location.search).get('shot') === '1') {
         s.eye.data.position = [middle[0] - 60, at(c0, 0) + 45, middle[1] - 60, 1];
         s.eye.data.rotation = Transform.lookRotation(

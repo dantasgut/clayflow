@@ -69,7 +69,8 @@ function sourceOf(layout: AttributeLayout): WgslModule {
                 `    return vec4f(${at}.bed, ${at}.water, ${at}.flow, f32(${at}.receiver));`,
                 '}',
                 'fn water_network_second(i: u32) -> vec4f {',
-                `    return vec4f(${at}.relief, 0.0, 0.0, 0.0);`,
+                // O w marca o campo como gravado (os leitores conferem o da primeira célula).
+                `    return vec4f(${at}.relief, 0.0, 0.0, 1.0);`,
                 '}',
             ].join('\n'),
             requires: [buffer],
@@ -136,7 +137,7 @@ export const waterNetworkOutput = defineSetNode({
         return {
             update: () => {
                 k.write({ count });
-                // Valores novos: a rede volta a ser calculada.
+                // Valores novos: a rede volta a ser calculada (o campo de antes vale até o novo ser gravado).
                 if (network !== undefined) network.ready = false;
             },
             record: (frame) => {
@@ -267,6 +268,10 @@ export interface WaterNetworkNodes {
     readonly channel: NodeDefinition;
     /** `standing(position)`: a água parada no ponto — (o nível, a profundidade no domínio grosso; 0 = não há), em x e y. */
     readonly standing: NodeDefinition;
+    /** `surface(position)`: a altura da superfície da água doce no ponto (rio ou lago); debaixo do chão onde não há água. */
+    readonly surface: NodeDefinition;
+    /** `stream(at)`: no ponto do plano `at`, (a velocidade da correnteza em x, a profundidade da água, a velocidade em z). */
+    readonly stream: NodeDefinition;
 }
 
 const readers = new WeakMap<WaterNetwork, WaterNetworkNodes>();
@@ -285,6 +290,15 @@ fn node_water_network_channel(position: vec3f, ground: f32) -> vec3f {
 
 fn node_water_network_standing(position: vec3f) -> vec3f {
     return vec3f(water_network_standing(position.xz), 0.0);
+}
+
+fn node_water_network_surface(position: vec3f) -> f32 {
+    return water_network_surface(position.xz).x;
+}
+
+fn node_water_network_stream(at: vec2f) -> vec3f {
+    let s = water_network_surface(at);
+    return vec3f(s.z, s.y, s.w);
 }
 `,
     requires: [waterNetworkSample],
@@ -314,6 +328,21 @@ export function waterNetworkNodes(network: WaterNetwork): WaterNetworkNodes {
                 code: readerCode,
                 fn: 'node_water_network_channel',
                 subject: network,
+            }),
+            surface: defineNode({
+                name: `water.network.surface.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_water_network_surface',
+                subject: network,
+            }),
+            stream: defineNode({
+                name: `water.network.stream.${id}`,
+                inputs: { at: 'vec2f' },
+                outputs: { value: 'vec3f' },
+                code: readerCode,
+                fn: 'node_water_network_stream',
             }),
             standing: defineNode({
                 name: `water.network.standing.${id}`,

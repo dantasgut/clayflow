@@ -50,8 +50,8 @@ export interface WaterNetworkData {
     sea: number;
     width: number;
     height: number;
-    ready: number;
-    _pad: number;
+    _pad0: number;
+    _pad1: number;
     river_flow: number;
     channel_width: number;
     channel_depth: number;
@@ -65,8 +65,8 @@ const CellSchema = new StructSchema('WaterNetworkCell', { value: FieldType.vec4f
  * na GPU pelo grafo que `waterNetwork(...)` monta — as depressões cheias até transbordarem (os lagos), o receptor e a
  * vazão de cada célula (os rios), o relevo escavado até o perfil de equilíbrio dos rios e o talude das encostas. O
  * descritor `field` tem dois `vec4f` por célula: (chão escavado, nível da água, vazão, direção do receptor) e (relevo
- * de antes da água, —, —, —). Quem desenha o relevo, a água e a física lê dali (`waterNetworkSample`). Enquanto o
- * cálculo não termina, `ready` é falso e os leitores usam o relevo como é. Uma por cena.
+ * de antes da água, —, —, a marca de gravado). Quem desenha o relevo, a água e a física lê dali
+ * (`waterNetworkSample`). Enquanto o cálculo não termina, os leitores usam o relevo como é. Uma por cena.
  */
 export class WaterNetwork extends Entity<WaterNetworkData> implements Resource {
     /** Os parâmetros da rede (uniform). */
@@ -78,8 +78,8 @@ export class WaterNetwork extends Entity<WaterNetworkData> implements Resource {
             sea: FieldType.f32,
             width: FieldType.u32,
             height: FieldType.u32,
-            ready: FieldType.u32,
-            _pad: FieldType.u32,
+            _pad0: FieldType.u32,
+            _pad1: FieldType.u32,
             river_flow: FieldType.f32,
             channel_width: FieldType.f32,
             channel_depth: FieldType.f32,
@@ -137,8 +137,8 @@ export class WaterNetwork extends Entity<WaterNetworkData> implements Resource {
             sea: o.seaLevel,
             width: resolution,
             height: resolution,
-            ready: 0,
-            _pad: 0,
+            _pad0: 0,
+            _pad1: 0,
             river_flow: o.riverFlow,
             channel_width: o.channelWidth,
             channel_depth: o.channelDepth,
@@ -161,15 +161,12 @@ export class WaterNetwork extends Entity<WaterNetworkData> implements Resource {
         return this.options.rain / YEAR;
     }
 
-    /** A rede já foi calculada (o grafo dela gravou o campo). */
-    get ready(): boolean {
-        return this.rawData.ready === 1;
-    }
-
-    /** O grafo da rede marca o campo como gravado (ou como em cálculo, quando recomeça). */
-    set ready(done: boolean) {
-        if (this.rawData.ready !== (done ? 1 : 0)) this.data.ready = done ? 1 : 0;
-    }
+    /**
+     * A rede já foi calculada (o grafo dela gravou o campo). O grafo a marca aqui para quem pergunta na CPU; os
+     * leitores da GPU conferem a marca que o próprio campo leva. Não é dado da entidade: escrevê-lo faria o grafo dela
+     * recomeçar.
+     */
+    ready = false;
 
     getDescriptors(): readonly GPUDescriptor[] {
         const cells = this.rawData.width * this.rawData.height;

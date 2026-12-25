@@ -19,3 +19,11 @@ export {
     type ReliefRule,
     type WaterNetworkNodes,
 } from './network';
+export {
+    freshWater,
+    freshWaterGraph,
+    freshWaterShape,
+    freshWaters,
+    type FreshWaterOptions,
+    type FreshWaterSurfaceOptions,
+} from './fresh';

@@ -150,6 +150,11 @@ export function consultedChanged(subjects: readonly Resource[], env: QueryEnviro
             const announces = d.id === changes.subject || ('upload' in d && d.upload === 'never');
             if (announces && env.resources.isProduced(subject, d.id)) return true;
         }
+    // A estrutura que a consulta lê só conta para quem consulta geometria (a rede de água não passa por ela).
+    const geometric = subjects.some((subject) =>
+        subject.getDescriptors().some((d) => d.id === changes.subject),
+    );
+    if (!geometric) return false;
     for (const id of env.world.queryBySchema(changes.scene.schema))
         for (const resource of env.world.resourcesOf(id))
             if (
