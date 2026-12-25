@@ -110,6 +110,8 @@ async function scene(
         /** O centro do lago no plano e a cota do fundo (padrão: na origem, na cota zero). */
         center?: readonly [number, number];
         floor?: number;
+        /** Com as partículas secundárias (espuma, borrifo, bolhas). */
+        spray?: boolean;
     } = {},
 ): Promise<Scene> {
     NX = options.cells ?? 96;
@@ -154,6 +156,7 @@ async function scene(
         ...(new URLSearchParams(location.search).get('look') === null
             ? {}
             : { look: freshWater() }),
+        ...(options.spray === true ? { spray: true } : {}),
     });
     for (const e of wet.entities) app.world.insert(e);
     populate(app);
