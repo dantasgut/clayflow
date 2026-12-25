@@ -1561,7 +1561,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     [B.aabbs, scratch.aabbs],
                     [B.bounds, scratch.bounds],
                 ]),
-                morton: kernel('morton', rayMorton, 'ray_morton_main', [
+                morton: kernel('morton', rayMorton, 'ray_morton_fit_main', [
                     [B.aabbsRead, scratch.aabbs],
                     [B.boundsRead, scratch.bounds],
                     [B.keys, scratch.keys],
