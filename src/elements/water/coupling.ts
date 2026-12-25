@@ -1,5 +1,6 @@
 import type { Entity } from '../../scene/contracts/Entity';
 import { FieldBath } from '../fields/FieldBath';
+import { DiffuseParticles } from '../particles/DiffuseParticles';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { ParticlePhysics } from '../physics/ParticlePhysics';
 import { ParticleRegion } from '../physics/ParticleRegion';
@@ -30,6 +31,11 @@ export interface ParticleWaterOptions {
     readonly vertical?: readonly [number, number];
     /** A aparência da água de partículas (uma `MaterialFunction`, a mesma da água ampla); sem ela não é desenhada. */
     readonly look?: Entity<object>;
+    /**
+     * A espuma, o borrifo e as bolhas da água de partículas (as partículas secundárias, `DiffuseParticles`, com o corpo
+     * da região como origem): nascem onde a água prende ar, na crista e no impacto. Padrão: com `look`, sim.
+     */
+    readonly spray?: boolean;
 }
 
 /** O que `particleWater` cria, para inserir na cena. */
@@ -44,6 +50,8 @@ export interface ParticleWater {
     readonly region: ParticleRegion;
     /** Tudo, na ordem de inserir. */
     readonly entities: readonly Entity<object>[];
+    /** A espuma, o borrifo e as bolhas (com `spray`). */
+    readonly spray: DiffuseParticles | undefined;
 }
 
 /**
@@ -98,11 +106,23 @@ export function particleWater(
         radius: options.radius ?? 1.5,
         depth: options.depth ?? 1,
     });
+    const spray =
+        (options.spray ?? options.look !== undefined)
+            ? new DiffuseParticles({ source: particles })
+            : undefined;
     return {
         coupling,
         particles,
         physics,
         region,
-        entities: [physics, region, particles, coupling, bath],
+        spray,
+        entities: [
+            physics,
+            region,
+            particles,
+            coupling,
+            bath,
+            ...(spray === undefined ? [] : [spray]),
+        ],
     };
 }

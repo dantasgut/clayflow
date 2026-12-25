@@ -29,11 +29,16 @@ fn field_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         // região de partículas inchava).
         let counted = field_state_previous[2];
         let living = select(fluid_field.sizes.x, counted, counted > 0u);
-        // Mais o da água de fora que o campo cobre em volta da região das partículas (spec 050, T076; em voxels,
-        // contados no quadro anterior por `field_bath_fill_main`).
-        let wanted = f32(living) * pow(fluid_field.grid.x / fluid_field.grid.y, 3.0) + f32(field_state_previous[3]);
+        let wanted = f32(living) * pow(fluid_field.grid.x / fluid_field.grid.y, 3.0);
         var iso = fluid_field.tuning.w;
-        if (previous > 0.0 && time.steps == 0u) {
+        if (field_state_previous[3] > 0u) {
+            // Com a água de fora em volta da região das partículas (spec 050, T076; os voxels dela, contados por
+            // `field_bath_fill_main`), o volume do campo não é só o das partículas — a faixa e o que fica abaixo do
+            // chão entram na soma, com a borda dos blocos de fora contada pela metade —, e o acerto do nível por ele
+            // levava o nível ao mínimo (a superfície das partículas inchava em caroços sobre a do lago): fica o nível
+            // de base.
+            iso = fluid_field.tuning.w;
+        } else if (previous > 0.0 && time.steps == 0u) {
             iso = previous;
         } else if (previous > 0.0 && volume > 0.0 && wanted > 0.0) {
             iso = clamp(previous * pow(volume / wanted, FIELD_ISO_GAIN), FIELD_ISO_MIN, FIELD_ISO_MAX);

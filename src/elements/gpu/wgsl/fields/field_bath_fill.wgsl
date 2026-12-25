@@ -13,8 +13,8 @@ fn field_bath_fill_main(
     let voxel = field_voxel();
     let reach = 4.0 * voxel;
     let iso = field_iso();
-    // Os voxels que a água de fora enche (os de fora das paredes abaixo da superfície dela, e os de baixo do chão): o
-    // volume que o nível do campo conserva os conta com o das partículas (`field_clear_main`).
+    // Os voxels que a água de fora enche (os de fora das paredes abaixo da superfície dela, e os de baixo do chão):
+    // com eles no campo, o nível dele fica o de base (`field_clear_main`).
     var covered = 0u;
     // 64 fileiras (8 × 8) de 8 voxels.
     for (var row = lid; row < 64u; row += WORKGROUP_SIZE) {

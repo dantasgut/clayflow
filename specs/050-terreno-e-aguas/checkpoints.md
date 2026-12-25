@@ -286,3 +286,10 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   passos da física (no aplicativo, a 8 quadros por segundo, a região demorava 11 s para se desfazer): desfaz-se em 2 s.
   O tempo por estágio no aplicativo, com a região viva e sem ela: a refração leva 82 ms dos 125 ms do quadro nos dois
   casos — é o custo da óptica da água ampla (o mesmo da costa, SC-013), não o das partículas (PBF abaixo de 1 ms ali).
+- **O nível do campo com a água de fora**: a soma do volume do campo inclui a faixa e o que fica abaixo do chão, com a
+  borda dos blocos de fora contada pela metade; somar isso ao alvo deixava o campo sempre 2 % abaixo dele, e o acerto
+  levava o nível ao mínimo (0,15) — a superfície das partículas inchava em caroços. Com a água de fora no campo o nível
+  fica o de base (0,42). Sem ela (os tanques), segue o acerto pelo volume das partículas vivas.
+- **Borrifo, espuma e bolhas da região**: `particleWater({ look })` cria também as partículas secundárias que já
+  existiam (`DiffuseParticles` com o corpo da região como origem); `spray: false` as tira.
+- Regressões: `waterCoupling` (4 casos), `fluidSurface`, 3 194 testes.
