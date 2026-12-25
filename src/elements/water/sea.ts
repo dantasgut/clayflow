@@ -160,6 +160,7 @@ export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
                 medium: nodes.closure.mediumScatter.with(
                     options.scatter === undefined ? {} : { scatter: [...options.scatter] },
                 ),
+                width: nodes.water.planeFootprint,
                 waves: nodes.water.oceanNormal,
                 rough: nodes.water.oceanRoughness,
                 bent: nodes.closure.normal,
@@ -171,9 +172,12 @@ export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
                 ['surface.value', 'medium.c'],
                 // As ondas no ponto do plano de antes do deslocamento (a coordenada de textura da malha do mar).
                 ['s.uv', 'waves.at'],
-                // As ondas menores que a largura da amostra saem da normal e entram na rugosidade.
-                ['s.footprint', 'waves.footprint'],
-                ['s.footprint', 'rough.footprint'],
+                // A largura da amostra no plano da água (o eixo maior: de raspão o pixel é comprido na direção da vista):
+                // as ondas menores que ela saem da normal e entram na rugosidade.
+                ['s.duvdx', 'width.dx'],
+                ['s.duvdy', 'width.dy'],
+                ['width.value', 'waves.footprint'],
+                ['width.value', 'rough.footprint'],
                 ['rough.value', 'reflect.roughness'],
                 ['rough.value', 'transmit.roughness'],
                 ['medium.value', 'bent.c'],
