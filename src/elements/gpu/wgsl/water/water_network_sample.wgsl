@@ -264,3 +264,15 @@ fn water_network_surface(xz: vec2f) -> vec4f {
     }
     return out;
 }
+
+// O nível da água no ponto (m), ou −3e38 onde não há água: o do rio dentro do leito, o do lago ou do mar onde a água
+// fica parada.
+fn water_network_level(xz: vec2f) -> f32 {
+    if (!water_network_ready()) { return -3.0e38; }
+    var level = -3.0e38;
+    let river = water_network_river(xz);
+    if (river.edge <= 0.0) { level = river.level; }
+    let still = water_network_standing(xz);
+    if (still.y > 0.0) { level = max(level, still.x); }
+    return level;
+}

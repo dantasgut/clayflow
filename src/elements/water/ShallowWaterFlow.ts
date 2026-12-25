@@ -114,9 +114,12 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
     readonly slots: ShallowWaterSlots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     override readonly listens = [ShallowWater.schema];
-    /** O chão é gravado pelo grafo da entidade, no estágio dos grafos. */
+    /**
+     * O chão é gravado pelo grafo da entidade — no estágio dos grafos ou, quando ele lê a rede de água (`riverReach`),
+     * no de consulta, mais tarde no quadro: o estágio lê o do quadro anterior (o chão não muda de um quadro para o outro).
+     */
     override readonly uses: readonly FrameAccess[] = [
-        use.descriptor(ShallowWater.schema, 'ground', { after: ['GraphFlow'] }),
+        use.descriptor(ShallowWater.schema, 'ground', { previous: true }),
         use.descriptor(ShallowWater.schema, 'params'),
     ];
     protected readonly initialState = 'idle' as const;

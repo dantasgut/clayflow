@@ -329,13 +329,14 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'GraphFlow → GraphQueryFlow: desc:Geometry.indirect',
             'GraphFlow → GraphQueryFlow: desc:Geometry.vertices',
             'GraphFlow → GraphQueryFlow: desc:Geometry.wireEdges',
+            // As águas rasas (spec 050): o grafo da entidade grava o chão num dos dois estágios (o que lê a rede de
+            // água, no de consulta).
+            'GraphFlow → GraphQueryFlow: desc:ShallowWater.ground',
             'GraphFlow → GraphQueryFlow: desc:VirtualTextures.requests',
             // A rede de água do relevo (spec 050): o grafo dela a grava; o do relevo, que lê a vista, a lê depois.
             'GraphFlow → GraphQueryFlow: desc:WaterNetwork.field',
             'GraphFlow → GraphQueryFlow: pool:Transform',
             'GraphFlow → GraphQueryFlow: pool:VertexAttributes',
-            // As águas rasas (spec 050): o grafo da entidade grava o chão; o estágio delas o lê.
-            'GraphFlow → ShallowWaterFlow: desc:ShallowWater.ground',
             'GraphFlow → TransformFlow: pool:Transform',
             'GraphFlow → TransformRoundFlow: pool:Transform',
             // O sono dos corpos rígidos pelo mesmo canal (spec 045, T047): a marca lê o pool que o solver rígido escreve.

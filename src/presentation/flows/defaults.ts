@@ -630,7 +630,14 @@ function createPresentationDefaults(flows: FlowRegistry): {
             // superfície (um grafo que consulta a água) roda no estágio de consulta, depois.
             ...(writesAfter === undefined
                 ? [use.descriptor(ShallowWater.schema, 'ground', { access: 'write' })]
-                : [use.descriptor(ShallowWater.schema, 'state', { after: ['ShallowWaterFlow'] })]),
+                : [
+                      // O grafo do chão que lê a rede de água (`riverReach`) roda aqui.
+                      use.descriptor(ShallowWater.schema, 'ground', {
+                          access: 'write',
+                          after: ['GraphFlow'],
+                      }),
+                      use.descriptor(ShallowWater.schema, 'state', { after: ['ShallowWaterFlow'] }),
+                  ]),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined
                 ? []

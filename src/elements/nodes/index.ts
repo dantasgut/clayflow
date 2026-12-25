@@ -2,7 +2,7 @@ import type { NodeDefinition } from '../../scene/graph/NodeDefinition';
 import type { AttributeDomain, AttributeType } from '../../scene/graph/AttributeLayout';
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
-import { cellNeighbor, cellSize } from './set/cellNeighbor';
+import { cellEdge, cellNeighbor, cellSize } from './set/cellNeighbor';
 import { cellsMesh } from './set/cells';
 import { viewPosition as viewPositionNode } from './set/view';
 import { instanceOnPoints } from './set/instances';
@@ -183,7 +183,7 @@ export const nodes = {
     /** As regras por célula da rede de água de um relevo (spec 050). */
     terrain: terrainRules,
     /** Na regra de um campo em grade (spec 050): `size`, o lado da célula do nível em avaliação. */
-    cell: { size: cellSize },
+    cell: { size: cellSize, edge: cellEdge },
     set,
 } as const;
 
@@ -211,6 +211,7 @@ export const defaultNodeRegistry = new NodeRegistry([
     ...pointNodes,
     ...Object.values(set),
     cellSize,
+    cellEdge,
     ...Object.values(material),
     ...Object.values(relief),
     ...Object.values(height),

@@ -284,8 +284,13 @@ export interface WaterNetworkNodes {
     readonly channel: NodeDefinition;
     /** `standing(position)`: a água parada no ponto — (o nível, a profundidade no domínio grosso; 0 = não há), em x e y. */
     readonly standing: NodeDefinition;
-    /** `surface(position)`: a altura da superfície da água doce no ponto (rio ou lago); debaixo do chão onde não há água. */
+    /**
+     * `surface(position)`: a altura da superfície da água doce no ponto (rio ou lago); debaixo do chão onde não há água
+     * e dentro da caixa excluída (`skip_min`, `skip_max`: x e z).
+     */
     readonly surface: NodeDefinition;
+    /** `level(position)`: o nível da água no ponto (o do rio dentro do leito, o do lago), ou −3·10³⁸ sem água. */
+    readonly level: NodeDefinition;
     /** `stream(at)`: no ponto do plano `at`, (a velocidade da correnteza em x, a profundidade da água, a velocidade em z). */
     readonly stream: NodeDefinition;
 }
@@ -308,8 +313,14 @@ fn node_water_network_standing(position: vec3f) -> vec3f {
     return vec3f(water_network_standing(position.xz), 0.0);
 }
 
-fn node_water_network_surface(position: vec3f) -> f32 {
+fn node_water_network_surface(position: vec3f, skip_min: vec2f, skip_max: vec2f) -> f32 {
+    // Dentro da caixa excluída (onde outra água é desenhada: um trecho de águas rasas) a superfície fica debaixo do chão.
+    if (all(position.xz > skip_min) && all(position.xz < skip_max)) { return water_network.sea - 50.0; }
     return water_network_surface(position.xz).x;
+}
+
+fn node_water_network_level(position: vec3f) -> f32 {
+    return water_network_level(position.xz);
 }
 
 fn node_water_network_stream(at: vec2f) -> vec3f {
@@ -347,10 +358,22 @@ export function waterNetworkNodes(network: WaterNetwork): WaterNetworkNodes {
             }),
             surface: defineNode({
                 name: `water.network.surface.${id}`,
+                inputs: { position: 'vec3f', skip_min: 'vec2f', skip_max: 'vec2f' },
+                outputs: { value: 'f32' },
+                params: {
+                    skip_min: { type: 'vec2f', default: [0, 0] },
+                    skip_max: { type: 'vec2f', default: [0, 0] },
+                },
+                code: readerCode,
+                fn: 'node_water_network_surface',
+                subject: network,
+            }),
+            level: defineNode({
+                name: `water.network.level.${id}`,
                 inputs: { position: 'vec3f' },
                 outputs: { value: 'f32' },
                 code: readerCode,
-                fn: 'node_water_network_surface',
+                fn: 'node_water_network_level',
                 subject: network,
             }),
             stream: defineNode({

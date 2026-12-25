@@ -19,6 +19,11 @@ export interface FreshWaterSurfaceOptions {
     readonly cells?: number;
     /** Até onde a malha vai em volta da vista (m). Padrão a extensão da rede. */
     readonly extent?: number;
+    /**
+     * Uma caixa no plano (mínimo e máximo, x e z) em que a água doce não é desenhada: o domínio de um trecho de águas
+     * rasas, que tem a própria superfície (`riverReach`).
+     */
+    readonly skip?: readonly [readonly [number, number], readonly [number, number]];
 }
 
 /** As dimensões da malha da água doce das opções. */
@@ -53,7 +58,13 @@ export function freshWaterGraph(
                 levels: shape.levels,
             }),
             fresh_at: graphArgument('position'),
-            fresh_level: net.surface,
+            fresh_level:
+                options.skip === undefined
+                    ? net.surface
+                    : net.surface.with({
+                          skip_min: [...options.skip[0]],
+                          skip_max: [...options.skip[1]],
+                      }),
             fresh_height: storeAttribute('height', 'f32', 'cell', 'cells'),
             fresh_mesh: cellsMesh('height'),
             fresh_out: nodes.set.meshOutput,

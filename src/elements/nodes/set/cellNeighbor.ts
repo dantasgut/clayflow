@@ -132,6 +132,21 @@ export function cellNeighbor(
 }
 
 /**
+ * `cellEdge`: 1 na célula que está na borda do campo em grade (a primeira ou a última coluna ou linha), 0 nas de dentro
+ * (spec 050: a borda aberta de um corpo de águas rasas).
+ */
+export const cellEdge = defineNode({
+    name: 'input.cellEdge',
+    outputs: { value: 'f32' },
+    code: wgslModule({
+        name: 'read_cell_edge',
+        source: 'fn read_cell_edge() -> f32 {\n    let c = cell_coord;\n    let edge = c.x == 0 || c.y == 0 || c.x == cell_extent.x - 1 || c.y == cell_extent.y - 1;\n    return select(0.0, 1.0, edge);\n}',
+        requires: [cellFrame],
+    }),
+    fn: 'read_cell_edge',
+});
+
+/**
  * `cellSize`: o lado da célula (m) do nível da célula em avaliação (spec 050). Num campo de vários níveis, a regra o usa
  * para não pôr num nível grosso o detalhe que ele não representa (a largura de filtro de um ruído).
  */

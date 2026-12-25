@@ -33,6 +33,7 @@ import {
     freshWater,
     freshWaters,
     freshWaterShape,
+    riverReach,
     waterNetwork,
     type GpuFrameTimedPayload,
     type RayQueryHit,
@@ -854,6 +855,65 @@ async function caseNetwork(): Promise<void> {
     );
     check(afloat < 0.02, 'rede: a superfície da água do rio está no nível dele');
     check(sunk > 1, 'rede: longe do rio a superfície da água fica debaixo do chão');
+    // O trecho do rio como águas rasas: o chão do relevo com o leito, a água no nível da rede, o nível imposto na borda.
+    {
+        const [RN, RC] = [96, 0.5];
+        const reach = riverReach(network, base, {
+            center: [middle[0], middle[1]],
+            resolution: [RN, RN],
+            cell: RC,
+            stepsPerFrame: 2,
+        });
+        s.app.world.insert(reach.water);
+        s.app.world.insert(
+            reach.surface
+                .add(new StandardMaterial())
+                .add(freshWater())
+                .add(new Transform({ position: [...reach.water.center, 1] })),
+        );
+        await s.app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 900; k++) {
+            s.app.step(1 / 60);
+            if (k % 20 === 19) await nextGpuFrame(s.app);
+        }
+        await nextGpuFrame(s.app);
+        const read = async (id: string): Promise<Float32Array> => {
+            const raw = await readBuffer(
+                s.app,
+                s.app.resources.bufferOf(reach.water, id)!,
+                `reach_${id}`,
+            );
+            return new Float32Array(raw.buffer, raw.byteOffset, 4 * RN * RN).slice();
+        };
+        const [state, bedOf] = [await read('state'), await read('ground')];
+        const mid = Math.floor(RN / 2) * RN + Math.floor(RN / 2);
+        // A correnteza no meio do domínio, ao longo do rio (da curva: de p0 para p2).
+        const [tx, tz] = [p2[0] - p0[0], p2[1] - p0[1]];
+        const run = Math.hypot(tx, tz);
+        const along =
+            (0.5 * (state[4 * mid + 1]! + state[4 * (mid + 1) + 1]!) * tx
+                + 0.5 * (state[4 * mid + 2]! + state[4 * (mid + RN) + 2]!) * tz)
+            / run;
+        let [deepest, flooded, wet] = [0, 0, 0];
+        for (let k = 0; k < RN * RN; k++) {
+            const h = state[4 * k]!;
+            deepest = Math.max(deepest, h);
+            if (h > 1e-3) wet++;
+            // Água parada 1 m acima do nível do rio: não pode haver.
+            if (h > 0.05 && bedOf[4 * k]! > l1 + 1) flooded++;
+        }
+        const level = bedOf[4 * mid]! + state[4 * mid]!;
+        log(
+            `  o trecho em águas rasas (${RN}² células de ${RC} m, ${reach.water.stepped} passos): no meio ${state[4 * mid]!.toFixed(2)} m de fundo, a superfície em ${level.toFixed(2)} m (o nível da rede: ${l1.toFixed(2)}), a correnteza ${along.toFixed(2)} m/s rio abaixo; ${wet} células molhadas, a mais funda ${deepest.toFixed(2)} m, ${flooded} com água 1 m acima do rio`,
+        );
+        check(reach.water.stepped > 1000, 'trecho: as águas rasas avançam sobre o relevo');
+        check(
+            state[4 * mid]! > 0.1 && Math.abs(level - l1) < 0.5,
+            'trecho: o rio tem água no leito, perto do nível da rede',
+        );
+        check(along > 0.05, `trecho: a água corre rio abaixo (${along.toFixed(2)} m/s)`);
+        check(flooded === 0 && deepest < 5, 'trecho: a água fica no leito');
+    }
     if (new URLSearchParams(location.search).get('shot') === '1') {
         s.eye.data.position = [middle[0] - 60, at(c0, 0) + 45, middle[1] - 60, 1];
         s.eye.data.rotation = Transform.lookRotation(
