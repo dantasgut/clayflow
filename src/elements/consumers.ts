@@ -17,6 +17,7 @@ import { CloudSchema } from './media/clouds/schemas';
 import { Refraction } from './lighting/refraction/Refraction';
 import { Camera } from './scene/Camera';
 import { Ocean } from './water/Ocean';
+import { ShallowWater } from './water/ShallowWater';
 import { WaterNetwork } from './water/WaterNetwork';
 import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
@@ -59,6 +60,10 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     // A rede de água do relevo (spec 050): os parâmetros e o campo.
     new SingletonResolver(WaterNetwork.schema, 'params', { name: 'WaterNetwork.params' }),
     new SingletonResolver(WaterNetwork.schema, 'field', { name: 'WaterNetwork.field' }),
+    // As águas rasas (spec 050): os parâmetros, o estado e o chão.
+    new SingletonResolver(ShallowWater.schema, 'params', { name: 'ShallowWater.params' }),
+    new SingletonResolver(ShallowWater.schema, 'state', { name: 'ShallowWater.state' }),
+    new SingletonResolver(ShallowWater.schema, 'ground', { name: 'ShallowWater.ground' }),
     // O céu físico (spec 033): parâmetros, tabelas e amostrador.
     ...(
         [

@@ -5,10 +5,13 @@ import { fftResources } from '../gpu/compute/shaders';
 import { constants } from '../gpu/shaders/math';
 import { timeResource } from '../scene/resources';
 import { Ocean } from './Ocean';
+import { ShallowWater } from './ShallowWater';
 import { WaterNetwork } from './WaterNetwork';
 import oceanSource from '../gpu/wgsl/water/ocean.wgsl?raw';
 import oceanSampleSource from '../gpu/wgsl/water/ocean_sample.wgsl?raw';
 import oceanSpectrumSource from '../gpu/wgsl/water/ocean_spectrum.wgsl?raw';
+import shallowWaterSource from '../gpu/wgsl/water/shallow_water.wgsl?raw';
+import shallowWaterSampleSource from '../gpu/wgsl/water/shallow_water_sample.wgsl?raw';
 import waterNetworkSampleSource from '../gpu/wgsl/water/water_network_sample.wgsl?raw';
 
 // Os módulos WGSL das águas (spec 050).
@@ -113,4 +116,85 @@ export const waterNetworkSample = wgslModule({
     source: waterNetworkSampleSource,
     requires: [waterNetworkParamsResource, waterNetworkFieldResource],
     structs: [WaterNetwork.schema],
+});
+
+/** Os recursos privados do `ShallowWaterFlow`: os parâmetros, o estado de entrada e o de saída de um programa, o chão. */
+export const shallowResources = Object.freeze({
+    params: wgslResource({
+        name: 'shallow',
+        binding: { uniform: true },
+        type: { schema: ShallowWater.schema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    input: wgslResource({
+        name: 'shallow_in',
+        binding: { storage: 'read' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    output: wgslResource({
+        name: 'shallow_out',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    ground: wgslResource({
+        name: 'shallow_ground',
+        binding: { storage: 'read' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+/** Os programas das águas rasas: a semente, o transporte da velocidade, a profundidade e a superfície. */
+export const shallowKernel = wgslModule({
+    name: 'shallow_water_kernel',
+    source: shallowWaterSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        shallowResources.params,
+        shallowResources.input,
+        shallowResources.output,
+        shallowResources.ground,
+    ],
+    structs: [ShallowWater.schema],
+});
+
+/** Os parâmetros das águas rasas da cena (`ShallowWater.params`). */
+export const shallowWaterParamsResource = wgslResource({
+    name: 'shallow_water',
+    binding: { uniform: true },
+    type: { schema: ShallowWater.schema },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.params` },
+});
+
+/** O estado das águas rasas (`ShallowWater.state`), leitura. */
+export const shallowWaterStateResource = wgslResource({
+    name: 'shallow_water_state',
+    binding: { storage: 'read' },
+    type: { wgsl: 'vec4f', array: true },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.state` },
+});
+
+/** O chão das águas rasas (`ShallowWater.ground`), leitura. */
+export const shallowWaterGroundResource = wgslResource({
+    name: 'shallow_water_ground',
+    binding: { storage: 'read' },
+    type: { wgsl: 'vec4f', array: true },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.ground` },
+});
+
+/** A leitura das águas rasas num ponto do plano: `shallow_water_at(xz)` (a superfície, a profundidade, a velocidade). */
+export const shallowWaterSample = wgslModule({
+    name: 'shallow_water_sample',
+    source: shallowWaterSampleSource,
+    requires: [shallowWaterParamsResource, shallowWaterStateResource, shallowWaterGroundResource],
+    structs: [ShallowWater.schema],
 });

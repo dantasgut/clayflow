@@ -27,3 +27,15 @@ export {
     type FreshWaterOptions,
     type FreshWaterSurfaceOptions,
 } from './fresh';
+export { ShallowWater, type ShallowWaterData, type ShallowWaterOptions } from './ShallowWater';
+export { ShallowWaterFlow, type ShallowWaterSlots } from './ShallowWaterFlow';
+export {
+    NO_LEVEL,
+    shallowWater,
+    shallowWaterGraph,
+    shallowWaterInput,
+    shallowWaterNodes,
+    shallowWaterSurface,
+    type ShallowWaterNodes,
+    type ShallowWaterRules,
+} from './shallow';

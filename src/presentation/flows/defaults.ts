@@ -56,6 +56,8 @@ import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
 import { Transform } from '../../elements/scene/Transform';
 import { InstanceRange } from '../../elements/geometry/InstanceRange';
 import { OceanFlow } from '../../elements/water/OceanFlow';
+import { ShallowWater } from '../../elements/water/ShallowWater';
+import { ShallowWaterFlow } from '../../elements/water/ShallowWaterFlow';
 import { WaterNetwork } from '../../elements/water/WaterNetwork';
 import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
@@ -622,6 +624,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
                 'field',
                 writesAfter === undefined ? { access: 'write' } : { after: ['GraphFlow'] },
             ),
+            // As águas rasas (spec 050): o grafo da entidade grava o chão; o estágio delas avança a água; a malha da
+            // superfície (um grafo que consulta a água) roda no estágio de consulta, depois.
+            ...(writesAfter === undefined
+                ? [use.descriptor(ShallowWater.schema, 'ground', { access: 'write' })]
+                : [use.descriptor(ShallowWater.schema, 'state', { after: ['ShallowWaterFlow'] })]),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined
                 ? []
@@ -658,6 +665,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // O mar por espectro (spec 050): as ondas de cada `Ocean` da cena, a cada quadro.
     const oceanRegistration = flows.register((ctx) => new OceanFlow(ctx), {
         type: 'ocean',
+        phase: 'transform',
+    });
+    // As águas rasas (spec 050): avançam depois de o grafo da entidade gravar o chão.
+    const shallowWaterRegistration = flows.register((ctx) => new ShallowWaterFlow(ctx), {
+        type: 'shallowWater',
         phase: 'transform',
     });
     // Céu físico (spec 033): as tabelas da atmosfera e a vista do céu.
@@ -937,6 +949,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             graphQueryRegistration,
             transformRoundRegistration,
             oceanRegistration,
+            shallowWaterRegistration,
             skyRegistration,
             cloudNoiseRegistration,
             fluidFieldRegistration,
