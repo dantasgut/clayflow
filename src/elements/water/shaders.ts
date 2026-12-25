@@ -7,6 +7,7 @@ import { timeResource } from '../scene/resources';
 import { Ocean } from './Ocean';
 import { ShallowWater } from './ShallowWater';
 import { WaterBodies } from './WaterBodies';
+import { WATER_QUERY_POINTS, WaterQuery } from './WaterQuery';
 import { WaterNetwork } from './WaterNetwork';
 import oceanSource from '../gpu/wgsl/water/ocean.wgsl?raw';
 import oceanSampleSource from '../gpu/wgsl/water/ocean_sample.wgsl?raw';
@@ -262,4 +263,53 @@ const waterBodyKernelOf = (
 export const waterBodyKernels = Object.freeze({
     ocean: waterBodyKernelOf('water_body_ocean', waterBodyOcean),
     shallow: waterBodyKernelOf('water_body_shallow', waterBodyShallow),
+});
+
+/** Os recursos privados do `WaterQueryFlow`: os pontos da consulta e os resultados. */
+export const waterQueryResources = Object.freeze({
+    params: wgslResource({
+        name: 'water_query',
+        binding: { uniform: true },
+        type: { schema: WaterQuery.schema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    results: wgslResource({
+        name: 'water_query_results',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+const waterQuerySource = /* wgsl */ `
+// A consulta da água (spec 050, US7): para cada ponto, (a altura da superfície, a profundidade do ponto abaixo dela —
+// negativa acima da água; −3e38 onde não há água —, a velocidade da correnteza em x, em z).
+@compute @workgroup_size(${WATER_QUERY_POINTS})
+fn water_query_main(@builtin(global_invocation_id) gid: vec3u) {
+    let i = gid.x;
+    if (i >= water_query.count) { return; }
+    let points = array<vec4f, ${WATER_QUERY_POINTS}>(${Array.from({ length: WATER_QUERY_POINTS }, (_, k) => `water_query.p${k}`).join(', ')});
+    let world = points[i].xyz;
+    let water = water_body_surface(world);
+    water_query_results[i] = vec4f(water.x, select(-3.0e38, water.x - world.y, water.w > 0.0), water.y, water.z);
+}
+`;
+
+const waterQueryKernelOf = (
+    name: string,
+    surface: ReturnType<typeof wgslModule>,
+): ReturnType<typeof wgslModule> =>
+    wgslModule({
+        name,
+        source: waterQuerySource,
+        requires: [waterQueryResources.params, waterQueryResources.results, surface],
+        structs: [WaterQuery.schema],
+    });
+
+/** O programa da consulta da água, com o mar e com as águas rasas. */
+export const waterQueryKernels = Object.freeze({
+    ocean: waterQueryKernelOf('water_query_ocean', waterBodyOcean),
+    shallow: waterQueryKernelOf('water_query_shallow', waterBodyShallow),
 });

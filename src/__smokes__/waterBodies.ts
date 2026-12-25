@@ -2,6 +2,7 @@
 //   - empuxo (SC-009): caixas de densidades diferentes soltas numa água parada (águas rasas, 2 m de fundo) assentam com
 //     a fração submersa da razão das densidades (a menos de 2 %); uma caixa mais densa que a água afunda.
 //   - ondas: uma balsa sobre o mar por espectro sobe e desce com as ondas e não afunda.
+//   - consulta: a altura da superfície, a profundidade e a correnteza em pontos dados.
 //   - correnteza (SC-009): uma caixa solta num canal com água corrente chega à velocidade da correnteza (a menos de 5 %).
 import {
     Application,
@@ -14,6 +15,7 @@ import {
     shallowWater,
     Transform,
     WaterBodies,
+    WaterQuery,
     type ShallowWater,
     type ShallowWaterRules,
 } from 'clayflow/web';
@@ -305,7 +307,53 @@ async function caseWaves(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * A consulta da água (US7-5): numa água parada de 2 m de fundo com uma ilha, a altura da superfície, a profundidade do
+ * ponto e a velocidade em pontos dados — sobre a água, dentro dela, sobre a ilha e fora do domínio.
+ */
+async function caseQuery(): Promise<void> {
+    log('caso consulta');
+    const query = new WaterQuery({
+        water: 'shallow',
+        points: [
+            [2, 1.5, 0],
+            [-2, 2.75, 1],
+            [40, 0, 0],
+        ],
+    });
+    const app = await scene((a) => {
+        a.world.insert(
+            shallowWater(
+                { resolution: [48, 24], cell: 0.25, manning: 0 },
+                { bed: flat('bed', 0), depth: flat('depth', 2) },
+            ),
+        );
+        a.world.insert(query);
+    });
+    await run(app, 30);
+    const raw = await readBuffer(app, app.resources.bufferOf(query, 'results')!, 'water_query');
+    const r = new Float32Array(raw.buffer, raw.byteOffset, 12);
+    log(
+        `  dentro da água (y = 1,5): superfície ${r[0]!.toFixed(3)} m, ${r[1]!.toFixed(3)} m abaixo dela, correnteza (${r[2]!.toFixed(3)}, ${r[3]!.toFixed(3)}); acima (y = 2,75): ${r[5]!.toFixed(3)} m; fora do domínio: ${r[9]! < -1e30 ? 'sem água' : r[9]!.toFixed(3)}`,
+    );
+    check(
+        Math.abs(r[0]! - 2) < 1e-4 && Math.abs(r[1]! - 0.5) < 1e-4,
+        'consulta: a altura da superfície e a profundidade do ponto',
+    );
+    check(
+        Math.abs(r[2]!) < 1e-6 && Math.abs(r[3]!) < 1e-6,
+        'consulta: a água parada não tem correnteza',
+    );
+    check(
+        Math.abs(r[5]! + 0.75) < 1e-4,
+        'consulta: o ponto acima da água tem profundidade negativa',
+    );
+    check(r[9]! < -1e30, 'consulta: fora do domínio não há água');
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    consulta: caseQuery,
     ondas: caseWaves,
     empuxo: caseBuoyancy,
     correnteza: caseCurrent,

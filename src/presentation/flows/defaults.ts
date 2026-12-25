@@ -59,6 +59,7 @@ import { OceanFlow } from '../../elements/water/OceanFlow';
 import { ShallowWater } from '../../elements/water/ShallowWater';
 import { ShallowWaterFlow } from '../../elements/water/ShallowWaterFlow';
 import { WaterBodyFlow } from '../../elements/water/WaterBodyFlow';
+import { WaterQueryFlow } from '../../elements/water/WaterQueryFlow';
 import { WaterNetwork } from '../../elements/water/WaterNetwork';
 import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
@@ -673,6 +674,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'shallowWater',
         phase: 'transform',
     });
+    // A consulta da água num ponto (spec 050): a altura, a profundidade e a velocidade, com a água do quadro.
+    const waterQueryRegistration = flows.register((ctx) => new WaterQueryFlow(ctx), {
+        type: 'waterQuery',
+        phase: 'transform',
+    });
     // Céu físico (spec 033): as tabelas da atmosfera e a vista do céu.
     const skyRegistration = flows.register((ctx) => new SkyFlow(ctx), {
         type: 'sky',
@@ -956,6 +962,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             transformRoundRegistration,
             oceanRegistration,
             shallowWaterRegistration,
+            waterQueryRegistration,
             skyRegistration,
             cloudNoiseRegistration,
             fluidFieldRegistration,

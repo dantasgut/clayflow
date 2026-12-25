@@ -41,3 +41,10 @@ export {
 } from './shallow';
 export { WaterBodies, type WaterBodiesData, type WaterBodiesOptions } from './WaterBodies';
 export { WaterBodyFlow, type WaterBodySlots } from './WaterBodyFlow';
+export {
+    WATER_QUERY_POINTS,
+    WaterQuery,
+    type WaterQueryData,
+    type WaterQueryOptions,
+} from './WaterQuery';
+export { WaterQueryFlow, type WaterQuerySlots } from './WaterQueryFlow';
