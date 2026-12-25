@@ -154,7 +154,7 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [ ] T079 [US4] O contato longe das vistas: a onda e a espuma na água ampla, sem região (FR-033)
 - [x] T080 [US4] O smoke `src/__smokes__/waterCoupling.ts`: casos `parado` (SC-011), `pedra` (SC-012), `massa` (SC-010), `custo` (SC-014)
       Os quatro passam: sem toque, nenhuma partícula e o solver parado; a região um quadro depois do toque e a onda a 3,09 m/s (√(g h) = 3,13); a água total a 0,005 % no ciclo e o degrau de 0,01 cm na borda; a região viva custa 1,95 ms de GPU, as mesmas partículas no tanque 4,10 ms.
-- [ ] T081 Ponto de controle da fase G
+- [x] T081 Ponto de controle da fase G
 
 ## Fase H — As cachoeiras (US6)
 
@@ -164,7 +164,7 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [ ] T084 [US6] Longe da vista: a lâmina da queda na malha da água com a cobertura de espuma pela vazão e pela altura
 - [x] T085 [US6] O caso `queda` do smoke `waterCoupling`
       Ficou no smoke `shallowWater` (caso `queda`, o canal do caso `rio` com 5 m de queda): a vazão acima, na queda e abaixo a 0,19 %; a água sai pela borda a 1,91 m/s (a crítica: 1,91).
-- [ ] T086 Ponto de controle da fase H
+- [x] T086 Ponto de controle da fase H
 
 ## Fase I — Corpos na água e a consulta (US7)
 

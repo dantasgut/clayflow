@@ -62,12 +62,11 @@ export class WaterCouplingFlow extends Flow<WaterCouplingSlots, 'idle'> {
         use.descriptor(ParticleRegion.schema, 'walls', { access: 'write' }),
         // A vista (até onde um toque aciona a região): a câmera do quadro anterior.
         use.pool(Camera.matricesSchema.name, { previous: true }),
-        // As partículas nascem e são retiradas antes do solver delas.
-        use.pool(PBFSchema.name, { access: 'readWrite', after: ['FluidSourceFlow'] }),
-        use.pool(particleLifeSchema(PBFSchema).name, {
-            access: 'readWrite',
-            after: ['FluidSourceFlow'],
-        }),
+        // As partículas nascem e são retiradas antes do grupo de subpassos dos solvers de partículas inteiro (a
+        // torneira é o primeiro dele): um estágio de fora entre os membros desfaz a intercalação dos subpassos (com
+        // este entre a torneira e o PBF, o fluido atravessava o pano no smoke `coupling`).
+        use.pool(PBFSchema.name, { access: 'readWrite' }),
+        use.pool(particleLifeSchema(PBFSchema).name, { access: 'readWrite' }),
     ];
     readonly slots: WaterCouplingSlots = {
         coupling: slot.singleton(WaterCoupling.schema, { optional: true }),

@@ -304,3 +304,16 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
 - Regressões: `shallowWater` rio, barragem, repouso; `terrain` rede.
 - **Falta da fase H**: de perto, a água da queda em partículas com a névoa (T083 — pede o pedido de região pela
   quebra, T073); de longe, a espuma na lâmina (T084 — pede a espuma, T077).
+
+## 2026-12-26 (noite) — Regressões e portões antes do pedido de integração
+
+- **Uma regressão minha, achada pela bateria**: o estágio do acoplamento escrevia as partículas do PBF entre a torneira e
+  o solver — dentro do grupo de subpassos das partículas. Um estágio de fora entre os membros desfaz a intercalação dos
+  subpassos: no smoke `coupling` o fluido atravessava o pano (216 partículas) e o cubo mole boiava a 51 % em vez de
+  36 %. O acoplamento agora vem antes do grupo inteiro (a torneira depois dele). O caso `torneira` também acusava um
+  ciclo na ordem do quadro pelo mesmo motivo.
+- **Passam** (um smoke por vez): `waterCoupling`, `waterBodies`, `shallowWater` (barragem, repouso, rio, queda, custo),
+  `terrain` (rede), `geometryGraph`, `particleEffects`, `coupling`, `fluidSurface`, `particles`, `softSurface`,
+  `rigidContacts`.
+- **Portões**: lint (0 erros), formatação, ciclos, código morto, tipos, 3 194 testes com cobertura (89,37 % das linhas),
+  documentação, construção da biblioteca.

@@ -120,8 +120,12 @@ export class FluidSourceFlow extends Flow<FluidSourceSlots, 'idle'> implements S
     ];
     override readonly uses: readonly FrameAccess[] = [
         ...[SPHSchema, PBFSchema, MPMFluidSchema].flatMap((schema) => [
-            use.pool(schema.name, { access: 'readWrite' }),
-            use.pool(particleLifeSchema(schema).name, { access: 'readWrite' }),
+            // Depois da água de partículas acionada (spec 050), que escreve as partículas antes do grupo.
+            use.pool(schema.name, { access: 'readWrite', after: ['WaterCouplingFlow'] }),
+            use.pool(particleLifeSchema(schema).name, {
+                access: 'readWrite',
+                after: ['WaterCouplingFlow'],
+            }),
         ]),
         use.pool(LCPSchema.name, { access: 'read', after: ['LCPFlow'] }),
         ...COLLIDER_POOL_KEYS.map((key) => use.pool(key, { access: 'read' })),
