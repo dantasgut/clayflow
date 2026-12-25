@@ -172,8 +172,8 @@ export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
                 ['surface.value', 'medium.c'],
                 // As ondas no ponto do plano de antes do deslocamento (a coordenada de textura da malha do mar).
                 ['s.uv', 'waves.at'],
-                // A largura da amostra no plano da água (o eixo maior: de raspão o pixel é comprido na direção da vista):
-                // as ondas menores que ela saem da normal e entram na rugosidade.
+                // A largura da amostra no plano da água (a raiz da área do pixel ali): as ondas menores que ela saem da
+                // normal e entram na rugosidade.
                 ['s.duvdx', 'width.dx'],
                 ['s.duvdy', 'width.dy'],
                 ['width.value', 'waves.footprint'],

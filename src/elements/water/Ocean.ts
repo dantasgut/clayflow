@@ -61,7 +61,8 @@ const OceanWaveSchema = new StructSchema('OceanWave', { value: FieldType.vec4f }
  * velocidade, a direção, a pista — e pela profundidade. O `OceanFlow` calcula as ondas na GPU a cada quadro (a soma de
  * todas as ondas do espectro de vento, por transformada de Fourier, em cascatas) e as deixa no descritor `waves`: por
  * cascata, N × N amostras de dois `vec4f` — (deslocamento x, altura, deslocamento z, ∂Dx/∂z) e (inclinação x,
- * inclinação z, ∂Dx/∂x, ∂Dz/∂z). Quem desenha, colide ou consulta a água lê dali (`oceanSample`). O mar é função do
+ * inclinação z, ∂Dx/∂x, ∂Dz/∂z) — e, depois das cascatas, a pirâmide de médias de cada uma (o nível l com as ondas
+ * maiores que 2^l amostras). Quem desenha, colide ou consulta a água lê dali (`oceanSample`). O mar é função do
  * tempo e dos parâmetros: os mesmos valores dão a mesma superfície. Um por cena.
  */
 export class Ocean extends Entity<OceanData> implements Resource {
@@ -144,7 +145,11 @@ export class Ocean extends Entity<OceanData> implements Resource {
                 role: 'storage-rw',
                 schema: Ocean.waveSchema,
                 upload: 'never',
-                count: 2 * OCEAN_MAX_CASCADES * OCEAN_SIZE * OCEAN_SIZE,
+                // As cascatas e, depois delas, a pirâmide de médias de cada uma ((N² − 1) / 3 amostras).
+                count:
+                    2
+                    * OCEAN_MAX_CASCADES
+                    * (OCEAN_SIZE * OCEAN_SIZE + (OCEAN_SIZE * OCEAN_SIZE - 1) / 3),
             },
         ];
     }

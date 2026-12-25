@@ -30,10 +30,11 @@ fn node_water_roughness(footprint: f32) -> f32 {
     return sqrt(sqrt(ocean_unresolved_slopes(footprint)));
 }
 
-// A largura no plano da água (m) da amostra cujas derivadas da posição no plano são \`dx\` e \`dy\`: o eixo maior — de
-// raspão a amostra é comprida na direção da vista, e as ondas menores que ela não se distinguem.
+// A largura no plano da água (m) da amostra cujas derivadas da posição no plano são \`dx\` e \`dy\`: a raiz da área
+// dela (a média geométrica dos dois eixos). De raspão a amostra é comprida na direção da vista: pelo eixo maior as
+// ondas que ainda se distinguem de lado sumiriam; pelo menor, as que não se distinguem ao longo dela virariam grão.
 fn node_water_footprint(dx: vec2f, dy: vec2f) -> f32 {
-    return max(length(dx), length(dy));
+    return sqrt(abs(dx.x * dy.y - dx.y * dy.x));
 }
 
 // O Jacobiano do deslocamento horizontal: abaixo de zero a onda dobrou sobre si (a quebra).
@@ -56,7 +57,7 @@ const FOOTPRINT = { footprint: '0.0' } as const;
  * - `oceanJacobian(at)`: abaixo de zero, a onda dobrou sobre si.
  * - `oceanRoughness()`: a rugosidade das ondas que a amostra não representa (o que não vai na normal vai no lobo).
  * - `planeFootprint(dx, dy)`: a largura da amostra no plano da água, das derivadas da posição no plano (`s.duvdx`,
- *   `s.duvdy` na malha do mar): o eixo maior.
+ *   `s.duvdy` na malha do mar): a raiz da área dela.
  *
  * Num grafo de geometria, o grafo que usa `oceanDisplacement` ou `oceanHeight` é refeito a cada quadro.
  */

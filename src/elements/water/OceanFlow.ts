@@ -44,7 +44,7 @@ interface Sea {
     readonly fields: StorageBufferSpec;
     readonly fft: Fft;
     /** Os programas (espectro, evolução, montagem), ligados às ondas do mar; `undefined` até elas serem alocadas. */
-    kernels: readonly [string, string, string] | undefined;
+    kernels: readonly [string, string, string, string] | undefined;
     /** As ondas ligadas aos programas. */
     waves: StorageBufferSpec | undefined;
     /** Os parâmetros mudaram: as amplitudes iniciais são refeitas. */
@@ -62,7 +62,7 @@ function workBuffer(work: WorkContext, id: string): StorageBufferSpec {
 function seaReady(
     work: WorkContext,
     sea: Sea,
-): sea is Sea & { kernels: readonly [string, string, string] } {
+): sea is Sea & { kernels: readonly [string, string, string, string] } {
     return (
         sea.kernels !== undefined
         && sea.kernels.every((k) => work.work.pipelines.compute(k) !== undefined)
@@ -70,22 +70,24 @@ function seaReady(
     );
 }
 
-/** Grava o mar: as amplitudes iniciais (se os parâmetros mudaram), a evolução, a transformada e a montagem. */
+/** Grava o mar: as amplitudes iniciais (se os parâmetros mudaram), a evolução, a transformada, a montagem e a pirâmide. */
 function recordSea(frame: Frame, work: WorkContext, sea: Sea): void {
     if (!seaReady(work, sea)) return;
     const count = sea.ocean.cascades * PER;
-    const run = (kernel: string): void => {
+    const run = (kernel: string, invocations = count): void => {
         frame.compute('OceanFlow', (pass) => {
             work.work.pipelines.use(pass.bind, kernel);
-            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+            pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
         });
     };
-    const [spectrum, evolve, assemble] = sea.kernels;
+    const [spectrum, evolve, assemble, pyramid] = sea.kernels;
     if (sea.stale) run(spectrum);
     sea.stale = false;
     run(evolve);
     sea.fft.record(frame, 'OceanFlow');
     run(assemble);
+    // A pirâmide de médias de cada cascata: (N² − 1) / 3 amostras por cascata.
+    run(pyramid, (sea.ocean.cascades * (PER - 1)) / 3);
 }
 
 /** Grava as ondas de todos os mares prontos. */
@@ -243,6 +245,7 @@ export class OceanFlow extends Flow<OceanSlots, 'idle'> {
             kernel('ocean_spectrum_main'),
             kernel('ocean_evolve_main'),
             kernel('ocean_assemble_main'),
+            kernel('ocean_mip_main'),
         ];
         sea.waves = waves;
         sea.stale = true;

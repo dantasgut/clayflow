@@ -12,6 +12,7 @@
 //   - `ocean_assemble_main` (depois da transformada): as ondas de cada cascata — o deslocamento (o horizontal já com o
 //     fator `choppiness`), a altura, as inclinações e as derivadas do deslocamento horizontal (delas sai o Jacobiano:
 //     abaixo de zero a onda dobrou sobre si, a quebra).
+//   - `ocean_mip_main` (depois da montagem): a pirâmide de médias de cada cascata.
 // A frequência de cada onda é arredondada a um múltiplo de 2π / `repeat`: o mar se repete a cada `repeat` segundos e a
 // fase é exata em f32 a qualquer hora.
 // Requer: ocean_spectrum, ocean, time, ocean_initial, fft_data (os campos), ocean_waves, WORKGROUP_SIZE.
@@ -129,4 +130,42 @@ fn ocean_assemble_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
     let chop = ocean.choppiness;
     ocean_waves[2u * i] = vec4f(chop * shift.x, rise.x, chop * shift.y, chop * rise.y);
     ocean_waves[2u * i + 1u] = vec4f(slope.x, slope.y, chop * stretch.x, chop * stretch.y);
+}
+
+// A pirâmide de cada cascata (depois da montagem): o nível l ≥ 1 tem (N / 2^l)² amostras, cada uma a média do bloco de
+// 2^l × 2^l amostras da cascata — as ondas menores que o bloco saem, as maiores ficam. Quem lê a água num ponto escolhe
+// o nível pelo tamanho da amostra dele (o pixel, a célula da malha). Os níveis ficam depois das cascatas: por cascata,
+// (N² − 1) / 3 amostras, do nível 1 ao último (uma amostra).
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn ocean_mip_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+    let per = ocean.size * ocean.size;
+    let tail = (per - 1u) / 3u;
+    if (i >= ocean.cascades * tail) { return; }
+    let c = i / tail;
+    var rest = i % tail;
+    var level = 1u;
+    var side = ocean.size >> 1u;
+    // O nível da amostra: os níveis em fila, do 1 em diante (o laço acaba no último nível, de uma amostra).
+    for (var k = 0u; k < 16u; k++) {
+        if (rest < side * side) { break; }
+        rest -= side * side;
+        level += 1u;
+        side = side >> 1u;
+    }
+    let block = 1u << level;
+    let corner = vec2u(rest % side, rest / side) * block;
+    var first = vec4f(0.0);
+    var second = vec4f(0.0);
+    for (var y = 0u; y < block; y++) {
+        for (var x = 0u; x < block; x++) {
+            let n = 2u * (c * per + (corner.y + y) * ocean.size + corner.x + x);
+            first += ocean_waves[n];
+            second += ocean_waves[n + 1u];
+        }
+    }
+    let out = 2u * (4u * per + i);
+    let scale = 1.0 / f32(block * block);
+    ocean_waves[out] = first * scale;
+    ocean_waves[out + 1u] = second * scale;
 }

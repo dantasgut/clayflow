@@ -294,7 +294,10 @@ async function seaScene(
         rotation: Transform.lookRotation([...eye], [...look], [0, 1, 0]),
     });
     app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.1, far: 60_000 }).add(eyeOf));
-    app.world.insert(new DirectionalLight({ direction: [-0.5, -0.45, -0.3, 0], intensity: 3 }));
+    const light = new DirectionalLight({ direction: [-0.5, -0.45, -0.3, 0], intensity: 3 });
+    app.world.insert(light);
+    // O céu: o que a água reflete.
+    app.world.insert(new Sky({ sun: light }));
     app.world.insert(new RayScene());
     const sea = ocean(
         new URLSearchParams(location.search).get('v')?.includes('flat') === true
@@ -335,34 +338,100 @@ async function seaScene(
     return { app, sea, geometry, eye: eyeOf };
 }
 
-/** O peso da cascata de lado `length` numa amostra de largura `footprint` (como `ocean_cascade_weight`). */
-function cascadeWeight(length: number, footprint: number): number {
-    const shortest = length / 64;
-    const t = Math.min(1, Math.max(0, (footprint - 0.5 * shortest) / (1.5 * shortest)));
-    return 1 - t * t * (3 - 2 * t);
+/** O deslocamento do vértice (vx, vz) da rede de triângulos da mistura (como `ocean_blend_hash`). */
+function blendHash(vx: number, vz: number, c: number, seed: number): number {
+    let x =
+        (Math.imul(vx >>> 0, 0x9e3779b1)
+            + Math.imul(vz >>> 0, 0x85ebca6b)
+            + Math.imul(c, 0xc2b2ae35)
+            + seed)
+        >>> 0;
+    x ^= x >>> 16;
+    x = Math.imul(x, 0x7feb352d) >>> 0;
+    x ^= x >>> 15;
+    x = Math.imul(x, 0x846ca68b) >>> 0;
+    x ^= x >>> 16;
+    return x >>> 0;
 }
 
-/** A altura das ondas lidas de volta no ponto (x, z), para uma amostra de largura `footprint` (como `ocean_sample`). */
+/** As alturas do nível `level` da pirâmide da cascata `c` (a média dos blocos de 2^level amostras; como `ocean_mip_main`). */
+function pyramidLevel(waves: Float32Array, c: number, level: number): Float64Array {
+    const side = N >> level;
+    const block = 1 << level;
+    const out = new Float64Array(side * side);
+    for (let y = 0; y < side; y++)
+        for (let x = 0; x < side; x++) {
+            let sum = 0;
+            for (let j = 0; j < block; j++)
+                for (let i = 0; i < block; i++)
+                    sum += heightAt(waves, c, (y * block + j) * N + x * block + i);
+            out[y * side + x] = sum / (block * block);
+        }
+    return out;
+}
+
+/**
+ * A altura das ondas lidas de volta no ponto (x, z), para uma amostra de largura `footprint` (como `ocean_sample`): a
+ * soma das cascatas, cada uma no nível da pirâmide que a amostra representa e com a mistura das três grades
+ * deslocadas do triângulo do ponto.
+ */
 function waveHeight(
     waves: Float32Array,
     lengths: readonly number[],
     x: number,
     z: number,
     footprint: number,
+    seed: number,
+    levels: Map<string, Float64Array>,
 ): number {
     let h = 0;
     lengths.forEach((length, c) => {
-        const weight = cascadeWeight(length, footprint);
-        if (weight <= 0) return;
-        const [gx, gz] = [(x / length) * N, (z / length) * N];
-        const [bx, bz] = [Math.floor(gx), Math.floor(gz)];
-        const [fx, fz] = [gx - bx, gz - bz];
-        const at = (ix: number, iz: number): number =>
-            heightAt(waves, c, (((iz % N) + N) % N) * N + (((ix % N) + N) % N));
-        h +=
-            weight
-            * ((at(bx, bz) * (1 - fx) + at(bx + 1, bz) * fx) * (1 - fz)
-                + (at(bx, bz + 1) * (1 - fx) + at(bx + 1, bz + 1) * fx) * fz);
+        const lod = Math.max(Math.log2(Math.max(footprint, 1e-9) / (length / N)) + 0.5, 0);
+        if (lod >= Math.log2(N)) return;
+        const levelOf = (level: number): Float64Array => {
+            const key = `${c}:${level}`;
+            let known = levels.get(key);
+            if (known === undefined) levels.set(key, (known = pyramidLevel(waves, c, level)));
+            return known;
+        };
+        const tileLevel = (px: number, pz: number, level: number): number => {
+            const [block, side, data] = [1 << level, N >> level, levelOf(level)];
+            const [gx, gz] = [
+                ((px / length) * N - 0.5 * (block - 1)) / block,
+                ((pz / length) * N - 0.5 * (block - 1)) / block,
+            ];
+            const [bx, bz] = [Math.floor(gx), Math.floor(gz)];
+            const [fx, fz] = [gx - bx, gz - bz];
+            const at = (ix: number, iz: number): number =>
+                data[(((iz % side) + side) % side) * side + (((ix % side) + side) % side)]!;
+            return (
+                (at(bx, bz) * (1 - fx) + at(bx + 1, bz) * fx) * (1 - fz)
+                + (at(bx, bz + 1) * (1 - fx) + at(bx + 1, bz + 1) * fx) * fz
+            );
+        };
+        const tile = (px: number, pz: number): number => {
+            const level = Math.floor(lod);
+            const near = tileLevel(px, pz, level);
+            const between = lod - level;
+            return between <= 0 ? near : near + (tileLevel(px, pz, level + 1) - near) * between;
+        };
+        const [sx, sz] = [x / (0.4 * length), z / (0.4 * length)];
+        const skew = (sx + sz) * 0.3660254037844386;
+        const [cx, cz] = [Math.floor(sx + skew), Math.floor(sz + skew)];
+        const [fx, fz] = [sx + skew - cx, sz + skew - cz];
+        const second = fx > fz ? [1, 0] : [0, 1];
+        const w = [1 - Math.max(fx, fz), Math.abs(fx - fz), Math.min(fx, fz)];
+        const scale = 1 / Math.hypot(w[0]!, w[1]!, w[2]!);
+        const corners = [
+            [cx, cz],
+            [cx + second[0]!, cz + second[1]!],
+            [cx + 1, cz + 1],
+        ];
+        corners.forEach(([vx, vz], k) => {
+            const hash = blendHash(vx!, vz!, c, seed);
+            const unit = length / 65536;
+            h += w[k]! * scale * tile(x + (hash & 0xffff) * unit, z + (hash >>> 16) * unit);
+        });
     });
     return h;
 }
@@ -386,12 +455,13 @@ async function caseSurface(): Promise<void> {
     );
     // O miolo do nível 0 (fora da transição): a altura do vértice é o nível mais a onda no ponto do plano dele (o uv).
     const n = shape.cells;
+    const pyramid = new Map<string, Float64Array>();
     let [worst, tallest, widest] = [0, 0, 0];
     for (let gz = n / 4; gz <= (3 * n) / 4; gz += 3)
         for (let gx = n / 4; gx <= (3 * n) / 4; gx += 3) {
             const k = (gz * (n + 1) + gx) * 8;
             const [x, y, z, u, w] = [v[k]!, v[k + 1]!, v[k + 2]!, v[k + 6]!, v[k + 7]!];
-            const want = 2 + waveHeight(waves, lengths, u, w, shape.cell);
+            const want = 2 + waveHeight(waves, lengths, u, w, shape.cell, 2, pyramid);
             worst = Math.max(worst, Math.abs(y - want));
             tallest = Math.max(tallest, Math.abs(y - 2));
             widest = Math.max(widest, Math.hypot(x - u, z - w));
@@ -577,49 +647,57 @@ async function caseCost(): Promise<void> {
 async function caseRepetition(): Promise<void> {
     log('caso repeticao');
     const options: OceanSurfaceOptions = { wind: 10, fetch: 200_000, seed: 4 };
-    // De 2 km de altura, olhando para baixo: ~2,3 km de mar na largura da imagem.
-    const s = await seaScene(options, [0, 2000, 0], [0.01, 0, 0], [512, 512]);
+    // De 2 km de altura: a malha do mar sob a vista tem células de 8 m (o detalhe acompanha a altura) e 1 km de lado.
+    // O que se confere é a superfície que ela desenha: a altura das ondas ao longo de cada linha da malha, comparada com
+    // ela mesma deslocada — numa superfície que se repete (a cascata de 419 m das ondas médias, sem a mistura) a
+    // comparação dá perto de 1 no deslocamento do lado da cascata.
+    const s = await seaScene(options, [0, 2000, 0], [3500, 0, 2000], [512, 512]);
     s.app.step(1 / 60);
-    const image = capture(s.app.canvas);
     if (new URLSearchParams(location.search).get('shot') === '1')
-        await writeFixture('zz-ocean-repeticao.png', await toPng(image));
-    const [w, h] = [image.width, image.height];
-    const lum = new Float64Array(w * h);
-    let meanLum = 0;
-    for (let i = 0; i < w * h; i++) {
-        lum[i] = luminanceLinear([
-            image.data[i * 4]!,
-            image.data[i * 4 + 1]!,
-            image.data[i * 4 + 2]!,
-        ]);
-        meanLum += lum[i]! / (w * h);
-    }
-    let variance = 0;
-    for (let i = 0; i < w * h; i++) variance += (lum[i]! - meanLum) ** 2 / (w * h);
-    // A autocorrelação nos deslocamentos de 12 % a 60 % da largura, nas duas direções: um padrão repetido daria perto de 1.
-    let peak = 0;
-    let at = 0;
-    for (let shift = Math.floor(0.12 * w); shift <= Math.floor(0.6 * w); shift += 2)
-        for (const [dx, dy] of [
-            [shift, 0],
-            [0, shift],
-        ] as const) {
-            let [sum, count] = [0, 0];
-            for (let y = 0; y + dy < h; y += 2)
-                for (let x = 0; x + dx < w; x += 2) {
-                    sum += (lum[y * w + x]! - meanLum) * (lum[(y + dy) * w + x + dx]! - meanLum);
-                    count++;
-                }
-            const r = sum / count / Math.max(variance, 1e-9);
-            if (r > peak) [peak, at] = [r, shift];
-        }
-    const metres = (2 * 2000 * Math.tan(Math.PI / 6)) / w;
-    log(
-        `  de 2 km de altura (${(metres * w).toFixed(0)} m na largura): desvio padrão da luminância ${Math.sqrt(variance).toFixed(2)}; maior autocorrelação ${peak.toFixed(3)} no deslocamento de ${(at * metres).toFixed(0)} m`,
+        await writeFixture('zz-ocean-repeticao.png', await toPng(capture(s.app.canvas)));
+    const shape = oceanSurfaceShape(options);
+    const n = shape.cells;
+    const series = s.app.resources.channelOf(s.geometry, 'vertices');
+    const v = await readBuffer(
+        s.app,
+        series?.buffer(0) ?? s.app.resources.bufferOf(s.geometry, 'vertices')!,
+        'ocean_vertices',
     );
-    check(variance > 1, 'repeticao: o mar aparece na imagem de cima');
+    // O miolo do nível 0 (fora da faixa de transição da borda, onde os vértices deslizam para os do nível seguinte).
+    const [lo, hi] = [n / 8, (7 * n) / 8];
+    const mid = ((n / 2) * (n + 1) + n / 2) * 8;
+    const cell = Math.hypot(v[mid + 8 + 6]! - v[mid + 6]!, v[mid + 8 + 7]! - v[mid + 7]!);
+    const at2 = (a: number, b: number): number => v[8 * (a * (n + 1) + b) + 1]!;
+    let [mean, variance, total] = [0, 0, 0];
+    for (let a = lo; a <= hi; a++)
+        for (let b = lo; b <= hi; b++) {
+            mean += at2(a, b);
+            total++;
+        }
+    mean /= total;
+    for (let a = lo; a <= hi; a++)
+        for (let b = lo; b <= hi; b++) variance += (at2(a, b) - mean) ** 2 / total;
+    let [peak, at] = [0, 0];
+    const lags: string[] = [];
+    for (let lag = 12; lag <= hi - lo - 16; lag++) {
+        let [sum, count] = [0, 0];
+        for (let a = lo; a <= hi; a++)
+            for (let b = lo; b + lag <= hi; b++) {
+                sum += (at2(a, b) - mean) * (at2(a, b + lag) - mean);
+                count++;
+            }
+        const r = sum / count / Math.max(variance, 1e-12);
+        if (Math.abs(r) > Math.abs(peak)) [peak, at] = [r, lag];
+        if (Math.abs(lag * cell - 419) < 0.6 * cell)
+            lags.push(`${(lag * cell).toFixed(0)} m: ${r.toFixed(3)}`);
+    }
+    log(
+        `  de 2 km de altura: a malha sob a vista com células de ${cell.toFixed(1)} m; desvio padrão da altura ${Math.sqrt(variance).toFixed(2)} m; a maior autocorrelação ao longo das linhas ${peak.toFixed(3)} no deslocamento de ${(at * cell).toFixed(0)} m; no lado da cascata das ondas médias (${lags.join(', ')})`,
+    );
+    check(Math.abs(cell - 8) < 1e-3, 'repeticao: de 2 km de altura a célula da malha é de 8 m');
+    check(Math.sqrt(variance) > 0.2, 'repeticao: a malha tem ondas');
     check(
-        peak < 0.3,
+        Math.abs(peak) < 0.3,
         `repeticao: nenhum padrão repetido (autocorrelação ${peak.toFixed(3)} < 0,3; SC-006)`,
     );
     s.app.dispose();
