@@ -563,6 +563,7 @@ export const waterCouplingKernels = Object.freeze({
         requires: [
             couplingCommon,
             positionBlock,
+            timeResource,
             C.region,
             C.counters,
             C.walls,

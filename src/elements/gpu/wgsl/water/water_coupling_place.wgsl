@@ -1,4 +1,4 @@
-// Requer: BLOCK_SIZE, water_coupling; coupling_region (leitura e escrita), coupling_counters, coupling_walls,
+// Requer: BLOCK_SIZE, time, water_coupling; coupling_region (leitura e escrita), coupling_counters, coupling_walls,
 // shallow_water_state, shallow_water_ground.
 
 // As partículas que enchem a caixa de meio lado `half` células em volta de `centre`, e o chão mais baixo dela.
@@ -36,7 +36,8 @@ fn coupling_region_main() {
         region.age += 1u;
         let touched = asked && all(at >= region.lo) && all(at < region.hi);
         if (asked && !touched) { atomicAdd(&coupling_counters[COUPLING_DENIED], 1u); }
-        region.calm = select(region.calm + 1u, 0u, touched || speed > coupling.calm_speed);
+        // A calma conta em passos da física (o quadro lento dá vários de uma vez).
+        region.calm = select(region.calm + max(time.steps, 1u), 0u, touched || speed > coupling.calm_speed);
         if (region.calm >= coupling.calm_frames) { region.state = COUPLING_DISSOLVING; }
     } else if (asked) {
         // A maior caixa que o orçamento de partículas enche, até o raio pedido; nenhuma cabe: o pedido é negado.

@@ -23,9 +23,13 @@ fn field_bath_mark_main(
         let reach = 4.0 * field_voxel();
         let inner = lo.x > field_bath_walls.low.x + reach && hi.x < field_bath_walls.high.x - reach
             && lo.z > field_bath_walls.low.z + reach && hi.z < field_bath_walls.high.z - reach;
-        if (touches && !inner) {
+        if (touches) {
             let water = field_bath_level(0.5 * (lo.xz + hi.xz) + field_bath.shift.xz) - vec2f(field_bath.shift.y);
-            if (water.x > water.y && hi.y > water.y - reach && lo.y < water.x + reach) {
+            // Na faixa, do chão à superfície; em toda a região, a camada do chão e a de baixo dele (ver o
+            // preenchimento: a água do campo não acaba no chão).
+            let ring = !inner && hi.y > water.y - reach && lo.y < water.x + reach;
+            let bed = hi.y > water.y - size && lo.y < water.y + reach;
+            if (water.x > water.y && (ring || bed)) {
                 brick_insert_once_field(b, field_bath.dims.w);
                 atomicMin(&field_data_atomic[1u], brick_ordered(b.y * BRICK_SIDE - FIELD_APRON));
                 atomicMax(&field_data_atomic[4u], brick_ordered((b.y + 1) * BRICK_SIDE + FIELD_APRON));

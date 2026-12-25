@@ -142,7 +142,7 @@ export class WaterCoupling extends Entity<WaterCouplingData> implements Resource
             reach: positive('reach', options.reach ?? 30),
             calm_speed: positive('calmSpeed', options.calmSpeed ?? 0.12),
             trigger: positive('trigger', options.trigger ?? 1e-4),
-            // O tempo de calma em quadros de 60 Hz.
+            // O tempo de calma em passos da física de 60 Hz.
             calm_frames: Math.max(1, Math.round(positive('calm', options.calm ?? 2) * 60)),
             _pad0: 0,
             _pad1: 0,

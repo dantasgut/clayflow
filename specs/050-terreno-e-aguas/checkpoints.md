@@ -280,3 +280,9 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   e sem colunas. **Ainda errado**: a água da região e da faixa sai mais clara que a do lago (a mesma aparência, por
   dois caminhos: volume do campo e malha); a região não se desfez em 6,5 s no aplicativo; 6 a 8 quadros por segundo.
 - Regressões: `waterCoupling` (4 casos) e `fluidSurface` passam; 3 194 testes de unidade.
+- **Depois, no mesmo dia**: a água da região saía clara porque o campo acabava no chão — a face de baixo dele era uma
+  interface água–ar rente ao chão, e o raio refletia por dentro. O campo agora segue cheio abaixo do chão na região
+  inteira (o raio acha o chão da cena, como na água do lago): a cor das duas águas é a mesma. A calma passou a contar
+  passos da física (no aplicativo, a 8 quadros por segundo, a região demorava 11 s para se desfazer): desfaz-se em 2 s.
+  O tempo por estágio no aplicativo, com a região viva e sem ela: a refração leva 82 ms dos 125 ms do quadro nos dois
+  casos — é o custo da óptica da água ampla (o mesmo da costa, SC-013), não o das partículas (PBF abaixo de 1 ms ali).

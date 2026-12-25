@@ -147,7 +147,8 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [x] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
       Feito: a região nasce, enche, troca pela borda e desfaz, com a água conservada (smoke `waterCoupling`: `parado`, `pedra`, `massa`). Aberto: o momento das partículas retiradas não volta às águas rasas.
 - [ ] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
-- [ ] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
+- [x] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
+      Feito pelo `FieldBath` (a água de fora como densidade numa faixa em volta da região, cheia abaixo do chão) e pelo buraco na malha das águas rasas (`set.cullTriangles`). Visto na cena `pedra-no-lago`: sem parede, sem degrau, a mesma cor.
 - [ ] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material
 - [ ] T078 [US4] As partículas secundárias com a água ampla como segunda fonte (quebra longe de região e dentro dela), em `src/elements/particles/DiffuseFlow.ts`
 - [ ] T079 [US4] O contato longe das vistas: a onda e a espuma na água ampla, sem região (FR-033)

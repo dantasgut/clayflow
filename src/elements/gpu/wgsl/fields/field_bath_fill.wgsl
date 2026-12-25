@@ -13,8 +13,8 @@ fn field_bath_fill_main(
     let voxel = field_voxel();
     let reach = 4.0 * voxel;
     let iso = field_iso();
-    // Os voxels de fora das paredes que ficam dentro da água de fora: o volume que o nível do campo conserva os
-    // conta com o das partículas (`field_clear_main`).
+    // Os voxels que a água de fora enche (os de fora das paredes abaixo da superfície dela, e os de baixo do chão): o
+    // volume que o nível do campo conserva os conta com o das partículas (`field_clear_main`).
     var covered = 0u;
     // 64 fileiras (8 × 8) de 8 voxels.
     for (var row = lid; row < 64u; row += WORKGROUP_SIZE) {
@@ -28,9 +28,17 @@ fn field_bath_fill_main(
             let inside = min(min(p.x - field_bath_walls.low.x, field_bath_walls.high.x - p.x),
                 min(p.z - field_bath_walls.low.z, field_bath_walls.high.z - p.z));
             let weight = clamp(1.0 - inside / reach, 0.0, 1.0);
-            if (weight <= 0.0) { continue; }
             let water = field_bath_level(p.xz + field_bath.shift.xz) - vec2f(field_bath.shift.y);
-            if (water.x <= water.y || p.y < water.y) { continue; }
+            if (water.x <= water.y) { continue; }
+            // Abaixo do chão o campo segue cheio, na região inteira: a água do campo não tem fundo próprio — o raio
+            // que desce por ela acha o chão da cena, como na água de fora. (Com o campo acabando no chão, a face de
+            // baixo dele era uma interface água–ar rente ao chão: refletia por dentro e a água da região saía clara.)
+            if (p.y < water.y + 0.5 * voxel) {
+                atomicMax(&field_density[brick_interior_at(brick, v)], u32(FIELD_DENSITY_ONE));
+                covered += 1u;
+                continue;
+            }
+            if (weight <= 0.0) { continue; }
             let density = weight * clamp(iso + (water.x - p.y) / reach, 0.0, 1.0);
             atomicMax(&field_density[brick_interior_at(brick, v)], u32(density * FIELD_DENSITY_ONE + 0.5));
             if (inside <= 0.0 && water.x - p.y >= 0.0) { covered += 1u; }
