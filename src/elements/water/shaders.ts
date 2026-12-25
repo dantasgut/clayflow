@@ -151,6 +151,14 @@ export const shallowResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
+    /** A esteira dos corpos: a soma por célula (volume submerso, impulso em x e em z, volume deslocado), em ponto fixo. */
+    wake: wgslResource({
+        name: 'shallow_wake',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'atomic<i32>', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
 });
 
 /** Os programas das águas rasas: a semente, o transporte da velocidade, a profundidade e a superfície. */
@@ -163,6 +171,7 @@ export const shallowKernel = wgslModule({
         shallowResources.input,
         shallowResources.output,
         shallowResources.ground,
+        shallowResources.wake,
     ],
     structs: [ShallowWater.schema],
 });
@@ -211,12 +220,12 @@ export const waterBodyParams = wgslResource({
     provider: { slot: 'settings', descriptor: 'params' },
 });
 
-/** A água num ponto do mundo, para os corpos: (a altura da superfície, a velocidade em x, em z, 1 se há água ali). */
-const waterBodyOcean = wgslModule({
-    name: 'water_body_surface_ocean',
+/** A água num ponto do mundo: (a altura da superfície, a velocidade em x, em z, 1 se há água ali). */
+const waterSurfaceOcean = wgslModule({
+    name: 'water_surface_ocean',
     source: /* wgsl */ `
 // O mar: a altura das ondas no ponto do plano (um passo de volta pelo deslocamento horizontal); a correnteza é nula.
-fn water_body_surface(world: vec3f) -> vec4f {
+fn water_surface(world: vec3f) -> vec4f {
     let first = ocean_sample(world.xz, 0.0);
     let s = ocean_sample(world.xz - first.displacement.xz, 0.0);
     return vec4f(ocean.level + s.displacement.y, 0.0, 0.0, 1.0);
@@ -225,11 +234,26 @@ fn water_body_surface(world: vec3f) -> vec4f {
     requires: [oceanSample],
 });
 
-const waterBodyShallow = wgslModule({
-    name: 'water_body_surface_shallow',
+/** A água para a parcela de um corpo, e o que o corpo faz a ela. */
+const waterBodyOcean = wgslModule({
+    name: 'water_body_wake_ocean',
     source: /* wgsl */ `
-// As águas rasas: a superfície e a velocidade da célula; fora do domínio ou no seco, não há água.
-fn water_body_surface(world: vec3f) -> vec4f {
+// O mar por espectro é função do tempo: não muda com o corpo, que não deixa esteira nele.
+fn water_body_level(world: vec3f, edge: vec2f, out: vec2f) -> f32 {
+    return water_surface(world).x;
+}
+
+fn water_body_deposit(world: vec3f, wet: f32, moved: f32, impulse: vec3f) {
+}
+`,
+    requires: [waterSurfaceOcean],
+});
+
+const waterSurfaceShallow = wgslModule({
+    name: 'water_surface_shallow',
+    source: /* wgsl */ `
+// As águas rasas: a superfície e a velocidade no ponto; fora do domínio ou no seco, não há água.
+fn water_surface(world: vec3f) -> vec4f {
     let g = (world.xz - shallow_water.origin) / shallow_water.cell;
     let size = vec2f(f32(shallow_water.width - 1u), f32(shallow_water.height - 1u));
     if (any(g < vec2f(0.0)) || any(g > size)) { return vec4f(0.0); }
@@ -238,6 +262,44 @@ fn water_body_surface(world: vec3f) -> vec4f {
 }
 `,
     requires: [shallowWaterSample],
+});
+
+/** A esteira dos corpos nas águas rasas da cena (`ShallowWater.wake`), para o estágio dos corpos somar. */
+export const shallowWaterWakeResource = wgslResource({
+    name: 'shallow_water_wake',
+    binding: { storage: 'read_write' },
+    type: { wgsl: 'atomic<i32>', array: true },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.wake` },
+});
+
+const waterBodyShallow = wgslModule({
+    name: 'water_body_wake_shallow',
+    source: /* wgsl */ `
+// O nível da água para a parcela de um casco: o da primeira célula além da borda da forma (\`edge\`, na direção
+// \`out\` a partir do centro dela). Debaixo do casco não há superfície livre — a coluna ali leva o volume submerso
+// dele (\`water_body_deposit\`) —, e a pressão é a do nível da água em volta. Sem água ali (a margem), o do ponto.
+fn water_body_level(world: vec3f, edge: vec2f, out: vec2f) -> f32 {
+    let g = round((edge + out * 0.5 * shallow_water.cell - shallow_water.origin) / shallow_water.cell);
+    let beside = shallow_water.origin + g * shallow_water.cell;
+    let around = water_surface(vec3f(beside.x, 0.0, beside.y));
+    if (around.w > 0.0) { return around.x; }
+    return water_surface(world).x;
+}
+
+// A esteira nas águas rasas: o volume submerso \`wet\` (m³) da parcela, o que ela deslocou no quadro por se mover
+// (\`moved\`, m³) e o impulso \`impulse\` (N·s) que deu à água entram na soma da célula dela.
+fn water_body_deposit(world: vec3f, wet: f32, moved: f32, impulse: vec3f) {
+    let c = vec2i(round((world.xz - shallow_water.origin) / shallow_water.cell));
+    if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) { return; }
+    let i = 4u * (u32(c.y) * shallow_water.width + u32(c.x));
+    atomicAdd(&shallow_water_wake[i], i32(round(wet * 65536.0)));
+    atomicAdd(&shallow_water_wake[i + 1u], i32(round(clamp(impulse.x, -1.0e7, 1.0e7) * 64.0)));
+    atomicAdd(&shallow_water_wake[i + 2u], i32(round(clamp(impulse.z, -1.0e7, 1.0e7) * 64.0)));
+    atomicAdd(&shallow_water_wake[i + 3u], i32(round(clamp(moved, -100.0, 100.0) * 16777216.0)));
+}
+`,
+    requires: [waterSurfaceShallow, shallowWaterWakeResource],
 });
 
 const waterBodyKernelOf = (
@@ -292,7 +354,7 @@ fn water_query_main(@builtin(global_invocation_id) gid: vec3u) {
     if (i >= water_query.count) { return; }
     let points = array<vec4f, ${WATER_QUERY_POINTS}>(${Array.from({ length: WATER_QUERY_POINTS }, (_, k) => `water_query.p${k}`).join(', ')});
     let world = points[i].xyz;
-    let water = water_body_surface(world);
+    let water = water_surface(world);
     water_query_results[i] = vec4f(water.x, select(-3.0e38, water.x - world.y, water.w > 0.0), water.y, water.z);
 }
 `;
@@ -310,6 +372,6 @@ const waterQueryKernelOf = (
 
 /** O programa da consulta da água, com o mar e com as águas rasas. */
 export const waterQueryKernels = Object.freeze({
-    ocean: waterQueryKernelOf('water_query_ocean', waterBodyOcean),
-    shallow: waterQueryKernelOf('water_query_shallow', waterBodyShallow),
+    ocean: waterQueryKernelOf('water_query_ocean', waterSurfaceOcean),
+    shallow: waterQueryKernelOf('water_query_shallow', waterSurfaceShallow),
 });

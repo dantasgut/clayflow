@@ -37,6 +37,11 @@ interface Kernels {
     readonly advect: string;
     readonly depth: string;
     readonly surface: string;
+    /** A esteira dos corpos: o impulso nas faces, e a água que sobe com o volume submerso (e a soma zerada). */
+    readonly push: string;
+    readonly lift: string;
+    /** O volume submerso dos corpos que já estavam na água quando ela foi posta: adotado sem levantar a coluna. */
+    readonly adopt: string;
 }
 
 /** O corpo de uma entidade: os estados intermediários, os programas e a semente já aplicada. */
@@ -85,6 +90,11 @@ function recordBody(frame: Frame, work: WorkContext, body: Body): void {
         body.water.stepped = 0;
         run(body.kernels.seed);
     }
+    // A esteira dos corpos do quadro, uma vez, antes dos passos: estado → intermediário → estado.
+    run(body.kernels.push);
+    // No quadro da semente e no seguinte (o primeiro em que os corpos veem a água), o volume submerso é adotado: o
+    // nível que o autor deu é o da água com os corpos dentro, e eles não levantam onda por já estarem ali.
+    run(body.water.stepped <= body.water.stepsPerFrame ? body.kernels.adopt : body.kernels.lift);
     for (let k = 0; k < body.water.stepsPerFrame; k++) {
         run(body.kernels.advect);
         run(body.kernels.depth);
@@ -121,6 +131,11 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         use.descriptor(ShallowWater.schema, 'ground', { previous: true }),
         use.descriptor(ShallowWater.schema, 'params'),
+        // A esteira: o estágio dos corpos soma antes; este aplica e zera.
+        use.descriptor(ShallowWater.schema, 'wake', {
+            access: 'readWrite',
+            after: ['WaterBodyFlow'],
+        }),
     ];
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
@@ -137,7 +152,13 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.resources = ctx.resources;
         this.slots = {
-            waters: slot.entities({ all: [ShallowWater], owns: [[ShallowWater, 'state']] }),
+            waters: slot.entities({
+                all: [ShallowWater],
+                owns: [
+                    [ShallowWater, 'state'],
+                    [ShallowWater, 'wake'],
+                ],
+            }),
             work: slot.work(() => work),
         };
         const changed = {
@@ -191,9 +212,11 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             const state = this.resources.bufferOf(water, 'state');
             const ground = this.resources.bufferOf(water, 'ground');
             const params = this.resources.bufferOf(water, 'params');
+            const wake = this.resources.bufferOf(water, 'wake');
             if (
                 state?.subkind !== 'storage'
                 || ground?.subkind !== 'storage'
+                || wake?.subkind !== 'storage'
                 || params === undefined
             ) {
                 // Os buffers ainda por alocar: tenta de novo no próximo quadro.
@@ -201,7 +224,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                 continue;
             }
             if (body.bound?.[0] === state && body.bound[1] === ground) continue;
-            this.bind(body, params as BindingSource, state, ground);
+            this.bind(body, params as BindingSource, state, ground, wake);
         }
         for (const [id, body] of this.bodies) {
             if (present.has(id)) continue;
@@ -237,6 +260,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         params: BindingSource,
         state: StorageBufferSpec,
         ground: StorageBufferSpec,
+        wake: StorageBufferSpec,
     ): void {
         this.release(body);
         const kernel = (
@@ -253,6 +277,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                     [R.input, from],
                     [R.output, to],
                     [R.ground, ground],
+                    [R.wake, wake],
                 ]),
                 preferAsync: true,
             });
@@ -262,6 +287,9 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             advect: kernel('shallow_advect_main', state, body.moved),
             depth: kernel('shallow_depth_main', body.moved, body.filled),
             surface: kernel('shallow_surface_main', body.filled, state),
+            push: kernel('shallow_wake_main', state, body.moved),
+            lift: kernel('shallow_wake_lift_main', body.moved, state),
+            adopt: kernel('shallow_wake_adopt_main', body.moved, state),
         };
         body.bound = [state, ground];
         // O estado é novo: a semente volta a ser aplicada.

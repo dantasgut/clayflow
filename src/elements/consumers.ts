@@ -64,6 +64,7 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(ShallowWater.schema, 'params', { name: 'ShallowWater.params' }),
     new SingletonResolver(ShallowWater.schema, 'state', { name: 'ShallowWater.state' }),
     new SingletonResolver(ShallowWater.schema, 'ground', { name: 'ShallowWater.ground' }),
+    new SingletonResolver(ShallowWater.schema, 'wake', { name: 'ShallowWater.wake' }),
     // O céu físico (spec 033): parâmetros, tabelas e amostrador.
     ...(
         [

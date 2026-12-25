@@ -189,3 +189,28 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   outros smokes pesados). Não mexi na névoa; a medida já constava como instável nas pendências.
 - **Portões**: lint (0 erros), formatação, ciclos, código morto, tipos, 3 194 testes com cobertura, documentação e a
   construção da biblioteca passam.
+
+## 2026-12-25 — A esteira dos corpos nas águas rasas (fase I fechada)
+
+- **O que entrou**: o corpo que entra, sai ou anda na água rasa mexe nela. O estágio dos corpos soma por célula o volume
+  submerso, o volume deslocado no quadro e o impulso do arrasto (`ShallowWater.wake`, em ponto fixo); o estágio das
+  águas rasas os aplica uma vez por quadro, antes dos passos. Os corpos leem a água do quadro anterior (a física vem
+  antes das águas rasas no quadro).
+- **Medidas** (caso `esteira`, uma balsa de 96 kg solta de 60 cm num lago com praia): a onda a 2 m chega a 36 mm; em
+  repouso a coluna de água do lago tem 96,1 L a mais (o peso da balsa em água) e a balsa fica 49,8 % submersa; o
+  balanço dela cai até o da água do lago (5 mm aos 18 s, 2,8 mm aos 63 s). O custo do passo das águas rasas de 512²
+  foi de 1,04 para 1,24 ms por quadro.
+- **O que deu errado no caminho, e por quê**:
+  - A água deslocada posta na célula em que o casco mede o nível fecha uma volta de ganho 1 (o casco se levanta com a
+    própria água). Posta só na borda do casco, a onda voltava para baixo dele um quarto de período depois e empurrava
+    a balsa a favor do movimento. Ficou: o volume na célula do casco, o nível lido na primeira célula além da borda.
+  - A velocidade que o corpo traz do solver tem a gravidade do passo e ainda não tem o empuxo: o corpo parado parecia
+    descer, o arrasto o segurava 0,4 % acima do equilíbrio e a esteira somava 6 L que ele não deslocou. O arrasto e a
+    esteira usam agora o que o corpo andou no último passo (`step_shift`).
+  - O empuxo do começo do quadro chega um quadro atrasado; o do fim do quadro (com o que a parcela vai afundar) tirou
+    a troca crescente de energia entre o casco e a água.
+  - Tentei a célula coberta como escoamento sob pressão (a fenda de Preissmann). Não fechou: a carga de pressão debaixo
+    do casco não serve de linha da água para contar o volume deslocado, e o lago ganhava água. Desfeito.
+- **O caso `empuxo` mudou de cena**: era um tanque fechado sem atrito, onde a onda que as caixas agora fazem nunca
+  morria. É um lago com praia, e a fração submersa é a média de 4 s (30,1 / 50,2 / 80,2 %).
+- **Corpos que já estão na água quando ela é posta** não levantam onda: o volume deles é adotado no primeiro quadro.

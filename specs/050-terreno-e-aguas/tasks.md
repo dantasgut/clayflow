@@ -163,12 +163,13 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 - [x] T087 [US7] O `WaterBodyFlow`: empuxo, arrasto e sustentação por amostragem do casco contra a água ampla, somados em `RigidReaction`; corpos moles pelos pontos deles, em `src/elements/water/WaterBodyFlow.ts`
       Feito para os corpos rígidos (`WaterBodies`, `WaterBodyFlow`, `water_body.wgsl`): o empuxo e o arrasto por amostragem das formas dos colliders, com o mar ou com as águas rasas. A sustentação e os corpos moles não entraram
-- [ ] T088 [US7] A esteira: o volume varrido depositado na grade de águas rasas e a velocidade puxada para a do corpo
+- [x] T088 [US7] A esteira: o volume varrido depositado na grade de águas rasas e a velocidade puxada para a do corpo
+      O estágio dos corpos soma por célula (`ShallowWater.wake`) o volume submerso, o volume deslocado no quadro e o impulso do arrasto; o das águas rasas os aplica antes dos passos. O casco lê o nível da água à volta dele.
 - [x] T089 [US7] O Resource `WaterQuery` (par de pools) e o kernel no `SpatialQueryFlow`, em `src/elements/water/WaterQuery.ts` e `src/elements/physics/queries/`
       Feito de outro jeito: `WaterQuery` (até 16 pontos num uniforme) e o `WaterQueryFlow` próprio, com o mar ou com as águas rasas; não é um par de pools nem um kernel do `SpatialQueryFlow`
-- [ ] T090 [US7] O smoke `src/__smokes__/waterBodies.ts`: casos `empuxo` (SC-009), `esteira`, `consulta`
-      Passando: `empuxo` (a fração submersa a 0,2 % da razão das densidades), `correnteza` (a caixa a 1,8 % da correnteza), `ondas` (a balsa no mar). Faltam `esteira` e `consulta`
-- [ ] T091 Ponto de controle da fase I
+- [x] T090 [US7] O smoke `src/__smokes__/waterBodies.ts`: casos `empuxo` (SC-009), `esteira`, `consulta`
+      Passando: `empuxo` (30,1 / 50,2 / 80,2 % submersos, num lago com praia), `esteira` (a balsa de 96 kg desloca 96,1 L, a onda a 2 m chega a 36 mm, o balanço cai até o da água), `correnteza`, `ondas`, `consulta`
+- [x] T091 Ponto de controle da fase I
 
 ## Fase J — Bordas
 

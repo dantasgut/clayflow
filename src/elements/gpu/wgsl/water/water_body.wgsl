@@ -4,12 +4,19 @@
 // forma e abaixo da superfície da água leva a parcela dele do volume: o empuxo é o peso da água que ela desloca
 // (Arquimedes) e o arrasto, o da pressão dinâmica da água contra a velocidade do ponto (½ ρ Cd A |v| v, com A a face
 // da parcela). A parcela cortada pela superfície entra pela fração dela que está abaixo: o corpo que boia assenta sem
-// degraus. A água num ponto vem de `water_body_surface` (o mar, as águas rasas).
+// degraus. A água num ponto vem de `water_surface` (o mar, as águas rasas), o nível para a parcela de um casco de
+// `water_body_level`, e o que o corpo faz à água vai por `water_body_deposit` (a esteira nas águas rasas).
 // Requer: WORKGROUP_SIZE, NONE, contact_reaction (collider_set), position_block, time, water_body (os parâmetros),
-// water_body_surface.
+// water_surface, water_body_level, water_body_deposit.
 
 // Pontos por lado da grade de amostras de uma forma.
 const WATER_BODY_SIDE: u32 = 5u;
+
+// A parcela `n` da grade, no referencial da forma de meias medidas `half` (a parcela mede `cell`).
+fn water_body_local(n: u32, half: vec3f, cell: vec3f) -> vec3f {
+    let at = vec3u(n % WATER_BODY_SIDE, (n / WATER_BODY_SIDE) % WATER_BODY_SIDE, n / (WATER_BODY_SIDE * WATER_BODY_SIDE));
+    return -half + (vec3f(at) + vec3f(0.5)) * cell;
+}
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn water_body_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -52,9 +59,14 @@ fn water_body_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workg
         + abs(dot(up, quat_rotate_vec(rot, vec3f(0.0, 0.0, cell.z))));
     // A parcela não tira do corpo mais movimento do que ele tem ali: a massa do corpo repartida pelas parcelas.
     let share = 1.0 / (collider_bodies[owner].pos.w * f32(WATER_BODY_SIDE * WATER_BODY_SIDE * WATER_BODY_SIDE));
+    // Primeira passada: a água em cada parcela (a fração abaixo da superfície e a velocidade da água). O arrasto e a
+    // esteira veem a velocidade com que o corpo de fato andou (com a que ele traz do solver, o corpo parado na água
+    // parecia descer: o arrasto o segurava acima do nível de equilíbrio e a esteira somava, a cada quadro, uma água
+    // que ele não deslocou).
+    var samples: array<vec3f, 125>;
     for (var n = 0u; n < WATER_BODY_SIDE * WATER_BODY_SIDE * WATER_BODY_SIDE; n++) {
-        let at = vec3u(n % WATER_BODY_SIDE, (n / WATER_BODY_SIDE) % WATER_BODY_SIDE, n / (WATER_BODY_SIDE * WATER_BODY_SIDE));
-        let local = -half + (vec3f(at) + vec3f(0.5)) * cell;
+        samples[n] = vec3f(-1.0e9, 0.0, 0.0);
+        let local = water_body_local(n, half, cell);
         var inside = true;
         if (kind == COLLISION_SHAPE_CONVEX) {
             inside = collision_hull_distance(collision_shape_word(k, COLLISION_WORD_EXTRA), dims.w, local).dist < 0.0;
@@ -62,16 +74,49 @@ fn water_body_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workg
             inside = shape_distance(kind, dims, local).dist < 0.0;
         }
         if (!inside) { continue; }
-        let p = pose.pos + quat_rotate_vec(rot, local);
-        // A água no ponto (no mundo): a altura da superfície e a velocidade dela.
-        let world = block_absolute(anchor, p);
-        let water = water_body_surface(world);
+        // A água no ponto (no mundo): se há, e a velocidade dela.
+        let turned = quat_rotate_vec(rot, local);
+        let world = block_absolute(anchor, pose.pos + turned);
+        let water = water_surface(world);
         if (water.w <= 0.0) { continue; }
-        let below = clamp((water.x - dot(world, up)) / max(tall, 1e-6) + 0.5, 0.0, 1.0);
+        // A fração da parcela abaixo da superfície, sem os limites (a segunda passada precisa de quanto falta ou sobra);
+        // a parcela sem água fica com −1e9.
+        // A borda: onde a horizontal que sai do centro da forma pela parcela deixa a caixa dela.
+        var out = turned.xz;
+        if (dot(out, out) < 1.0e-8) {
+            // A parcela no eixo da forma: uma direção por parcela (o ângulo áureo).
+            let turn = 2.399963 * f32(n);
+            out = vec2f(cos(turn), sin(turn));
+        }
+        out = normalize(out);
+        let along = abs(quat_rotate_vec_inv(rot, vec3f(out.x, 0.0, out.y)));
+        let exit = min(half.x / max(along.x, 1.0e-6), min(half.y / max(along.y, 1.0e-6), half.z / max(along.z, 1.0e-6)));
+        let level = water_body_level(world, block_absolute(anchor, pose.pos).xz + out * exit, out);
+        samples[n] = vec3f((level - dot(world, up)) / max(tall, 1e-6) + 0.5, water.y, water.z);
+    }
+    // A velocidade do centro do corpo: o que ele andou no último passo do solver (`step_shift`) sobre a duração do
+    // passo. A velocidade que ele traz do solver tem a gravidade do passo inteiro e ainda não tem o empuxo.
+    let travelled = collider_bodies[owner].step_shift.xyz / time.stepDt - collider_bodies[owner].vel.xyz;
+    for (var n = 0u; n < WATER_BODY_SIDE * WATER_BODY_SIDE * WATER_BODY_SIDE; n++) {
+        let reach = samples[n].x;
+        if (reach < -1.0e8) { continue; }
+        let p = pose.pos + quat_rotate_vec(rot, water_body_local(n, half, cell));
+        let world = block_absolute(anchor, p);
+        let speed = collider_owner_velocity(owner, p) + travelled;
+        // O quanto a parcela desceu no quadro que passou, em alturas dela; a fração abaixo da superfície agora e antes
+        // dessa descida (com a água no nível de agora).
+        let sinks = -dot(speed, up) * dt / max(tall, 1e-6);
+        let below = clamp(reach, 0.0, 1.0);
+        let before = clamp(reach - sinks, 0.0, 1.0);
+        if (below <= 0.0 && before <= 0.0) { continue; }
+        // A esteira: o volume submerso da parcela e o que ela deslocou ao descer (ou devolveu ao subir).
+        water_body_deposit(world, volume * below, volume * (below - before), vec3f(0.0));
         if (below <= 0.0) { continue; }
-        let wet = volume * below;
+        // O empuxo é o do fim do quadro que vem (o que a parcela afunda nele desloca mais água): com o do começo, a
+        // força chegava um quadro atrasada, e o casco e a água trocavam cada vez mais energia.
+        let wet = volume * clamp(reach + sinks, 0.0, 1.0);
         let buoyancy = water_body.density * g * wet * up;
-        let slip = collider_owner_velocity(owner, p) - vec3f(water.y, 0.0, water.z);
+        let slip = speed - vec3f(samples[n].y, 0.0, samples[n].z);
         var drag = -0.5 * water_body.density * water_body.drag * face * below * length(slip) * slip * dt;
         // O arrasto no máximo para a parcela em relação à água.
         let most = share * length(slip);
@@ -79,5 +124,7 @@ fn water_body_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workg
         if (size > most && size > 0.0) { drag *= most / size; }
         // `contact_react` dá ao corpo o oposto do impulso que ele "deu": o corpo recebe o empuxo e o arrasto.
         contact_react(owner, p, -(buoyancy * dt + drag), vec3f(0.0));
+        // A esteira: a água recebe o oposto do arrasto.
+        water_body_deposit(world, 0.0, 0.0, -drag);
     }
 }
