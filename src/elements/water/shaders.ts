@@ -1,17 +1,19 @@
 import { wgslModule } from '../../scene/shaders/WgslModule';
-import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { fftResources } from '../gpu/compute/shaders';
-import { constants } from '../gpu/shaders/math';
+import { constants, contactReaction, positionBlock } from '../gpu/shaders/math';
 import { timeResource } from '../scene/resources';
 import { Ocean } from './Ocean';
 import { ShallowWater } from './ShallowWater';
+import { WaterBodies } from './WaterBodies';
 import { WaterNetwork } from './WaterNetwork';
 import oceanSource from '../gpu/wgsl/water/ocean.wgsl?raw';
 import oceanSampleSource from '../gpu/wgsl/water/ocean_sample.wgsl?raw';
 import oceanSpectrumSource from '../gpu/wgsl/water/ocean_spectrum.wgsl?raw';
 import shallowWaterSource from '../gpu/wgsl/water/shallow_water.wgsl?raw';
 import shallowWaterSampleSource from '../gpu/wgsl/water/shallow_water_sample.wgsl?raw';
+import waterBodySource from '../gpu/wgsl/water/water_body.wgsl?raw';
 import waterNetworkSampleSource from '../gpu/wgsl/water/water_network_sample.wgsl?raw';
 
 // Os módulos WGSL das águas (spec 050).
@@ -197,4 +199,67 @@ export const shallowWaterSample = wgslModule({
     source: shallowWaterSampleSource,
     requires: [shallowWaterParamsResource, shallowWaterStateResource, shallowWaterGroundResource],
     structs: [ShallowWater.schema],
+});
+
+/** Os parâmetros dos corpos na água (`WaterBodies.params`): o slot `bodies` do `WaterBodyFlow`. */
+export const waterBodyParams = wgslResource({
+    name: 'water_body',
+    binding: { uniform: true },
+    type: { schema: WaterBodies.schema },
+    frequency: 'stage',
+    provider: { slot: 'settings', descriptor: 'params' },
+});
+
+/** A água num ponto do mundo, para os corpos: (a altura da superfície, a velocidade em x, em z, 1 se há água ali). */
+const waterBodyOcean = wgslModule({
+    name: 'water_body_surface_ocean',
+    source: /* wgsl */ `
+// O mar: a altura das ondas no ponto do plano (um passo de volta pelo deslocamento horizontal); a correnteza é nula.
+fn water_body_surface(world: vec3f) -> vec4f {
+    let first = ocean_sample(world.xz, 0.0);
+    let s = ocean_sample(world.xz - first.displacement.xz, 0.0);
+    return vec4f(ocean.level + s.displacement.y, 0.0, 0.0, 1.0);
+}
+`,
+    requires: [oceanSample],
+});
+
+const waterBodyShallow = wgslModule({
+    name: 'water_body_surface_shallow',
+    source: /* wgsl */ `
+// As águas rasas: a superfície e a velocidade da célula; fora do domínio ou no seco, não há água.
+fn water_body_surface(world: vec3f) -> vec4f {
+    let g = (world.xz - shallow_water.origin) / shallow_water.cell;
+    let size = vec2f(f32(shallow_water.width - 1u), f32(shallow_water.height - 1u));
+    if (any(g < vec2f(0.0)) || any(g > size)) { return vec4f(0.0); }
+    let s = shallow_water_at(world.xz);
+    return vec4f(s.x, s.z, s.w, select(0.0, 1.0, s.y > shallow_water.dry));
+}
+`,
+    requires: [shallowWaterSample],
+});
+
+const waterBodyKernelOf = (
+    name: string,
+    surface: ReturnType<typeof wgslModule>,
+): ReturnType<typeof wgslModule> =>
+    wgslModule({
+        name,
+        source: waterBodySource,
+        requires: [
+            WORKGROUP_SIZE.module,
+            NONE.module,
+            positionBlock,
+            contactReaction,
+            timeResource,
+            waterBodyParams,
+            surface,
+        ],
+        structs: [WaterBodies.schema],
+    });
+
+/** O programa dos corpos na água, com o mar e com as águas rasas. */
+export const waterBodyKernels = Object.freeze({
+    ocean: waterBodyKernelOf('water_body_ocean', waterBodyOcean),
+    shallow: waterBodyKernelOf('water_body_shallow', waterBodyShallow),
 });

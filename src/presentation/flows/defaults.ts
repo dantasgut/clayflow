@@ -58,6 +58,7 @@ import { InstanceRange } from '../../elements/geometry/InstanceRange';
 import { OceanFlow } from '../../elements/water/OceanFlow';
 import { ShallowWater } from '../../elements/water/ShallowWater';
 import { ShallowWaterFlow } from '../../elements/water/ShallowWaterFlow';
+import { WaterBodyFlow } from '../../elements/water/WaterBodyFlow';
 import { WaterNetwork } from '../../elements/water/WaterNetwork';
 import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
@@ -891,6 +892,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // As consultas espaciais e o controlador de personagem (P9): contra os colliders, depois do solver rígido.
     flows.register((ctx) => new SpatialQueryFlow(ctx), {
         type: 'spatialQuery',
+        phase: 'physics',
+    });
+    // Os corpos rígidos na água ampla (spec 050): o empuxo e o arrasto, somados na reação dos corpos.
+    flows.register(() => new WaterBodyFlow(), {
+        type: 'waterBody',
         phase: 'physics',
     });
     // A torneira (spec 047, T027): as fontes que fazem nascer nos fluidos, no grupo de subpassos dos solvers de

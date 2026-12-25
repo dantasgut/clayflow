@@ -345,6 +345,8 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             // O gás (spec 047, T059) contorna os colisores: depois do solver rígido e dos colisores de superfície.
             'LCPFlow[LCPSchema] → GasFlow: pool:LCPSchema',
             'LCPFlow[LCPSchema] → TransformRoundFlow: pool:Transform',
+            // Os corpos na água (spec 050): o empuxo lê os corpos como o solver rígido os deixa.
+            'LCPFlow[LCPSchema] → WaterBodyFlow: pool:LCPSchema',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',
@@ -364,6 +366,7 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indirect',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.vertices',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: pool:Transform',
+            'SurfaceColliderFlow[SurfaceCollider] → WaterBodyFlow: pool:SurfaceColliderCell',
             // A fonte de malha (spec 047, T023) lê os índices das geometrias que o estágio das superfícies escreve.
             'SurfaceFlow → EmitterFlow: desc:Geometry.indices',
             'SurfaceFlow → TransformRoundFlow: pool:WorldTransform',

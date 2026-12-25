@@ -39,3 +39,5 @@ export {
     type ShallowWaterNodes,
     type ShallowWaterRules,
 } from './shallow';
+export { WaterBodies, type WaterBodiesData, type WaterBodiesOptions } from './WaterBodies';
+export { WaterBodyFlow, type WaterBodySlots } from './WaterBodyFlow';
