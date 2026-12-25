@@ -23,7 +23,10 @@ export interface WaterCouplingOptions {
     readonly reach?: number;
     /** O tempo (s) sem toque e com a água de dentro parada depois do qual a região se desfaz. Padrão 2. */
     readonly calm?: number;
-    /** A velocidade (m/s) abaixo da qual a água de dentro conta como parada. Padrão 0,15. */
+    /**
+     * A velocidade média das partículas (m/s) abaixo da qual a água de dentro conta como parada. Padrão 0,12 (em
+     * repouso as partículas do PBF tremem a 0,06 m/s em média — medido, smoke `waterCoupling`).
+     */
     readonly calmSpeed?: number;
     /** O volume (m³) que um casco tem de deslocar numa célula num quadro para acionar a região. Padrão 10⁻⁴. */
     readonly trigger?: number;
@@ -136,7 +139,7 @@ export class WaterCoupling extends Entity<WaterCouplingData> implements Resource
             half: Math.max(2, Math.round(positive('radius', options.radius ?? 1.5) / cell)),
             spacing: cell / perSide,
             reach: positive('reach', options.reach ?? 30),
-            calm_speed: positive('calmSpeed', options.calmSpeed ?? 0.15),
+            calm_speed: positive('calmSpeed', options.calmSpeed ?? 0.12),
             trigger: positive('trigger', options.trigger ?? 1e-4),
             // O tempo de calma em quadros de 60 Hz.
             calm_frames: Math.max(1, Math.round(positive('calm', options.calm ?? 2) * 60)),

@@ -19,6 +19,11 @@ export interface ParticleWaterOptions {
     readonly calm?: number;
     /** O volume (m³) deslocado numa célula num quadro que aciona a região. Padrão 10⁻⁴. */
     readonly trigger?: number;
+    /**
+     * A maior profundidade (m) da água onde a região pode nascer: dá os subpassos do solver das partículas (a coluna
+     * de muitas camadas cede sob o próprio peso com poucos; um subpasso a cada 2,7 camadas). Padrão 1.
+     */
+    readonly depth?: number;
     /** As cotas (m) entre as quais as partículas podem existir: [a mais baixa, a mais alta]. Padrão [−32, 96]. */
     readonly vertical?: readonly [number, number];
     /** A aparência da água de partículas (uma `MaterialFunction`, a mesma da água ampla); sem ela não é desenhada. */
@@ -57,6 +62,9 @@ export function particleWater(
     const [low, high] = options.vertical ?? [-32, 96];
     const physics = new ParticlePhysics({
         particleSpacing: spacing,
+        // O PBF propaga a pressão cerca de um raio do núcleo por iteração: com um subpasso, a coluna de 16 camadas
+        // assentava com 30 % menos água do que a grade na mesma altura; com 6, 7 % (medido, smoke `waterCoupling`).
+        substeps: Math.max(1, Math.ceil((options.depth ?? 1) / (2.7 * spacing))),
         domainMin: [x0 - 0.5 * water.cell, low, z0 - 0.5 * water.cell],
         domainMax: [x0 + (nx - 0.5) * water.cell, high, z0 + (nz - 0.5) * water.cell],
     });

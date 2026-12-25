@@ -39,6 +39,12 @@ export interface ParticlePhysicsOptions {
      */
     readonly bounds?: 'walls' | 'open';
     /**
+     * Subpassos do solver por passo da física, no mínimo (padrão 1; o passo estável pode pedir mais). O PBF propaga a
+     * pressão cerca de um raio do núcleo por iteração: a coluna de água alta (muitas camadas de partículas) precisa de
+     * mais subpassos para não ceder sob o próprio peso (spec 050: a 6 cm de espaçamento, a coluna de 1 m cedia 20 %).
+     */
+    readonly substeps?: number;
+    /**
      * Coesão — a tensão superficial (SPH e PBF), adimensional (default 0, desligada): σ/(ρ₀ s² g), o comprimento capilar
      * em espaçamentos ao quadrado. A borda resolvida segue a tensão contínua (CSF; spec 034, T066e) e a não resolvida
      * (gotinha, fragmento, lâmina mais fina que o núcleo) a coesão molecular de Akinci et al. 2013, em que 1 dá à
@@ -362,6 +368,9 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
 
     state: ResourceState = ResourceState.Uninitialized;
 
+    /** Subpassos do solver por passo da física, no mínimo (`ParticlePhysicsOptions.substeps`). */
+    readonly substeps: number;
+
     constructor(options: ParticlePhysicsOptions = {}) {
         super();
         const min = options.domainMin ?? [-2, -2, -2];
@@ -417,6 +426,7 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
             throw new RangeError('ParticlePhysics: contactAngle só vale com surfaceTension');
         }
         this.contactAngle = contactAngle;
+        this.substeps = Math.max(1, Math.trunc(options.substeps ?? 1));
         // A âncora: o bloco do centro do domínio (spec 044); perto da origem, 0 — as posições de sempre.
         const anchor = [0, 1, 2].map((i) => blockOf(0.5 * (min[i]! + max[i]!)));
         this.data = {

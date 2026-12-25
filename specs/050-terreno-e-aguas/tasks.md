@@ -144,7 +144,7 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [x] T072 [US4] O Resource `WaterCoupling` (orçamento, raio, faixa de mistura, tempo de calma) em `src/elements/water/WaterCoupling.ts`
 - [ ] T073 [US4] Os pedidos de região: contato de corpo com a água ampla perto de uma vista, e os pontos de quebra (Jacobiano, condição das águas rasas, base de queda, corredeira); o orçamento e o evento `waterRegionDenied`
 - [ ] T074 [US4] O acoplador do grupo de subpassos: criar partículas do volume e da velocidade da água ampla (pelo molde da torneira), retirar as que acalmam, com a troca de altura e de momento, em `src/elements/water/WaterCouplingFlow.ts`
-      Em andamento: a região nasce, enche, troca pela borda e desfaz (smoke `waterCoupling`, casos `parado` e `pedra`). Aberto: o PBF não guarda o volume da coluna (ver o ponto de controle de 2026-12-25), o momento na troca.
+      Feito: a região nasce, enche, troca pela borda e desfaz, com a água conservada (smoke `waterCoupling`: `parado`, `pedra`, `massa`). Aberto: o momento das partículas retiradas não volta às águas rasas.
 - [ ] T075 [US4] A faixa de mistura na borda da região: a água ampla recebe a superfície das partículas e as partículas a velocidade da água ampla
 - [ ] T076 [US4] O campo da superfície das partículas recebe a água ampla como superfície de nível na faixa de mistura (junção sem degrau), em `src/elements/fields/`
 - [ ] T077 [US4] A espuma: o Resource `WaterFoam` (cobertura por célula, cresce na quebra e com as partículas que voltam, decai) e a camada no material

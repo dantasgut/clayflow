@@ -20,8 +20,9 @@ fn coupling_fill_of(centre: vec2i, half: i32) -> vec2f {
 @compute @workgroup_size(1)
 fn coupling_region_main() {
     let request = atomicExchange(&coupling_counters[COUPLING_REQUEST], 0u);
-    let speed = f32(atomicExchange(&coupling_counters[COUPLING_SPEED], 0u)) / 1000.0;
     let alive = atomicExchange(&coupling_counters[COUPLING_ALIVE], 0u);
+    // A velocidade média das partículas (m/s).
+    let speed = f32(atomicExchange(&coupling_counters[COUPLING_SPEED], 0u)) / 1000.0 / f32(max(alive, 1u));
     let asked = (request >> 22u) > 0u;
     let cell = request & 0x3fffffu;
     let at = vec2i(i32(cell % shallow_water.width), i32(cell / shallow_water.width));

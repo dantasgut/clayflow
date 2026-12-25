@@ -473,7 +473,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         const surface = physics.surfaceStepOf(
             time.stepDt,
             physics.pbfStableDt,
-            this.minSubsteps,
+            Math.max(this.minSubsteps, physics.substeps),
             liquids,
         );
         if (surface.clamped) this.warnClamp(physics, surface.limit);

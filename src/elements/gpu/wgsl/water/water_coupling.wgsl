@@ -10,7 +10,7 @@
 //
 // A cada quadro, antes dos solvers:
 //   - `coupling_clear_main` (células): zera a contagem de partículas.
-//   - `coupling_count_main` (partículas): conta as vivas por célula, o total e a maior velocidade.
+//   - `coupling_count_main` (partículas): conta as vivas por célula, o total e a soma das velocidades.
 //   - `coupling_request_main` (células): o pedido — a célula perto de uma vista onde um casco mais deslocou água no
 //     quadro (a soma da esteira, `ShallowWater.wake`).
 //   - `coupling_region_main` (uma invocação): a região — nasce no pedido (do tamanho que o orçamento de partículas
@@ -22,7 +22,7 @@
 
 
 // Os contadores (`coupling_counters`): as vagas na pilha, as vagas nunca usadas já tomadas, as partículas vivas, a
-// maior velocidade (mm/s), o pedido (a prioridade nos bits altos, a célula nos 22 baixos) e os pedidos negados.
+// soma das velocidades delas (mm/s), o pedido (a prioridade nos bits altos, a célula nos 22 baixos) e os pedidos negados.
 const COUPLING_STACK: u32 = 0u;
 const COUPLING_FRESH: u32 = 1u;
 const COUPLING_ALIVE: u32 = 2u;

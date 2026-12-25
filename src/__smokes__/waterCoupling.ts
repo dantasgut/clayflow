@@ -1,9 +1,10 @@
 // Spec 050 — Smoke da água de partículas acionada (US4). Montado pelo caminho de autoria.
 //   - parado (SC-011): sem toque, nenhuma partícula de água viva e nenhuma região.
-//   - pedra (SC-012): uma pedra solta a 5 m da câmera — a região nasce em até 2 quadros depois do toque, a água dela
-//     vira partículas, a onda sai para as águas rasas, e a água total é a mesma.
-//   - massa (SC-010): o ciclo inteiro (acionar, agitar, acalmar, desfazer) conserva a água a menos de 0,5 %; desfeita
-//     a região, nenhuma partícula viva.
+//   - pedra (SC-012): uma pedra solta a 5 m da câmera — a região nasce em até 2 quadros depois do toque, e a onda dela
+//     anda nas águas rasas com a velocidade de fase da profundidade (medida entre 10 e 20 m, a menos de 5 %).
+//   - massa (SC-010): o ciclo inteiro (acionar, agitar, acalmar, desfazer) conserva a água a menos de 0,5 %; em
+//     repouso, com a região viva, a água das partículas e a de fora ficam no mesmo nível (a menos de 1 cm); desfeita a
+//     região, nenhuma partícula viva.
 import {
     Application,
     Camera,
@@ -34,15 +35,20 @@ function check(ok: boolean, message: string): void {
     else failures.push(message);
 }
 
-const [NX, NZ, CELL, DEPTH] = [96, 96, 0.25, 1];
+const [NZ, CELL, DEPTH] = [96, 0.25, 1];
+// As células ao longo de x (o caso da onda usa um lago comprido).
+let NX = 96;
 
 // Um lago de fundo plano com praia: a 8 m do centro o fundo sobe 0,5 m por metro e sai da água.
-const shore = (tag: string, level: number): ShallowWaterRules['bed'] => ({
+const shore = (tag: string, level: number, long = 8): ShallowWaterRules['bed'] => ({
     nodes: {
         [`${tag}_at`]: graphArgument('position'),
         [`${tag}_xyz`]: nodes.math.split3,
         [`${tag}_ax`]: nodes.math.abs,
         [`${tag}_az`]: nodes.math.abs,
+        // A praia começa a `long` m do centro em x e a 8 m em z.
+        [`${tag}_gap`]: nodes.math.value.with({ value: long - 8 }),
+        [`${tag}_near`]: nodes.math.sub,
         [`${tag}_far`]: nodes.math.max,
         [`${tag}_from`]: nodes.math.value.with({ value: 8 }),
         [`${tag}_past`]: nodes.math.sub,
@@ -58,7 +64,9 @@ const shore = (tag: string, level: number): ShallowWaterRules['bed'] => ({
         [`${tag}_at.value`, `${tag}_xyz.v`],
         [`${tag}_xyz.x`, `${tag}_ax.x`],
         [`${tag}_xyz.z`, `${tag}_az.x`],
-        [`${tag}_ax.value`, `${tag}_far.a`],
+        [`${tag}_ax.value`, `${tag}_near.a`],
+        [`${tag}_gap.value`, `${tag}_near.b`],
+        [`${tag}_near.value`, `${tag}_far.a`],
         [`${tag}_az.value`, `${tag}_far.b`],
         [`${tag}_far.value`, `${tag}_past.a`],
         [`${tag}_from.value`, `${tag}_past.b`],
@@ -80,8 +88,12 @@ interface Scene {
     readonly wet: ParticleWater;
 }
 
-/** O lago, a água de partículas acionada e a câmera a 5 m do centro. */
-async function scene(populate: (app: Application) => void): Promise<Scene> {
+/** O lago, a água de partículas acionada e a câmera a 5 m do ponto `x` (onde a pedra cai). */
+async function scene(
+    populate: (app: Application) => void,
+    options: { cells?: number; x?: number; calm?: number } = {},
+): Promise<Scene> {
+    NX = options.cells ?? 96;
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 128;
@@ -95,16 +107,22 @@ async function scene(populate: (app: Application) => void): Promise<Scene> {
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
     app.world.insert(
         new Camera({ fov: 1, near: 0.1, far: 100 }).add(
-            new Transform({ position: [0, DEPTH + 3, 4] }),
+            new Transform({ position: [options.x ?? 0, DEPTH + 3, 4] }),
         ),
     );
+    const long = 0.5 * NX * CELL - 4;
     const water = shallowWater(
         { resolution: [NX, NZ], cell: CELL },
-        { bed: shore('bed', 0), depth: shore('depth', DEPTH) },
+        { bed: shore('bed', 0, long), depth: shore('depth', DEPTH, long) },
     );
     app.world.insert(water);
     app.world.insert(new WaterBodies({ water: 'shallow' }));
-    const wet = particleWater(water, { capacity: 20000, radius: 1, calm: 1 });
+    const wet = particleWater(water, {
+        capacity: 20000,
+        radius: 1,
+        calm: options.calm ?? 1,
+        depth: DEPTH,
+    });
     for (const e of wet.entities) app.world.insert(e);
     populate(app);
     await app.whenReady({ timeoutMs: 120_000 });
@@ -149,18 +167,31 @@ async function regionOf(s: Scene): Promise<Region> {
     };
 }
 
-/** A água do lago (m³): a soma das colunas (a da célula segurada é a das partículas dela). */
-async function volumeOf(s: Scene): Promise<number> {
+/** O estado das águas rasas (profundidade, velocidades, —) por célula. */
+async function stateOf(s: Scene): Promise<Float32Array> {
     const raw = await readBuffer(
         s.app,
         s.app.resources.bufferOf(s.water, 'state')!,
         'shallow_state',
     );
-    const state = new Float32Array(raw.buffer, raw.byteOffset, 4 * NX * NZ);
+    return new Float32Array(raw.buffer, raw.byteOffset, 4 * NX * NZ).slice();
+}
+
+/** A água do lago (m³): a soma das colunas (a da célula segurada é a das partículas dela). */
+async function volumeOf(s: Scene): Promise<number> {
+    const state = await stateOf(s);
     let sum = 0;
     for (let k = 0; k < NX * NZ; k++) sum += state[4 * k]! * CELL * CELL;
     return sum;
 }
+
+const stoneAt = (x: number): RigidBody =>
+    new RigidBody({
+        shape: 'sphere',
+        radius: 0.15,
+        mass: 2500 * (4 / 3) * Math.PI * 0.15 ** 3,
+        position: [x, DEPTH + 0.8, 0],
+    });
 
 async function caseStill(): Promise<void> {
     log('caso parado');
@@ -177,33 +208,132 @@ async function caseStill(): Promise<void> {
 
 async function caseStone(): Promise<void> {
     log('caso pedra');
+    // Um lago de 64 m: a pedra cai a 20 m do centro; a onda é medida a 10 e a 20 m dela.
+    const X = -20;
     let stone: RigidBody | undefined;
-    const s = await scene((app) => {
-        stone = new RigidBody({
-            shape: 'sphere',
-            radius: 0.15,
-            mass: 2500 * (4 / 3) * Math.PI * 0.15 ** 3,
-            position: [0, DEPTH + 0.8, 0],
-        });
-        app.world.insert(stone);
-    });
-    await run(s.app, 2);
-    const before = await volumeOf(s);
-    let [touched, born] = [-1, -1];
-    for (let f = 0; f < 240; f++) {
+    const s = await scene(
+        (app) => {
+            stone = stoneAt(X);
+            app.world.insert(stone);
+        },
+        { cells: 256, x: X },
+    );
+    const cellOf = (x: number): number =>
+        Math.floor(NZ / 2) * NX + Math.round((x + 0.5 * (NX - 1) * CELL) / CELL);
+    const probes = [cellOf(X + 10), cellOf(X + 20)];
+    const arrival = [-1, -1];
+    const peak = [0, 0];
+    let [touched, born, alive] = [-1, -1, 0];
+    for (let f = 0; f < 600; f++) {
         await run(s.app, 1);
-        const y = ((await s.app.resources.read(stone!, 'body')) as { pos: number[] }).pos[1]!;
-        const region = await regionOf(s);
-        if (touched < 0 && y - 0.15 < DEPTH) touched = f;
-        if (born < 0 && region.state === 1) born = f;
-        if (f % 20 === 0 || f === born || f === touched)
-            log(
-                `  quadro ${f}: pedra em y = ${y.toFixed(3)}; região ${region.state} [${region.lo.join(', ')}]–[${region.hi.join(', ')}], vivas ${region.alive}, calma ${region.calm}; água ${((await volumeOf(s)) - before).toFixed(4)} m³ a mais`,
-            );
+        if (born < 0) {
+            const y = ((await s.app.resources.read(stone!, 'body')) as { pos: number[] }).pos[1]!;
+            const region = await regionOf(s);
+            if (touched < 0 && y - 0.15 < DEPTH) touched = f;
+            if (region.state === 1) born = f;
+            continue;
+        }
+        if (f === born + 30) alive = (await regionOf(s)).alive;
+        if (f % 2 !== 0) continue;
+        const state = await stateOf(s);
+        for (const [k, cell] of probes.entries()) {
+            const lift = Math.abs(state[4 * cell]! - DEPTH);
+            peak[k] = Math.max(peak[k]!, lift);
+            // A chegada: a primeira vez que a superfície sai 1 mm do repouso.
+            if (arrival[k]! < 0 && lift > 1e-3) arrival[k] = f;
+        }
     }
+    const speed = (10 * 60) / (arrival[1]! - arrival[0]!);
+    const expected = Math.sqrt(9.80665 * DEPTH);
+    log(
+        `  a pedra toca a água no quadro ${touched}, a região nasce no ${born} (${alive} partículas meio segundo depois); a onda chega a 10 m no quadro ${arrival[0]} (${(1000 * peak[0]!).toFixed(1)} mm) e a 20 m no ${arrival[1]} (${(1000 * peak[1]!).toFixed(1)} mm): ${speed.toFixed(2)} m/s (√(g h) = ${expected.toFixed(2)} m/s)`,
+    );
     check(
         born >= 0 && born - touched <= 2,
-        `pedra: a região nasce em até 2 quadros depois do toque (toque no quadro ${touched}, região no ${born}; SC-012)`,
+        `pedra: a região nasce em até 2 quadros depois do toque (SC-012)`,
+    );
+    check(alive > 10000, `pedra: a água da região vira partículas (${alive})`);
+    check(
+        arrival[0]! > 0
+            && arrival[1]! > arrival[0]!
+            && Math.abs(speed - expected) / expected < 0.05,
+        `pedra: a onda anda nas águas rasas com a velocidade de fase (${speed.toFixed(2)} de ${expected.toFixed(2)} m/s; SC-012)`,
+    );
+    s.app.dispose();
+}
+
+async function caseMass(): Promise<void> {
+    log('caso massa');
+    let stone: RigidBody | undefined;
+    const s = await scene(
+        (app) => {
+            stone = stoneAt(0);
+            app.world.insert(stone);
+        },
+        { calm: 6 },
+    );
+    await run(s.app, 2);
+    const before = await volumeOf(s);
+    // Aciona e agita (a pedra entra aos 0,3 s); aos 5,3 s a água de dentro já assentou e a região segue viva.
+    let seen = 0;
+    for (let f = 0; f < 320; f += 20) {
+        await run(s.app, 20);
+        seen = Math.max(seen, (await regionOf(s)).alive);
+    }
+    const held = await readBuffer(
+        s.app,
+        s.app.resources.bufferOf(s.water, 'held')!,
+        'shallow_held',
+    );
+    const marks = new Float32Array(held.buffer, held.byteOffset, 4 * NX * NZ).slice();
+    // A junção: as células da borda da região e as vizinhas de fora, na média de meio segundo (a contagem de
+    // partículas de uma célula oscila de quadro a quadro: uma partícula são 4 mm de coluna).
+    let [inside, cells, outside, around] = [0, 0, 0, 0];
+    for (let read = 0; read < 10; read++) {
+        await run(s.app, 3);
+        const state = await stateOf(s);
+        for (let j = 1; j < NZ - 1; j++)
+            for (let i = 1; i < NX - 1; i++) {
+                const k = j * NX + i;
+                const next = [k - 1, k + 1, k - NX, k + NX];
+                if (marks[4 * k]! > 0 && next.some((n) => marks[4 * n]! <= 0))
+                    [inside, cells] = [inside + state[4 * k]!, cells + 1];
+                else if (marks[4 * k]! <= 0 && next.some((n) => marks[4 * n]! > 0))
+                    [outside, around] = [outside + state[4 * k]!, around + 1];
+            }
+    }
+    const step = inside / Math.max(cells, 1) - outside / Math.max(around, 1);
+    const active = await regionOf(s);
+    const middle = await volumeOf(s);
+    // Acalma e desfaz.
+    let frames = 320;
+    let region = active;
+    while (region.state !== 0 && frames < 1500) {
+        await run(s.app, 30);
+        frames += 30;
+        region = await regionOf(s);
+    }
+    await run(s.app, 30);
+    region = await regionOf(s);
+    const after = await volumeOf(s);
+    log(
+        `  no auge ${seen} partículas; aos 5,3 s, com a região viva (${active.alive} partículas): na borda, a água de dentro ${(100 * Math.abs(step)).toFixed(2)} cm ${step >= 0 ? 'acima' : 'abaixo'} da de fora, a água total ${(100 * (middle / before - 1)).toFixed(3)} % da inicial; desfeita aos ${(frames / 60).toFixed(1)} s: ${region.alive} partículas vivas, a água total ${(100 * (after / before - 1)).toFixed(3)} % da inicial`,
+    );
+    check(
+        cells > 0 && active.state === 1,
+        'massa: a região segue viva enquanto a água de dentro se move',
+    );
+    check(
+        Math.abs(step) < 0.01,
+        `massa: em repouso, o degrau na junção é menor que 1 cm (${(100 * step).toFixed(2)} cm; SC-010)`,
+    );
+    check(
+        region.state === 0 && region.alive === 0,
+        'massa: acalmada, a região se desfaz e nenhuma partícula fica viva',
+    );
+    check(
+        Math.abs(middle / before - 1) < 0.005 && Math.abs(after / before - 1) < 0.005,
+        `massa: a água total se conserva no ciclo inteiro (${(100 * (after / before - 1)).toFixed(3)} %; SC-010)`,
     );
     s.app.dispose();
 }
@@ -211,6 +341,7 @@ async function caseStone(): Promise<void> {
 const CASES: Record<string, () => Promise<void>> = {
     parado: caseStill,
     pedra: caseStone,
+    massa: caseMass,
 };
 
 async function main(): Promise<void> {

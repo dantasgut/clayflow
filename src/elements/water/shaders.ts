@@ -494,8 +494,21 @@ const couplingCommon = wgslModule({
 const couplingParticles = wgslModule({
     name: 'water_coupling_particles',
     source: couplingParticlesSource,
-    requires: [positionBlock, PARTICLE_ALIVE.module, C.params, C.particles, C.life],
-    structs: [WaterCoupling.schema, PBFSchema, particleLifeSchema(PBFSchema)],
+    requires: [
+        positionBlock,
+        PARTICLE_ALIVE.module,
+        couplingCommon,
+        C.params,
+        C.particles,
+        C.life,
+        C.regionRead,
+    ],
+    structs: [
+        WaterCoupling.schema,
+        PBFSchema,
+        particleLifeSchema(PBFSchema),
+        WaterCoupling.regionSchema,
+    ],
 });
 const couplingRegionOf = (region: ReturnType<typeof wgslResource>): ReturnType<typeof wgslModule> =>
     wgslModule({

@@ -234,3 +234,22 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   das partículas medido pela superfície delas.
 - **Falta da fase G**: o caso `massa` (o ciclo inteiro) e a onda a 20 m; a junção das duas superfícies no desenho
   (T075, T076); a espuma (T077); as secundárias com a água ampla como fonte (T078); o evento do pedido negado.
+
+## 2026-12-25 (fim) — A água de partículas acionada conserva a água e passa a onda (SC-010, SC-011, SC-012)
+
+- **O defeito do volume, resolvido em duas partes**:
+  - O PBF cedia sob o peso da coluna porque um subpasso por quadro não leva a pressão ao fundo de 16 camadas. O
+    `ParticlePhysics` ganhou `substeps` (o mínimo por passo) e o `particleWater` o calcula da profundidade (um a cada
+    2,7 camadas: 6 para 1 m a 6 cm). Com 1, 3 e 6 subpassos a região guardava 70, 81 e 93 % da água.
+  - Os 7 % que faltavam eram um erro meu: a partícula encostada nas paredes do lado maior caía, pelo arredondamento, na
+    célula vizinha de fora, era retirada e devolvida ali — uma saída contínua pela borda. A célula da partícula agora
+    é uma das da região.
+- **Medidas** (smoke `waterCoupling`, os três casos passam):
+  - `parado`: sem toque, nenhuma região e nenhuma partícula (SC-011).
+  - `pedra`: a região nasce um quadro depois do toque; a onda anda 10 m em 196 quadros — 3,06 m/s contra √(g h) =
+    3,13 m/s (2 %; SC-012).
+  - `massa`: com a região viva e a água assentada, na borda a água de dentro fica a 0,03 cm da de fora (média de meio
+    segundo); a água total no ciclo inteiro varia 0,005 % (SC-010); desfeita, zero partículas.
+- **A calma** é medida pela velocidade média das partículas (em repouso o PBF treme a 0,06 m/s; o limiar padrão é 0,12).
+- **Falta da fase G**: o custo (SC-014), a junção no desenho (T075, T076), a espuma (T077), as secundárias (T078), o
+  evento do pedido negado, o momento das partículas retiradas, a âncora por bloco.

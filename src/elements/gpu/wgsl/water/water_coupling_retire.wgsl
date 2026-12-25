@@ -7,8 +7,7 @@ fn coupling_retire_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_
     if (k >= coupling.capacity) { return; }
     let i = coupling.first + k;
     if (!coupling_alive(i)) { return; }
-    let world = coupling_world(i);
-    let c = coupling_cell_of(world.xz);
+    let c = coupling_particle_cell(i);
     if (!coupling_inside(c)) { return; }
     let cell = 4u * (u32(c.y) * shallow_water.width + u32(c.x));
     if (coupling_region.state == COUPLING_DISSOLVING || !coupling_in_region(c)) {
