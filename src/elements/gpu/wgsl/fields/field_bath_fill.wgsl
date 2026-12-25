@@ -33,7 +33,10 @@ fn field_bath_fill_main(
             // Abaixo do chão o campo segue cheio, na região inteira: a água do campo não tem fundo próprio — o raio
             // que desce por ela acha o chão da cena, como na água de fora. (Com o campo acabando no chão, a face de
             // baixo dele era uma interface água–ar rente ao chão: refletia por dentro e a água da região saía clara.)
-            if (p.y < water.y + 0.5 * voxel) {
+            // Só uma camada, da espessura da água que há por cima (quatro voxels no mínimo): num paredão o chão
+            // por célula das águas rasas fica à frente do relevo de verdade, e o campo cheio até embaixo aparecia como
+            // blocos de água na face da queda.
+            if (p.y < water.y + 0.5 * voxel && p.y > water.y - max(4.0 * voxel, water.x - water.y)) {
                 atomicMax(&field_density[brick_interior_at(brick, v)], u32(FIELD_DENSITY_ONE));
                 covered += 1u;
                 continue;

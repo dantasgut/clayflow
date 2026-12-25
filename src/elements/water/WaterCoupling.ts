@@ -66,7 +66,10 @@ const RegionSchema = new StructSchema('WaterCouplingRegion', {
     _pad2: FieldType.f32,
 });
 const WordSchema = new StructSchema('WaterCouplingWord', { value: FieldType.u32 });
-const CellSchema = new StructSchema('WaterCouplingCell', { value: FieldType.vec4i });
+const CellSchema = new StructSchema('WaterCouplingCell', {
+    value: FieldType.vec4i,
+    more: FieldType.vec4i,
+});
 
 /** Os contadores de um `WaterCoupling` (o descritor `counters`), na ordem dos programas. */
 export const WATER_COUPLING_COUNTERS = 8;

@@ -9,7 +9,7 @@ fn coupling_retire_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_
     if (!coupling_alive(i)) { return; }
     let c = coupling_particle_cell(i);
     if (!coupling_inside(c)) { return; }
-    let cell = 4u * (u32(c.y) * shallow_water.width + u32(c.x));
+    let cell = COUPLING_CELL_WORDS * (u32(c.y) * shallow_water.width + u32(c.x));
     if (coupling_region.state == COUPLING_DISSOLVING || !coupling_in_region(c)) {
         atomicAdd(&coupling_cells[cell + COUPLING_RETURNED], 1);
     } else {

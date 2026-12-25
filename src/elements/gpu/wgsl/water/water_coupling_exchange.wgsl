@@ -74,13 +74,13 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     var held = coupling_held[i];
     let volume = coupling_volume();
     let area = coupling_area();
-    var count = atomicLoad(&coupling_cells[4u * i + COUPLING_COUNT]);
+    var count = atomicLoad(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_COUNT]);
     // As retiradas que a troca pediu no quadro passado e foram feitas voltam ao volume da célula.
-    let left = max(atomicLoad(&coupling_cells[4u * i + COUPLING_QUOTA]), 0);
+    let left = max(atomicLoad(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_QUOTA]), 0);
     held.y += (held.z - f32(left)) * volume;
     held.z = 0.0;
-    atomicStore(&coupling_cells[4u * i + COUPLING_QUOTA], 0);
-    let returned = atomicExchange(&coupling_cells[4u * i + COUPLING_RETURNED], 0);
+    atomicStore(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_QUOTA], 0);
+    let returned = atomicExchange(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_RETURNED], 0);
     held.y += f32(returned) * volume;
     if (!coupling_in_region(c)) {
         if (held.x <= 0.0) {
@@ -122,16 +122,30 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
         var owed = i32(trunc(held.y / volume));
         if (abs(owed) < slack) { owed = 0; }
         if (owed > 0) {
-            // Sobre a coluna: a altura que as partículas da célula teriam em camadas cheias (a coluna de verdade
-            // fica um pouco abaixo dela — o solver a comprime).
-            let m = coupling.per_side;
-            let top = bed + f32(count) / f32(m * m) * coupling.spacing;
+            // Sobre a partícula mais alta da célula (medida na contagem), não sobre a altura que a contagem daria em
+            // camadas cheias: com água caindo pela célula, ou empilhada pelo impacto, a conta punha a que nasce
+            // dentro de outras, e o solver as separava de uma vez — uma coluna de gotas subindo ao céu naquele ponto.
+            var top = bed;
+            if (count > 0) {
+                let peak = f32(atomicLoad(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_TOP])) / 1000.0
+                    + f32(coupling.anchor.y) * BLOCK_SIZE;
+                top = max(bed, peak + 0.5 * coupling.spacing);
+            }
+            // Na célula ao pé de um degrau (uma queda) o relevo de verdade passa do chão dela: nasce acima da vizinha
+            // mais alta, fora da rocha.
+            let sides = array<vec2i, 4>(vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1));
+            for (var k = 0; k < 4; k++) {
+                let n = c + sides[k];
+                if (!coupling_inside(n)) { continue; }
+                let rim = shallow_water_ground[u32(n.y) * shallow_water.width + u32(n.x)].x;
+                if (rim > bed + 1.5 * shallow_water.cell) { top = max(top, rim); }
+            }
             let born = coupling_spawn(u32(min(owed, COUPLING_BIRTHS)), centre, top, false, v);
             held.y -= f32(born) * volume;
             count += i32(born);
         } else if (owed < 0) {
             let quota = min(-owed, count);
-            atomicStore(&coupling_cells[4u * i + COUPLING_QUOTA], quota);
+            atomicStore(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_QUOTA], quota);
             held.z = f32(quota);
         }
     }
@@ -139,7 +153,7 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     coupling_held[i] = held;
     // A espuma da célula (spec 050, T077): a água agitada das partículas (a velocidade média delas, de 0,3 a 1,5 m/s)
     // a põe; fica na água ampla quando a região se desfaz, e decai lá.
-    let stir = f32(atomicLoad(&coupling_cells[4u * i + COUPLING_STIR])) / 1000.0 / f32(max(count, 1));
+    let stir = f32(atomicLoad(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_STIR])) / 1000.0 / f32(max(count, 1));
     let froth = clamp((stir - 0.3) / 1.2, 0.0, 1.0);
     coupling_foam[i].x = max(0.98 * coupling_foam[i].x, froth);
 }

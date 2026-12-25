@@ -30,12 +30,17 @@ const COUPLING_SPEED: u32 = 3u;
 const COUPLING_REQUEST: u32 = 4u;
 const COUPLING_DENIED: u32 = 5u;
 
-// Por célula (`coupling_cells`, 4 inteiros): as partículas vivas, as que a troca manda retirar, as devolvidas ao
+// Por célula (`coupling_cells`, 8 inteiros, 5 usados): as partículas vivas, as que a troca manda retirar, as devolvidas ao
 // desfazer, e a soma das velocidades das vivas (mm/s: a agitação da água da célula, que vira espuma).
 const COUPLING_COUNT: u32 = 0u;
 const COUPLING_QUOTA: u32 = 1u;
 const COUPLING_RETURNED: u32 = 2u;
 const COUPLING_STIR: u32 = 3u;
+// A partícula mais alta da célula (a cota local à âncora, em mm; o menor inteiro sem partículas): quem nasce pela
+// troca nasce acima dela.
+const COUPLING_TOP: u32 = 4u;
+// Inteiros por célula em `coupling_cells`.
+const COUPLING_CELL_WORDS: u32 = 8u;
 
 // O estado da região.
 const COUPLING_IDLE: u32 = 0u;
