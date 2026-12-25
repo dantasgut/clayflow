@@ -59,6 +59,7 @@ import { OceanFlow } from '../../elements/water/OceanFlow';
 import { ShallowWater } from '../../elements/water/ShallowWater';
 import { ShallowWaterFlow } from '../../elements/water/ShallowWaterFlow';
 import { WaterBodyFlow } from '../../elements/water/WaterBodyFlow';
+import { WaterCouplingFlow } from '../../elements/water/WaterCouplingFlow';
 import { WaterQueryFlow } from '../../elements/water/WaterQueryFlow';
 import { WaterNetwork } from '../../elements/water/WaterNetwork';
 import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
@@ -639,6 +640,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
                       use.descriptor(ShallowWater.schema, 'state', { after: ['ShallowWaterFlow'] }),
                       // A marca de gravação dos descritores da água consultada (a esteira entre eles).
                       use.descriptor(ShallowWater.schema, 'wake', { after: ['ShallowWaterFlow'] }),
+                      use.descriptor(ShallowWater.schema, 'held', { after: ['ShallowWaterFlow'] }),
                   ]),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined
@@ -912,6 +914,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // Os corpos rígidos na água ampla (spec 050): o empuxo e o arrasto, somados na reação dos corpos.
     flows.register(() => new WaterBodyFlow(), {
         type: 'waterBody',
+        phase: 'physics',
+    });
+    // A água de partículas acionada (spec 050, US4): a região no toque, a troca com as águas rasas.
+    flows.register((ctx) => new WaterCouplingFlow(ctx), {
+        type: 'waterCoupling',
         phase: 'physics',
     });
     // A torneira (spec 047, T027): as fontes que fazem nascer nos fluidos, no grupo de subpassos dos solvers de

@@ -63,6 +63,7 @@ export class WaterBodyFlow extends Flow<WaterBodySlots, 'idle'> {
         // A água que os corpos sentem é a do quadro anterior (a física vem antes das águas rasas no quadro).
         use.descriptor(ShallowWater.schema, 'ground', { previous: true }),
         use.descriptor(ShallowWater.schema, 'state', { previous: true }),
+        use.descriptor(ShallowWater.schema, 'held', { previous: true }),
     ];
     readonly slots: WaterBodySlots = {
         settings: slot.singleton(WaterBodies.schema, { optional: true }),

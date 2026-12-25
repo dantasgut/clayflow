@@ -214,3 +214,23 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
 - **O caso `empuxo` mudou de cena**: era um tanque fechado sem atrito, onde a onda que as caixas agora fazem nunca
   morria. É um lago com praia, e a fração submersa é a média de 4 s (30,1 / 50,2 / 80,2 %).
 - **Corpos que já estão na água quando ela é posta** não levantam onda: o volume deles é adotado no primeiro quadro.
+
+## 2026-12-25 (noite) — A água de partículas acionada: a região nasce e troca água (fase G em andamento)
+
+- **O que existe**: `particleWater(aguasRasas, opções)` cria o domínio das partículas, o corpo de fluido só com reserva,
+  a região (`ParticleRegion`) e o acoplamento (`WaterCoupling`). O `WaterCouplingFlow`, na GPU: acha o toque (a célula
+  onde um casco mais deslocou água no quadro, perto de uma vista), põe a região (a maior caixa que o orçamento de
+  partículas enche), faz a água dela virar partículas do PBF, troca água pela borda com o volume que o passo das águas
+  rasas acumula nas células seguradas (`ShallowWater.held`), e desfaz a região depois do tempo de calma. As paredes do
+  PBF passaram a vir de um uniforme do estágio, copiado a cada quadro das paredes da região.
+- **Medido** (smoke `waterCoupling`): sem toque, nenhuma região e nenhuma partícula (SC-011); a pedra solta a 5 m da
+  câmera aciona a região um quadro depois do toque (SC-012, a primeira metade); 16 381 partículas na caixa de 2 × 2 × 1 m.
+- **Defeito aberto, com a causa medida**: o PBF não guarda o volume da coluna. A coluna de 1 m posta em grade afunda
+  (a altura de 95 % das partículas vai de 0,90 a 0,70 m em 8 quadros), volta, e assenta com 30 % menos partículas do que
+  a grade teria na mesma altura — mais densa embaixo, rala em cima. Como a troca compara a água das partículas (a
+  contagem) com o nível de fora, a região exporta 1,1 m³ dos 4 m³ no respingo e fica com a superfície no nível de fora
+  mas com menos água. A água total se conserva (a de fora sobe), mas ao desfazer a região a coluna devolvida é 30 % mais
+  baixa que a vizinha. Falta: a densidade de repouso do PBF (a soma do núcleo na grade de espaçamento s) ou o nível
+  das partículas medido pela superfície delas.
+- **Falta da fase G**: o caso `massa` (o ciclo inteiro) e a onda a 20 m; a junção das duas superfícies no desenho
+  (T075, T076); a espuma (T077); as secundárias com a água ampla como fonte (T078); o evento do pedido negado.

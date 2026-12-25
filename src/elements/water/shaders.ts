@@ -4,9 +4,16 @@ import { wgslResource } from '../../scene/shaders/WgslResource';
 import { fftResources } from '../gpu/compute/shaders';
 import { constants, contactReaction, positionBlock } from '../gpu/shaders/math';
 import { timeResource } from '../scene/resources';
+import { particleLifeSchema } from '../particles/ParticleLife';
+import { PARTICLE_ALIVE, PARTICLE_RETIRED } from '../particles/shaders';
+import { PBFSchema } from '../physics/bodies/schemas/PBFSchema';
+import { ParticleRegion } from '../physics/ParticleRegion';
+import { ParticleWallsSchema } from '../physics/schemas/particleWalls';
+import { rayReferences } from '../raytrace/shaders';
 import { Ocean } from './Ocean';
 import { ShallowWater } from './ShallowWater';
 import { WaterBodies } from './WaterBodies';
+import { WaterCoupling } from './WaterCoupling';
 import { WATER_QUERY_POINTS, WaterQuery } from './WaterQuery';
 import { WaterNetwork } from './WaterNetwork';
 import oceanSource from '../gpu/wgsl/water/ocean.wgsl?raw';
@@ -15,6 +22,15 @@ import oceanSpectrumSource from '../gpu/wgsl/water/ocean_spectrum.wgsl?raw';
 import shallowWaterSource from '../gpu/wgsl/water/shallow_water.wgsl?raw';
 import shallowWaterSampleSource from '../gpu/wgsl/water/shallow_water_sample.wgsl?raw';
 import waterBodySource from '../gpu/wgsl/water/water_body.wgsl?raw';
+import couplingSource from '../gpu/wgsl/water/water_coupling.wgsl?raw';
+import couplingClearSource from '../gpu/wgsl/water/water_coupling_clear.wgsl?raw';
+import couplingCountSource from '../gpu/wgsl/water/water_coupling_count.wgsl?raw';
+import couplingExchangeSource from '../gpu/wgsl/water/water_coupling_exchange.wgsl?raw';
+import couplingParticlesSource from '../gpu/wgsl/water/water_coupling_particles.wgsl?raw';
+import couplingPlaceSource from '../gpu/wgsl/water/water_coupling_place.wgsl?raw';
+import couplingRegionSource from '../gpu/wgsl/water/water_coupling_region.wgsl?raw';
+import couplingRequestSource from '../gpu/wgsl/water/water_coupling_request.wgsl?raw';
+import couplingRetireSource from '../gpu/wgsl/water/water_coupling_retire.wgsl?raw';
 import waterNetworkSampleSource from '../gpu/wgsl/water/water_network_sample.wgsl?raw';
 
 // Os módulos WGSL das águas (spec 050).
@@ -151,6 +167,14 @@ export const shallowResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
+    /** As células seguradas pela água de partículas (a profundidade imposta mais 1, o volume acumulado). */
+    held: wgslResource({
+        name: 'shallow_held',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
     /** A esteira dos corpos: a soma por célula (volume submerso, impulso em x e em z, volume deslocado), em ponto fixo. */
     wake: wgslResource({
         name: 'shallow_wake',
@@ -172,6 +196,7 @@ export const shallowKernel = wgslModule({
         shallowResources.output,
         shallowResources.ground,
         shallowResources.wake,
+        shallowResources.held,
     ],
     structs: [ShallowWater.schema],
 });
@@ -273,6 +298,15 @@ export const shallowWaterWakeResource = wgslResource({
     provider: { consumer: `${ShallowWater.schema.name}.wake` },
 });
 
+/** As células seguradas pela água de partículas (`ShallowWater.held`), leitura. */
+const shallowWaterHeldResource = wgslResource({
+    name: 'shallow_water_held',
+    binding: { storage: 'read' },
+    type: { wgsl: 'vec4f', array: true },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.held` },
+});
+
 const waterBodyShallow = wgslModule({
     name: 'water_body_wake_shallow',
     source: /* wgsl */ `
@@ -280,6 +314,11 @@ const waterBodyShallow = wgslModule({
 // \`out\` a partir do centro dela). Debaixo do casco não há superfície livre — a coluna ali leva o volume submerso
 // dele (\`water_body_deposit\`) —, e a pressão é a do nível da água em volta. Sem água ali (a margem), o do ponto.
 fn water_body_level(world: vec3f, edge: vec2f, out: vec2f) -> f32 {
+    // Na célula segurada pela água de partículas (spec 050, US4) são elas que empurram o casco.
+    let c = vec2i(round((world.xz - shallow_water.origin) / shallow_water.cell));
+    if (c.x >= 0 && c.y >= 0 && c.x < i32(shallow_water.width) && c.y < i32(shallow_water.height)) {
+        if (shallow_water_held[u32(c.y) * shallow_water.width + u32(c.x)].x > 0.0) { return -3.0e38; }
+    }
     let g = round((edge + out * 0.5 * shallow_water.cell - shallow_water.origin) / shallow_water.cell);
     let beside = shallow_water.origin + g * shallow_water.cell;
     let around = water_surface(vec3f(beside.x, 0.0, beside.y));
@@ -299,7 +338,7 @@ fn water_body_deposit(world: vec3f, wet: f32, moved: f32, impulse: vec3f) {
     atomicAdd(&shallow_water_wake[i + 3u], i32(round(clamp(moved, -100.0, 100.0) * 16777216.0)));
 }
 `,
-    requires: [waterSurfaceShallow, shallowWaterWakeResource],
+    requires: [waterSurfaceShallow, shallowWaterWakeResource, shallowWaterHeldResource],
 });
 
 const waterBodyKernelOf = (
@@ -374,4 +413,168 @@ const waterQueryKernelOf = (
 export const waterQueryKernels = Object.freeze({
     ocean: waterQueryKernelOf('water_query_ocean', waterSurfaceOcean),
     shallow: waterQueryKernelOf('water_query_shallow', waterSurfaceShallow),
+});
+
+// ── A água de partículas acionada (spec 050, US4) ──────────────────────────────────────────────────────────────────
+
+const couplingOf = (
+    id: string,
+    name: string,
+    access: 'read' | 'read_write',
+    type: NonNullable<Parameters<typeof wgslResource>[0]['type']>,
+): ReturnType<typeof wgslResource> =>
+    wgslResource({
+        name,
+        binding: { storage: access },
+        type,
+        frequency: 'frame',
+        provider: { consumer: `${WaterCoupling.schema.name}.${id}` },
+    });
+
+/** Os recursos do acoplamento: os do `WaterCoupling`, as partículas do PBF e a vida delas, as paredes da região. */
+const C = Object.freeze({
+    params: wgslResource({
+        name: 'coupling',
+        binding: { uniform: true },
+        type: { schema: WaterCoupling.schema },
+        frequency: 'frame',
+        provider: { consumer: `${WaterCoupling.schema.name}.params` },
+    }),
+    region: couplingOf('region', 'coupling_region', 'read_write', {
+        schema: WaterCoupling.regionSchema,
+    }),
+    regionRead: couplingOf('region', 'coupling_region', 'read', {
+        schema: WaterCoupling.regionSchema,
+    }),
+    cells: couplingOf('cells', 'coupling_cells', 'read_write', {
+        wgsl: 'atomic<i32>',
+        array: true,
+    }),
+    counters: couplingOf('counters', 'coupling_counters', 'read_write', {
+        wgsl: 'atomic<u32>',
+        array: true,
+    }),
+    free: couplingOf('free', 'coupling_free', 'read_write', { wgsl: 'u32', array: true }),
+    particles: wgslResource({
+        name: 'coupling_particles',
+        binding: { storage: 'read_write' },
+        type: { schema: PBFSchema, array: true },
+        frequency: 'frame',
+        provider: { pool: PBFSchema.name },
+    }),
+    life: wgslResource({
+        name: 'coupling_life',
+        binding: { storage: 'read_write' },
+        type: { schema: particleLifeSchema(PBFSchema), array: true },
+        frequency: 'frame',
+        provider: { pool: particleLifeSchema(PBFSchema).name },
+    }),
+    walls: wgslResource({
+        name: 'coupling_walls',
+        binding: { storage: 'read_write' },
+        type: { schema: ParticleWallsSchema },
+        frequency: 'frame',
+        provider: { consumer: `${ParticleRegion.schema.name}.walls` },
+    }),
+    held: wgslResource({
+        name: 'coupling_held',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'frame',
+        provider: { consumer: `${ShallowWater.schema.name}.held` },
+    }),
+});
+
+const couplingCommon = wgslModule({
+    name: 'water_coupling',
+    source: couplingSource,
+    requires: [C.params, shallowWaterParamsResource],
+    structs: [WaterCoupling.schema, ShallowWater.schema],
+});
+const couplingParticles = wgslModule({
+    name: 'water_coupling_particles',
+    source: couplingParticlesSource,
+    requires: [positionBlock, PARTICLE_ALIVE.module, C.params, C.particles, C.life],
+    structs: [WaterCoupling.schema, PBFSchema, particleLifeSchema(PBFSchema)],
+});
+const couplingRegionOf = (region: ReturnType<typeof wgslResource>): ReturnType<typeof wgslModule> =>
+    wgslModule({
+        name: 'water_coupling_region',
+        source: couplingRegionSource,
+        requires: [couplingCommon, region],
+        structs: [WaterCoupling.regionSchema],
+    });
+const own = [WORKGROUP_SIZE.module, couplingCommon] as const;
+
+/** Os programas do acoplamento da água ampla com as partículas, na ordem do quadro. */
+export const waterCouplingKernels = Object.freeze({
+    clear: wgslModule({
+        name: 'water_coupling_clear',
+        source: couplingClearSource,
+        requires: [...own, C.cells],
+    }),
+    count: wgslModule({
+        name: 'water_coupling_count',
+        source: couplingCountSource,
+        requires: [...own, couplingParticles, C.cells, C.counters],
+    }),
+    request: wgslModule({
+        name: 'water_coupling_request',
+        source: couplingRequestSource,
+        requires: [
+            ...own,
+            positionBlock,
+            rayReferences.camera,
+            shallowWaterWakeResource,
+            C.counters,
+            shallowWaterStateResource,
+            shallowWaterGroundResource,
+        ],
+    }),
+    place: wgslModule({
+        name: 'water_coupling_place',
+        source: couplingPlaceSource,
+        requires: [
+            couplingCommon,
+            positionBlock,
+            C.region,
+            C.counters,
+            C.walls,
+            shallowWaterStateResource,
+            shallowWaterGroundResource,
+        ],
+        structs: [WaterCoupling.regionSchema, ParticleWallsSchema],
+    }),
+    exchange: wgslModule({
+        name: 'water_coupling_exchange',
+        source: couplingExchangeSource,
+        requires: [
+            ...own,
+            positionBlock,
+            PARTICLE_ALIVE.module,
+            couplingRegionOf(C.regionRead),
+            C.cells,
+            C.counters,
+            C.free,
+            C.particles,
+            C.life,
+            C.held,
+            shallowWaterStateResource,
+            shallowWaterGroundResource,
+        ],
+        structs: [PBFSchema, particleLifeSchema(PBFSchema)],
+    }),
+    retire: wgslModule({
+        name: 'water_coupling_retire',
+        source: couplingRetireSource,
+        requires: [
+            ...own,
+            PARTICLE_RETIRED.module,
+            couplingParticles,
+            couplingRegionOf(C.regionRead),
+            C.cells,
+            C.counters,
+            C.free,
+        ],
+    }),
 });

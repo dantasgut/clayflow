@@ -134,7 +134,12 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         // A esteira: o estágio dos corpos soma antes; este aplica e zera.
         use.descriptor(ShallowWater.schema, 'wake', {
             access: 'readWrite',
-            after: ['WaterBodyFlow'],
+            after: ['WaterBodyFlow', 'WaterCouplingFlow'],
+        }),
+        // As células seguradas: o acoplador da água de partículas as marca antes; o passo acumula o volume nelas.
+        use.descriptor(ShallowWater.schema, 'held', {
+            access: 'readWrite',
+            after: ['WaterCouplingFlow'],
         }),
     ];
     protected readonly initialState = 'idle' as const;
@@ -213,10 +218,12 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             const ground = this.resources.bufferOf(water, 'ground');
             const params = this.resources.bufferOf(water, 'params');
             const wake = this.resources.bufferOf(water, 'wake');
+            const held = this.resources.bufferOf(water, 'held');
             if (
                 state?.subkind !== 'storage'
                 || ground?.subkind !== 'storage'
                 || wake?.subkind !== 'storage'
+                || held?.subkind !== 'storage'
                 || params === undefined
             ) {
                 // Os buffers ainda por alocar: tenta de novo no próximo quadro.
@@ -224,7 +231,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                 continue;
             }
             if (body.bound?.[0] === state && body.bound[1] === ground) continue;
-            this.bind(body, params as BindingSource, state, ground, wake);
+            this.bind(body, params as BindingSource, state, ground, wake, held);
         }
         for (const [id, body] of this.bodies) {
             if (present.has(id)) continue;
@@ -261,6 +268,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         state: StorageBufferSpec,
         ground: StorageBufferSpec,
         wake: StorageBufferSpec,
+        held: StorageBufferSpec,
     ): void {
         this.release(body);
         const kernel = (
@@ -278,6 +286,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                     [R.output, to],
                     [R.ground, ground],
                     [R.wake, wake],
+                    [R.held, held],
                 ]),
                 preferAsync: true,
             });

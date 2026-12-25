@@ -146,7 +146,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
         use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
         // As paredes da região posta pela GPU (spec 050, P4).
-        use.descriptor(ParticleRegion.schema, 'walls'),
+        use.descriptor(ParticleRegion.schema, 'walls', { after: ['WaterCouplingFlow'] }),
     ];
     readonly slots: PBFSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
@@ -215,7 +215,10 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         this.slots = {
             ...bodySleepSlots,
             // A torneira (spec 047, T027) escreve as partículas antes do passo.
-            bodies: slot.bodies({ access: 'readWrite', after: ['FluidSourceFlow'] }),
+            bodies: slot.bodies({
+                access: 'readWrite',
+                after: ['FluidSourceFlow', 'WaterCouplingFlow'],
+            }),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -231,7 +234,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
             // A vida de cada partícula (spec 047, T004).
             life: slot.pool(particleLifeSchema(PBFSchema).name, {
                 access: 'readWrite',
-                after: ['FluidSourceFlow'],
+                after: ['FluidSourceFlow', 'WaterCouplingFlow'],
             }),
             exits: slot.pool(fluidExitSchema(PBFSchema).name, { access: 'readWrite' }),
             work: slot.work(() => work),

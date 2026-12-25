@@ -12,7 +12,10 @@
 //   - `shallow_surface_main`: o desnível da superfície acelera a água (a face entre uma célula seca e uma molhada
 //     abaixo do chão dela não deixa passar), o atrito do fundo (Manning, implícito) e o limite da velocidade.
 // `shallow_seed_main` põe a profundidade inicial, em repouso.
-// Requer: WORKGROUP_SIZE, shallow (os parâmetros), shallow_in, shallow_out, shallow_ground, shallow_wake.
+// A célula segurada pela água de partículas (`shallow_held`, spec 050, US4): a profundidade dela é imposta (a da água
+// que as partículas ali somam) e o passo da profundidade acumula, em vez de aplicar, o volume que os fluxos das faces
+// fariam entrar; a face entre duas células seguradas não tem velocidade (ali a água é das partículas).
+// Requer: WORKGROUP_SIZE, shallow (os parâmetros), shallow_in, shallow_out, shallow_ground, shallow_wake, shallow_held.
 
 fn shallow_size() -> vec2i {
     return vec2i(i32(shallow.width), i32(shallow.height));
@@ -155,12 +158,19 @@ fn shallow_depth_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_wo
     // A fonte (chuva, nascente; negativa tira água) e o nível imposto (a borda aberta: o mar, o rio que segue).
     h = max(0.0, h + shallow.step * ground.y);
     if (ground.z > -1.0e30) { h = max(0.0, ground.z - ground.x); }
+    // A célula segurada: a profundidade é a imposta, e o volume dos fluxos e da fonte fica acumulado.
+    let held = shallow_held[u32(at.z)];
+    if (held.x > 0.0) {
+        h = held.x - 1.0;
+        shallow_held[u32(at.z)].y = held.y + shallow.step * shallow.cell * (net + shallow.cell * ground.y);
+    }
     shallow_out[u32(at.z)] = vec4f(h, here.y, here.z, here.w);
 }
 
 // A velocidade da face entre as células `a` (atrás) e `b` (à frente) depois do desnível da superfície, do atrito e do
 // limite.
 fn shallow_face(v: f32, a: vec2i, b: vec2i) -> f32 {
+    if (shallow_held[shallow_index(a)].x > 0.0 && shallow_held[shallow_index(b)].x > 0.0) { return 0.0; }
     let ha = shallow_h(a);
     let hb = shallow_h(b);
     let ba = shallow_ground[shallow_index(a)].x;
@@ -252,8 +262,13 @@ fn shallow_wake_lift_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     // O resto vai aos poucos ao volume submerso do quadro: o volume submerso também muda quando é a água que sobe à
     // volta do casco, e essa parte, somada de uma vez, fechava em poucos quadros uma volta de ganho 1 (a água que sai
     // de debaixo do casco levanta o nível à volta, que aumenta o volume submerso) — a coluna e a borda oscilavam.
-    let applied = entered + SHALLOW_WAKE_RATE * (volume - entered);
-    let h = max(0.0, here.x + (applied - here.w) / (shallow.cell * shallow.cell));
+    var applied = entered + SHALLOW_WAKE_RATE * (volume - entered);
+    var h = max(0.0, here.x + (applied - here.w) / (shallow.cell * shallow.cell));
+    // Na célula segurada os cascos deslocam as partículas, não a coluna.
+    if (shallow_held[i].x > 0.0) {
+        applied = 0.0;
+        h = here.x;
+    }
     shallow_out[i] = vec4f(h, here.y, here.z, applied);
     atomicStore(&shallow_wake[4u * i], 0);
     atomicStore(&shallow_wake[4u * i + 1u], 0);
@@ -268,7 +283,8 @@ fn shallow_wake_adopt_main(@builtin(global_invocation_id) gid: vec3u, @builtin(n
     if (at.z < 0) { return; }
     let i = u32(at.z);
     let here = shallow_in[i];
-    shallow_out[i] = vec4f(here.x, here.y, here.z, f32(atomicLoad(&shallow_wake[4u * i])) / SHALLOW_WAKE_VOLUME);
+    let adopted = select(f32(atomicLoad(&shallow_wake[4u * i])) / SHALLOW_WAKE_VOLUME, 0.0, shallow_held[i].x > 0.0);
+    shallow_out[i] = vec4f(here.x, here.y, here.z, adopted);
     atomicStore(&shallow_wake[4u * i], 0);
     atomicStore(&shallow_wake[4u * i + 1u], 0);
     atomicStore(&shallow_wake[4u * i + 2u], 0);

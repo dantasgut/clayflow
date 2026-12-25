@@ -349,7 +349,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         }),
         use.pool(PBFSchema.name, {
             access: 'readWrite',
-            after: ['PBFFlow', 'ParticleContactFlow', 'FluidSourceFlow'],
+            after: ['PBFFlow', 'ParticleContactFlow', 'FluidSourceFlow', 'WaterCouplingFlow'],
         }),
         use.pool(MPMFluidSchema.name, {
             access: 'readWrite',

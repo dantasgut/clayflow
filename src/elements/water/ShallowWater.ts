@@ -180,6 +180,16 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
                 upload: 'never',
                 count: this.cells,
             },
+            // As células seguradas pela água de partículas (spec 050, US4; `WaterCoupling`): por célula, a profundidade
+            // imposta mais 1 (0: a célula é livre), o volume que os fluxos das faces fariam entrar (m³, acumulado
+            // pelo passo da profundidade) e dois valores do acoplador.
+            {
+                id: 'held',
+                role: 'storage-rw',
+                schema: WordSchema,
+                upload: 'never',
+                count: this.cells,
+            },
         ];
     }
 
