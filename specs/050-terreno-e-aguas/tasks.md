@@ -111,17 +111,24 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 ## Fase F — As águas rasas (US3, US5)
 
-- [ ] T058 [P] [US5] A referência em precisão dupla das águas rasas e as soluções conhecidas (Ritter, Stoker, lago em repouso) em `src/elements/water/reference/shallowWater.ts` e os testes
-- [ ] T059 [US5] O Resource `ShallowWater` (grades por nível em volta de cada vista: profundidade e fluxos pelo canal temporal) em `src/elements/water/ShallowWater.ts`
-- [ ] T060 [US5] O `ShallowWaterFlow` como solver do grupo de subpassos: advecção, altura em forma de fluxo a montante, limitadores, molhar e secar, em `src/elements/water/ShallowWaterFlow.ts`
+- [x] T058 [P] [US5] A referência em precisão dupla das águas rasas e as soluções conhecidas (Ritter, Stoker, lago em repouso) em `src/elements/water/reference/shallowWater.ts` e os testes
+      Feito (com os testes: Ritter, Stoker, lago em repouso)
+- [x] T059 [US5] O Resource `ShallowWater` (grades por nível em volta de cada vista: profundidade e fluxos pelo canal temporal) em `src/elements/water/ShallowWater.ts`
+      Feito de outro jeito: `ShallowWater` é um domínio retangular fixo (o chão, a fonte, o nível imposto e a profundidade inicial gravados por regras do grafo da entidade; o estado atualizado no lugar pelo estágio, como os pools da física). As grades por nível em volta de cada vista não entraram
+- [x] T060 [US5] O `ShallowWaterFlow` como solver do grupo de subpassos: advecção, altura em forma de fluxo a montante, limitadores, molhar e secar, em `src/elements/water/ShallowWaterFlow.ts`
+      Feito como estágio próprio (`ShallowWaterFlow`: três programas por passo — o transporte, a profundidade, a superfície — com `stepsPerFrame` passos por quadro), não como solver do grupo de subpassos
 - [ ] T061 [US5] As grades em anéis: transferência entre níveis e o deslocamento com a vista sem perder massa
 - [ ] T062 [US5] A solução estacionária longe da vista (profundidade e velocidade pela vazão, pela declividade e pela seção) e a alimentação das grades por ela
+      Feito em parte: a solução de regime da rede (`freshWaters`: o nível ao longo do rio, o plano do lago, a velocidade média pela vazão e pela seção) é desenhada em toda parte; ela ainda não alimenta as águas rasas
 - [ ] T063 [US3] A fronteira do largo: o espectro como condição de borda das águas rasas, e a faixa de transição
 - [ ] T064 [US5] O rio largo e profundo: o perfil de velocidade na seção e na vertical reconstruído do fluxo
 - [ ] T065 [US5] Os lagos: nível pela bacia, ondas de vento pelo tamanho do lago, a saída alimentando o rio
 - [ ] T066 [US5] A superfície das águas rasas na malha (a mesma malha em anéis da água, altura = leito + h) e a junção sem degrau com o mar e entre águas (FR-024)
+      Feito em parte: `shallowWaterSurface` (uma grade com um vértice por célula, a altura da água do próprio quadro). A malha em anéis comum e a junção com o mar e com a água doce não entraram
 - [ ] T067 [US5] A marca "molhado" no relevo (FR-023) e a margem molhada no material
+      Feito para a rede (a marca de leito e margem na malha e no material); a marca pelo estado das águas rasas não entrou
 - [ ] T068 [US5] O smoke `src/__smokes__/shallowWater.ts`: casos `barragem`, `repouso` (SC-007), `rio` (SC-008), `costa`
+      Passando: `barragem` (a GPU a 5·10⁻⁷ m da referência; Stoker 0,36 %, a frente 0,97 %; Ritter 0,65 %), `repouso` (10 000 passos, velocidade 0, massa exata), `rio` (a vazão igual em três seções a 0,075 %; a profundidade a 4 % de Manning; a malha da superfície a 4·10⁻⁷ m da água do quadro). Falta `costa`
 - [ ] T069 [US5] Medir as águas rasas de 512² e 1024² e gravar em `research.md` (M5)
 - [ ] T070 Ponto de controle da fase F
 
@@ -149,10 +156,12 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 ## Fase I — Corpos na água e a consulta (US7)
 
-- [ ] T087 [US7] O `WaterBodyFlow`: empuxo, arrasto e sustentação por amostragem do casco contra a água ampla, somados em `RigidReaction`; corpos moles pelos pontos deles, em `src/elements/water/WaterBodyFlow.ts`
+- [x] T087 [US7] O `WaterBodyFlow`: empuxo, arrasto e sustentação por amostragem do casco contra a água ampla, somados em `RigidReaction`; corpos moles pelos pontos deles, em `src/elements/water/WaterBodyFlow.ts`
+      Feito para os corpos rígidos (`WaterBodies`, `WaterBodyFlow`, `water_body.wgsl`): o empuxo e o arrasto por amostragem das formas dos colliders, com o mar ou com as águas rasas. A sustentação e os corpos moles não entraram
 - [ ] T088 [US7] A esteira: o volume varrido depositado na grade de águas rasas e a velocidade puxada para a do corpo
 - [ ] T089 [US7] O Resource `WaterQuery` (par de pools) e o kernel no `SpatialQueryFlow`, em `src/elements/water/WaterQuery.ts` e `src/elements/physics/queries/`
 - [ ] T090 [US7] O smoke `src/__smokes__/waterBodies.ts`: casos `empuxo` (SC-009), `esteira`, `consulta`
+      Passando: `empuxo` (a fração submersa a 0,2 % da razão das densidades), `correnteza` (a caixa a 1,8 % da correnteza), `ondas` (a balsa no mar). Faltam `esteira` e `consulta`
 - [ ] T091 Ponto de controle da fase I
 
 ## Fase J — Bordas
@@ -170,6 +179,7 @@ contorno e nenhum limite declarado no lugar de corrigir.
 - [ ] T099 [US8] As peças prontas e os valores padrão conferidos contra o contrato; exportações em `src/index.ts` e `clayflow/web`
 - [ ] T100 [US8] O guia `clay-engine-doc/docs/guides/terrain_and_water.md`
 - [ ] T101 [US8] As cenas `costa`, `lago-de-montanha`, `rio-e-cachoeira`, `objeto-na-agua` em `../claflow-web/src/scenes/aguas.ts` e no catálogo; conferir cada uma no aplicativo por um quadro e pela taxa de quadros
+      Feitas e conferidas por um quadro no aplicativo: `mar` (32 quadros por segundo), `costa` (18), `rio` (66), `objeto-na-agua` (20), a 1280 × 720 no perfil alto. Faltam `lago-de-montanha` e `rio-e-cachoeira`
 - [ ] T102 [US8] Contar as linhas da cena `costa` (SC-016)
 - [ ] T103 Ponto de controle da fase K
 

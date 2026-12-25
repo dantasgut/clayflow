@@ -137,3 +137,31 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   parado, igual com e sem cáusticas, espalhamento e rugosidade — causa ainda não achada.
 - **Aberto da fase C**: as nascentes pontuais, a marca das quedas, `Lake` e `River` postos à mão (T038), a deposição
   de sedimento; pontos brancos soltos em volta do rio na imagem do caso `rede`.
+
+## 2026-12-27 (manhã) — As águas rasas, os corpos na água e as cenas no aplicativo
+
+- **As águas rasas na GPU** (`shallowWater(opções, regras)`): o esquema da referência em precisão dupla, em três
+  programas por passo. O chão, a fonte de água, o nível imposto e a profundidade inicial são regras do grafo da
+  entidade. Smoke `shallowWater`: o rompimento de barragem a 5·10⁻⁷ m da referência, a 0,36 % de Stoker (a frente a
+  0,97 %) e a 0,65 % de Ritter; o lago com ilhas parado depois de 10 000 passos, com a massa exata; o rio num canal com
+  a mesma vazão em três seções (0,075 %), igual à da fonte, e a profundidade a 4 % do escoamento uniforme de Manning. A
+  malha da superfície sai com a água do próprio quadro (4·10⁻⁷ m): o grafo que lê a água roda depois do estágio dela.
+- **Corpos rígidos na água** (`WaterBodies`): o empuxo e o arrasto de cada forma de collider, somados na reação dos
+  corpos que os fluidos de partículas já usam. Smoke `waterBodies`: as caixas de densidade 0,3, 0,5 e 0,8 da água
+  assentam com 29,9 %, 49,9 % e 79,8 % submersos; a mais densa afunda; no canal, a caixa segue a correnteza (fica atrás
+  quando ela acelera, à frente quando freia; 1,8 % no fim); a balsa no mar sobe e desce com as ondas.
+- **Dois enganos meus**: amostrei a forma dentro da caixa da tabela de colisão, que é a da esfera envolvente — o cubo
+  saía com 9 % de volume a mais e a balsa chata com 40 % a menos (a caixa de densidade 0,8 afundava); agora a grade de
+  amostras é a do referencial da forma. E li como defeito do arrasto os 10 % que a caixa ficava atrás da correnteza:
+  era o amortecimento linear padrão do corpo rígido (0,1 por segundo).
+- **As cenas no aplicativo** (`claflow-web`, ramo local `feature/050-terreno-e-aguas`): `mar`, `costa`, `rio` e
+  `objeto-na-agua`, cada uma conferida por um quadro. A 1280 × 720 no perfil alto, sem janela: 32, 18, 66 e 20 quadros
+  por segundo — a costa e o mar com corpos estão longe dos 60 (o SC-013 segue aberto).
+- **Portões rodados sobre o ramo**: lint (0 erros), formatação, ciclos de importação, código morto, documentação e a
+  construção da biblioteca passam; 3 194 testes de unidade passam. A cobertura e a bateria de regressões ficam para o
+  fechamento.
+- **O que falta da spec**: a água de partículas acionada (fase G), as cachoeiras (H), a esteira e a consulta da água
+  (I), as bordas (J), o guia e as cenas do lago e da cachoeira (K), o fechamento (L); e, do que já entrou, a repetição
+  do mar visto de cima (SC-006), o custo da costa (SC-013), a onda na costa, as águas rasas em volta da vista
+  alimentadas pela rede, as nascentes pontuais, as quedas, `Lake` e `River` postos à mão, a edição do relevo sem quadro
+  longo, a sombra com o plano distante da câmera a dezenas de quilômetros.
