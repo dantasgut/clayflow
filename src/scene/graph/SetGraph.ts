@@ -1,4 +1,4 @@
-import { consultedBy } from './queryRuntime';
+import { consultedBy, readsView } from './queryRuntime';
 import { Entity } from '../contracts/Entity';
 import type { ExtensionParamType, ExtensionParamValue } from '../contracts/ExtensionParams';
 import { paramFields, paramValues } from '../contracts/ParamRecord';
@@ -56,6 +56,7 @@ export class SetGraph extends Entity<SetGraphData> implements Resource {
     #values: Record<string, ExtensionParamValue>;
 
     #consults: readonly Resource[] = [];
+    #views = false;
     #consultsOf: NodeGraph | undefined;
 
     constructor(options: SetGraphOptions) {
@@ -92,8 +93,23 @@ export class SetGraph extends Entity<SetGraphData> implements Resource {
         if (this.#consultsOf !== this.#graph) {
             this.#consultsOf = this.#graph;
             this.#consults = consultedBy(this.#graph);
+            this.#views = readsView(this.#graph);
         }
         return this.#consults;
+    }
+
+    /**
+     * Alguma regra do grafo lê a vista ativa (spec 050: o campo que acompanha a câmera). Como o grafo que consulta a
+     * cena, ele roda depois de a câmera do quadro estar composta.
+     */
+    get views(): boolean {
+        void this.consults;
+        return this.#views;
+    }
+
+    /** O grafo lê a cena do quadro (consulta outra geometria ou lê a vista): roda no estágio de depois dela. */
+    get late(): boolean {
+        return this.consults.length > 0 || this.views;
     }
 
     /** Revisão da topologia (sobe a cada `setGraph`). */

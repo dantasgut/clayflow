@@ -24,6 +24,8 @@ import {
     attributeChannels,
     BoxGeometry,
     attributeInput,
+    cellNeighbor,
+    cellsMesh,
     Camera,
     convertDomain,
     compareOps,
@@ -54,6 +56,7 @@ import {
     storeAttribute,
     Transform,
 } from 'clayflow/web';
+import { averageRule, cellRepeat } from '../elements/nodes/reference/cells';
 import { closestOnMesh } from '../elements/nodes/reference/query';
 import { fieldBuiltin } from '../elements/nodes/reference/field';
 import { FIELD_WIND } from '../elements/gpu/shaders/constants';
@@ -3403,7 +3406,392 @@ async function caseTerrain(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * O campo em grade (spec 050, fase A): 33 × 33 células com a distância ao centro guardada por célula, e a média da
+ * célula com as quatro vizinhas repetida 50 vezes — contra a referência em precisão dupla. O mesmo grafo com teto de 7
+ * voltas por quadro dá o mesmo resultado, em 8 quadros.
+ */
+async function caseCells(): Promise<void> {
+    log('caso grade');
+    const N = 33;
+    const CELL = 0.25;
+    const TIMES = 50;
+    const build = (perFrame: number): NodeGraph =>
+        new NodeGraph({
+            nodes: {
+                c: nodes.set.cells.with({ resolution: [N, N], cell: CELL }),
+                p: graphArgument('position'),
+                len: nodes.math.length,
+                seed: storeAttribute('height', 'f32', 'cell', 'cells'),
+                open: nodes.set.cellsRepeatBegin,
+                self: attributeInput('height', 'f32', 'cell').with({}),
+                left: cellNeighbor('height', 'f32', [-1, 0]).with({}),
+                right: cellNeighbor('height', 'f32', [1, 0]).with({}),
+                down: cellNeighbor('height', 'f32', [0, -1]).with({}),
+                up: cellNeighbor('height', 'f32', [0, 1]).with({}),
+                s1: nodes.math.add,
+                s2: nodes.math.add,
+                s3: nodes.math.add,
+                s4: nodes.math.add,
+                fifth: nodes.math.value.with({ value: 0.2 }),
+                mean: nodes.math.mul,
+                blur: storeAttribute('height', 'f32', 'cell', 'cells'),
+                close: nodes.set.cellsRepeatEnd.with({ times: TIMES, perFrame }),
+            },
+            links: [
+                ['c.cells', 'seed.cells'],
+                ['p.value', 'len.v'],
+                ['len.value', 'seed.value'],
+                ['seed.cells', 'open.cells'],
+                ['open.cells', 'blur.cells'],
+                ['self.value', 's1.a'],
+                ['left.value', 's1.b'],
+                ['s1.value', 's2.a'],
+                ['right.value', 's2.b'],
+                ['s2.value', 's3.a'],
+                ['down.value', 's3.b'],
+                ['s3.value', 's4.a'],
+                ['up.value', 's4.b'],
+                ['s4.value', 'mean.a'],
+                ['fifth.value', 'mean.b'],
+                ['mean.value', 'blur.value'],
+                ['blur.cells', 'close.cells'],
+                ['open.cells', 'close.begin'],
+            ],
+        });
+    // A referência: a mesma semente (a distância da amostra à origem, em f32) e as mesmas 50 voltas.
+    const seed = new Float64Array(N * N);
+    for (let y = 0; y < N; y++)
+        for (let x = 0; x < N; x++)
+            seed[y * N + x] = Math.fround(
+                Math.hypot((x - (N - 1) / 2) * CELL, (y - (N - 1) / 2) * CELL),
+            );
+    const expected = cellRepeat({ width: N, height: N, values: seed }, TIMES, averageRule).values;
+    const app = await createApp();
+    const whole = new SetGraph({ graph: build(0) });
+    const sliced = new SetGraph({ graph: build(7) });
+    // O grafo não tem saída de malha: o alvo (que o estágio pede a toda entidade com grafo) fica vazio.
+    const empty = (): GraphGeometry => new GraphGeometry({ vertexCapacity: 3, indexCapacity: 3 });
+    const a = app.world.insert(whole.add(empty()).add(new Transform()));
+    const b = app.world.insert(sliced.add(empty()).add(new Transform()));
+    await settle(app, 300);
+    for (let k = 0; k < 12; k++) app.step(1 / 60);
+    const worst = async (entity: number, label: string): Promise<number> => {
+        const out = await readBuffer(
+            app,
+            graphBuffer(app, entity, 'blur.cells.@cell') as never,
+            `geometry_graph_cells_${label}`,
+        );
+        let e = 0;
+        for (let i = 0; i < N * N; i++) e = Math.max(e, Math.abs(out[i]! - expected[i]!));
+        return e;
+    };
+    const [ea, eb] = [await worst(a, 'whole'), await worst(b, 'sliced')];
+    log(
+        `  ${N} × ${N} células, ${TIMES} voltas: maior erro contra a referência ${ea.toExponential(2)}; com 7 voltas por quadro ${eb.toExponential(2)}`,
+    );
+    check(
+        ea <= 1e-5,
+        `grade: a repetição confere com a referência (${ea.toExponential(2)} ≤ 1e-5)`,
+    );
+    check(
+        eb <= 1e-5,
+        `grade: com teto por quadro, o mesmo resultado (${eb.toExponential(2)} ≤ 1e-5)`,
+    );
+    // Um valor novo recomeça a repetição: 50 voltas a 7 por quadro são 8 quadros até o grafo ficar em dia.
+    const flow = app.flows
+        .frameOrder()
+        .find((f) => f instanceof GraphFlow && f.isStale(b) !== undefined) as GraphFlow;
+    sliced.values.close_perFrame = 7;
+    sliced.values.c_cell = CELL;
+    sliced.values.close_times = TIMES - 1;
+    app.step(1 / 60);
+    sliced.values.close_times = TIMES;
+    let frames = 0;
+    do {
+        app.step(1 / 60);
+        frames++;
+    } while (flow.isStale(b) === true && frames < 40);
+    log(`  valor editado: ${frames} quadros até o grafo ficar em dia (esperado 8)`);
+    check(frames === 8, `grade: 50 voltas a 7 por quadro levam 8 quadros (${frames})`);
+    const again = await worst(b, 'again');
+    check(
+        again <= 1e-5,
+        `grade: o resultado depois de recomeçar confere (${again.toExponential(2)})`,
+    );
+    app.dispose();
+}
+
+/**
+ * A malha em anéis (spec 050, fase B): um campo de 3 níveis de 16 × 16 células com a altura por regra, e a malha dele.
+ * Para cinco centros (todas as posições do nível de dentro na grade do de fora): a malha cobre o quadrado do último
+ * nível sem buraco e sem sobra (a área em planta), toda aresta de dentro é de dois triângulos (nenhuma fresta, nenhuma
+ * junção em T) e os índices são os mesmos.
+ */
+async function caseRings(): Promise<void> {
+    log('caso aneis');
+    const N = 16;
+    const LEVELS = 3;
+    const CELL = 0.25;
+    const graph = new NodeGraph({
+        nodes: {
+            c: nodes.set.cells.with({ resolution: [N + 1, N + 1], cell: CELL, levels: LEVELS }),
+            p: graphArgument('position'),
+            len: nodes.math.length,
+            tenth: nodes.math.value.with({ value: 0.3 }),
+            h: nodes.math.mul,
+            height: storeAttribute('height', 'f32', 'cell', 'cells'),
+            m: cellsMesh('height'),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['c.cells', 'height.cells'],
+            ['p.value', 'len.v'],
+            ['len.value', 'h.a'],
+            ['tenth.value', 'h.b'],
+            ['h.value', 'height.value'],
+            ['height.cells', 'm.cells'],
+            ['m.mesh', 'out.mesh'],
+        ],
+    });
+    const app = await createApp();
+    const set = new SetGraph({ graph });
+    const plan = compileSetGraph(graph, (n) => set.valuesOf(n));
+    const vertexCount = plan.nodes
+        .find((n) => n.id === 'm')!
+        .outputs.get('mesh.vertices')!.capacity;
+    const triangleCount = plan.nodes
+        .find((n) => n.id === 'm')!
+        .outputs.get('mesh.triangles')!.capacity;
+    const geometry = new GraphGeometry({
+        vertexCapacity: vertexCount,
+        indexCapacity: triangleCount * 3,
+    });
+    app.world.insert(set.add(geometry).add(new StandardMaterial()).add(new Transform()));
+    await settle(app, 300);
+    log(`  ${vertexCount} vértices, ${triangleCount} triângulos (fixos)`);
+    check(
+        triangleCount === 2 * N * N + (LEVELS - 1) * 1.5 * N * N,
+        'aneis: a contagem de triângulos',
+    );
+    const outer = N * CELL * 2 ** (LEVELS - 1);
+    let firstIndices: Uint32Array | undefined;
+    for (const center of [
+        [0.1, 0.1],
+        [0.6, 0.1],
+        [0.1, 0.6],
+        [1.6, 1.6],
+        [1.1, 0.6],
+    ] as const) {
+        set.values.c_center = [...center];
+        for (let k = 0; k < 4; k++) app.step(1 / 60);
+        const series = app.resources.channelOf(geometry, 'vertices');
+        const v = await readBuffer(
+            app,
+            series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!,
+            'geometry_graph_ring_vertices',
+        );
+        const raw = await readBuffer(
+            app,
+            app.resources.bufferOf(geometry, 'indices')!,
+            'geometry_graph_ring_indices',
+        );
+        const indices = new Uint32Array(raw.buffer, raw.byteOffset, triangleCount * 3).slice();
+        firstIndices ??= indices;
+        const sameIndices = indices.every((x, k) => x === firstIndices![k]);
+        const key = (i: number): string =>
+            `${Math.round(v[i * 8]! * 1e5)},${Math.round(v[i * 8 + 1]! * 1e5)},${Math.round(v[i * 8 + 2]! * 1e5)}`;
+        const edges = new Map<string, number>();
+        let area = 0;
+        let degenerate = 0;
+        let worstHeight = 0;
+        for (let t = 0; t < triangleCount; t++) {
+            const [a, b, c] = [indices[t * 3]!, indices[t * 3 + 1]!, indices[t * 3 + 2]!];
+            const [ka, kb, kc] = [key(a), key(b), key(c)];
+            const planar =
+                0.5
+                * ((v[c * 8]! - v[a * 8]!) * (v[b * 8 + 2]! - v[a * 8 + 2]!)
+                    - (v[b * 8]! - v[a * 8]!) * (v[c * 8 + 2]! - v[a * 8 + 2]!));
+            if (ka === kb || kb === kc || ka === kc) {
+                degenerate++;
+                continue;
+            }
+            area += planar;
+            for (const [x, y] of [
+                [ka, kb],
+                [kb, kc],
+                [kc, ka],
+            ] as const) {
+                const e = x < y ? `${x}|${y}` : `${y}|${x}`;
+                edges.set(e, (edges.get(e) ?? 0) + 1);
+            }
+        }
+        for (let i = 0; i < vertexCount; i++)
+            worstHeight = Math.max(
+                worstHeight,
+                Math.abs(v[i * 8 + 1]! - 0.3 * Math.hypot(v[i * 8]!, v[i * 8 + 2]!)),
+            );
+        // As arestas de um triângulo só: têm de estar na borda de fora (as duas pontas no contorno do último nível).
+        let xs = Infinity;
+        let xe = -Infinity;
+        let zs = Infinity;
+        let ze = -Infinity;
+        for (let i = 0; i < vertexCount; i++) {
+            xs = Math.min(xs, v[i * 8]!);
+            xe = Math.max(xe, v[i * 8]!);
+            zs = Math.min(zs, v[i * 8 + 2]!);
+            ze = Math.max(ze, v[i * 8 + 2]!);
+        }
+        const onRim = (k: string): boolean => {
+            const [x, , z] = k.split(',').map((n) => Number(n) / 1e5);
+            return (
+                Math.abs(x! - xs) < 1e-4
+                || Math.abs(x! - xe) < 1e-4
+                || Math.abs(z! - zs) < 1e-4
+                || Math.abs(z! - ze) < 1e-4
+            );
+        };
+        let open = 0;
+        let crowded = 0;
+        for (const [e, count] of edges) {
+            const [x, y] = e.split('|');
+            if (count === 1 && !(onRim(x!) && onRim(y!))) open++;
+            if (count > 2) crowded++;
+        }
+        log(
+            `  centro (${center.join(', ')}): área em planta ${area.toFixed(4)} (esperada ${(outer * outer).toFixed(4)}), ${degenerate} triângulos nulos, ${open} arestas abertas, ${crowded} com mais de dois, maior desvio da altura ${worstHeight.toExponential(2)}`,
+        );
+        check(
+            Math.abs(area - outer * outer) < 1e-3,
+            `aneis (${center.join(', ')}): a malha cobre o quadrado do último nível, sem buraco nem sobra`,
+        );
+        check(open === 0, `aneis (${center.join(', ')}): nenhuma fresta (${open} arestas abertas)`);
+        check(
+            crowded === 0,
+            `aneis (${center.join(', ')}): nenhuma aresta de três triângulos (${crowded})`,
+        );
+        check(sameIndices, `aneis (${center.join(', ')}): os índices são os mesmos`);
+        check(
+            Math.abs(xe - xs - outer) < 1e-4 && Math.abs(ze - zs - outer) < 1e-4,
+            `aneis (${center.join(', ')}): a extensão é a do último nível`,
+        );
+        // A regra é um cone (0,3 × distância): a malha fica nele a menos da curvatura numa célula do nível de fora.
+        check(
+            worstHeight < 0.2,
+            `aneis (${center.join(', ')}): a altura segue a regra (${worstHeight.toExponential(2)})`,
+        );
+    }
+    app.dispose();
+}
+
+/**
+ * O campo que acompanha a vista (spec 050, fase B): o centro do campo é a posição da câmera no espaço do dono
+ * (`nodes.view.position`). O nível 0 fica em volta da câmera, preso à grade dele; quando a câmera anda, a malha a
+ * acompanha no mesmo quadro; com a câmera parada, o grafo não roda.
+ */
+async function caseView(): Promise<void> {
+    log('caso vista');
+    const N = 16;
+    const LEVELS = 3;
+    const CELL = 0.25;
+    const graph = new NodeGraph({
+        nodes: {
+            eye: nodes.view.position,
+            c: nodes.set.cells.with({ resolution: [N + 1, N + 1], cell: CELL, levels: LEVELS }),
+            height: storeAttribute('height', 'f32', 'cell', 'cells'),
+            m: cellsMesh('height'),
+            out: nodes.set.meshOutput,
+        },
+        links: [
+            ['eye.value', 'c.center'],
+            ['c.cells', 'height.cells'],
+            ['height.cells', 'm.cells'],
+            ['m.mesh', 'out.mesh'],
+        ],
+    });
+    const app = await createApp(false, false, { eye: [3.3, 2, -1.2], target: [3.3, 0, -3] });
+    const set = new SetGraph({ graph });
+    check(set.views && set.late, 'vista: o grafo lê a vista (roda no estágio de depois da câmera)');
+    const plan = compileSetGraph(graph, (n) => set.valuesOf(n));
+    const mesh = plan.nodes.find((n) => n.id === 'm')!;
+    const geometry = new GraphGeometry({
+        vertexCapacity: mesh.outputs.get('mesh.vertices')!.capacity,
+        indexCapacity: mesh.outputs.get('mesh.triangles')!.capacity * 3,
+    });
+    // O dono fora da origem: o centro é a câmera no espaço dele.
+    const OWNER: [number, number, number] = [10, 0, 5];
+    const entity = app.world.insert(
+        set
+            .add(geometry)
+            .add(new StandardMaterial())
+            .add(new Transform({ position: [...OWNER, 1] })),
+    );
+    await settle(app, 300);
+    /** O centro do nível 0 (os (N + 1)² primeiros vértices), no espaço do dono. */
+    const centerOf = async (): Promise<[number, number]> => {
+        const series = app.resources.channelOf(geometry, 'vertices');
+        const v = await readBuffer(
+            app,
+            series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!,
+            'geometry_graph_view_vertices',
+        );
+        // O meio da caixa (não a média: na transição os vértices ímpares deslizam para o lado).
+        const count = (N + 1) * (N + 1);
+        const lo = [Infinity, Infinity];
+        const hi = [-Infinity, -Infinity];
+        for (let i = 0; i < count; i++) {
+            lo[0] = Math.min(lo[0]!, v[i * 8]!);
+            hi[0] = Math.max(hi[0]!, v[i * 8]!);
+            lo[1] = Math.min(lo[1]!, v[i * 8 + 2]!);
+            hi[1] = Math.max(hi[1]!, v[i * 8 + 2]!);
+        }
+        return [(lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2];
+    };
+    const snap = (v: number): number => Math.floor(v / (2 * CELL)) * (2 * CELL);
+    const expected = (eye: readonly number[]): [number, number] => [
+        snap(eye[0]! - OWNER[0]),
+        snap(eye[2]! - OWNER[2]),
+    ];
+    const near = (a: readonly number[], b: readonly number[]): boolean =>
+        Math.abs(a[0]! - b[0]!) < 1e-4 && Math.abs(a[1]! - b[1]!) < 1e-4;
+    const first = await centerOf();
+    const want = expected([3.3, 2, -1.2]);
+    log(
+        `  câmera em (3.3, -1.2), dono em (10, 5): centro do nível 0 (${first.map((x) => x.toFixed(3)).join(', ')}), esperado (${want.join(', ')})`,
+    );
+    check(
+        near(first, want),
+        'vista: o nível 0 fica em volta da câmera, no espaço do dono, preso à grade',
+    );
+    const flow = app.flows
+        .frameOrder()
+        .find((f) => f instanceof GraphFlow && f.isStale(entity) !== undefined) as GraphFlow;
+    check(
+        flow.type === 'GraphQueryFlow',
+        `vista: o grafo roda no estágio de depois da câmera (${flow.type})`,
+    );
+    for (let k = 0; k < 3; k++) app.step(1 / 60);
+    check(flow.isStale(entity) === false, 'vista: com a câmera parada o grafo não roda');
+    // A câmera anda 7,4 m em x e 2,1 m em z: no mesmo quadro a malha está no lugar novo.
+    const moved: [number, number, number] = [10.7, 2, 0.9];
+    eyeOf.data.position = [...moved, 1];
+    app.step(1 / 60);
+    const after = await centerOf();
+    const wantAfter = expected(moved);
+    log(
+        `  câmera movida para (10.7, 0.9): centro (${after.map((x) => x.toFixed(3)).join(', ')}), esperado (${wantAfter.join(', ')}), no mesmo quadro`,
+    );
+    check(
+        near(after, wantAfter),
+        'vista: a malha acompanha a câmera no mesmo quadro em que ela se move',
+    );
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    grade: caseCells,
+    vista: caseView,
+    aneis: caseRings,
     atributo: caseAttribute,
     campo: caseField,
     operacoes: caseOperations,

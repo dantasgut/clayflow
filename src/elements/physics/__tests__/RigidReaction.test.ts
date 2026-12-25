@@ -59,7 +59,16 @@ describe('a reação nos corpos rígidos (P7)', () => {
             poolKey: RigidReactionSchema.name,
             direction: {
                 access: 'readWrite',
-                after: ['SPHFlow', 'PBFFlow', 'MPMFlow', 'XPBDFlow', 'FEMFlow', 'SpatialQueryFlow'],
+                // Com o estágio dos corpos na água ampla (spec 050): o empuxo e o arrasto entram nas mesmas somas.
+                after: [
+                    'SPHFlow',
+                    'PBFFlow',
+                    'MPMFlow',
+                    'XPBDFlow',
+                    'FEMFlow',
+                    'SpatialQueryFlow',
+                    'WaterBodyFlow',
+                ],
             },
         });
     });

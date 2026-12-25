@@ -1,0 +1,191 @@
+# Pontos de controle: terreno procedural e águas em grande escala (050)
+
+## 2026-12-24 — Spec, pesquisa, plano e tarefas
+
+- **Feito**: `spec.md` (8 histórias, FR-001 a FR-047, SC-001 a SC-017), `research.md`, `plan.md` (fases A a L),
+  `data-model.md`, `contracts/terreno-e-aguas.md`, `quickstart.md`, `tasks.md` (T001 a T109).
+- **Lido**: as referências (por agente, com a marca do que abriu e do que veio de segunda mão) e os pontos de integração
+  no código.
+- **Medido** (M4 Max, 1280 × 720): a água cobrindo a tela custa 37 ms por quadro contra 10 ms da cena seca no perfil
+  baixo (58 ms no alto); metade do acréscimo são as cáusticas, a outra metade é custo fixo por pixel da refração. O
+  reajuste de 1 milhão de triângulos de topologia fixa nos raios custa 0,87 ms por quadro.
+- **Decidido**: o relevo é dado em páginas por níveis, gerado pelo Grafo de Geometria; a malha do terreno e a do mar são
+  malhas de grafo em anéis de contagem fixa (entram nos raios por reajuste); a onda na costa, os lagos e os rios perto
+  da vista são águas rasas; a região de partículas é o domínio que existe, aberto e do tamanho do mundo, com a âncora
+  acompanhando a vista.
+- **Aval do usuário** (2026-12-24, "Ok"): as peças novas e as medidas. Das quatro relatadas, duas saíram depois da M2 —
+  a primitiva campo de altura nos raios e a extensão da malha adaptativa; ficam o campo em grade no grafo (P1) e a
+  âncora das partículas (P4).
+- **Decisões minhas, sem pergunta**: uma spec só; domínio de 16 km; relevo por altura, sem cavernas; a região de
+  partículas com os solvers que existem.
+- **Risco aberto**: o SC-013 (a costa sem contato dentro do quadro de 60 Hz) não fecha com a óptica como está; a fase E
+  trata disso.
+- **A seguir**: fase A (o campo em grade no grafo).
+
+## 2026-12-24 — Fase A: o campo em grade no Grafo de Geometria
+
+- **Feito**: o domínio `cell` no layout de atributos; o tipo de conjunto `CELLS` (as células e o registro da grade);
+  `nodes.set.cells`; a regra por célula pelo nó que já guarda atributos (`storeAttribute(…, 'cell', 'cells')`);
+  `cellNeighbor` (a leitura da vizinha, com a borda repetida); a repetição (`cellsRepeatBegin`/`cellsRepeatEnd`, com
+  teto de voltas por quadro); a ordem de gravação do plano com trechos repetidos (`scheduleOf`); a referência em
+  precisão dupla; a serialização; o guia.
+- **Como ficou**: nenhum nó novo para a regra — a célula é mais um domínio de atributo. A leitura da vizinha é um ponto
+  vinculável por atributo, trocado no programa do nó pela leitura do buffer de entrada do layout (o nó lê um buffer e
+  grava em outro, então todas as células veem o mesmo estado). A repetição é do plano do grafo: o nó que fecha diz as
+  voltas e leva o resultado de cada uma ao buffer do nó que abre.
+- **Medido**: caso `grade` — 33 × 33 células, a média com as quatro vizinhas 50 vezes: erro 7,35·10⁻⁶ contra a
+  referência; com teto de 7 voltas por quadro, o mesmo resultado, em 8 quadros. Casos `atributo` e `consulta` do grafo
+  seguem passando (a gravação do grafo mudou). 3 164 testes de unidade.
+- **Decidido**: a repetição tem número fixo de voltas (sem "até convergir"): nenhum requisito pede, e os algoritmos da
+  fase C têm número de passadas conhecido. Repetição dentro de repetição é recusada na montagem.
+- **Mudou de lugar**: a saída em páginas (T008) é feita com as páginas do relevo (T014), de que depende.
+- **A seguir**: fase B (o relevo): o Resource `Terrain`, as páginas por níveis, a malha em anéis.
+
+## 2026-12-26 — Fase B (o relevo) quase toda, e o mar por espectro da fase D
+
+Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relatar a cada fase.
+
+- **O relevo** (`terrain(options)`): um grafo de geometria — a vista numa regra (`nodes.view.position`), o campo em grade
+  de vários níveis em volta dela (`set.cells` com `levels`: o nível l com a célula dobrada l vezes, preso à grade
+  dele), a altura por camadas de ruído filtradas pelo lado da célula do nível, e a malha em anéis de contagem fixa
+  (`cellsMesh`). Não há Resource de terreno nem estágio de terreno: o grafo que lê a vista roda no estágio dos grafos
+  tardios, de novo quando a câmera ou o dono se movem, e cada nível só é refeito quando muda de lugar.
+- **Medido** (smoke `terrain`): 11 níveis de 256², 10 cm sob a vista, 26,2 km de lado, 1 114 112 triângulos fixos; num
+  voo a 83 m/s, nenhuma aresta aberta e relógio de 9,8 ms por quadro (o grafo 0,56 ms). A mesma semente dá a mesma
+  malha bit a bit, também com o dono a 10⁶ m. O colisor a menos de 2 mm da malha desenhada em 12 pontos (níveis 0 a 4,
+  transições e encosta); uma esfera pousa a 2,8 mm. Raios de outro grafo acertam a malha a 0,3 mm, também no quadro em
+  que a câmera anda. Com o sol a 12°, 14,7 % do chão à vista fica na sombra dos morros.
+- **Colisor**: um modo a mais do colisor de superfície (níveis de altura). O grafo grava os níveis num descritor do
+  colisor e o estágio dos colisores os leva ao campo antes da física do quadro seguinte, como já faz o colisor de malha
+  de grafo. Tentei gravar o campo direto do grafo: a física roda antes dos grafos tardios no quadro, e a sequência
+  pedida virava ciclo na ordem do quadro — desfeito.
+- **Estrutura de raios**: três defeitos corrigidos — a geometria do grafo que lê a vista era tratada como a de um grafo
+  comum (construída antes de ele gravar); a construção dependia do único quadro em que a marca de gravação vale (com
+  os programas ainda compilando, nunca acontecia); e nas rodadas a mesma hierarquia era refeita em todos os níveis.
+- **Engano meu, registrado**: passei várias rodadas achando que o terreno não recebia sombra. O bloco do meu experimento
+  escondia a própria sombra (o sol e a câmera quase na mesma direção); o agente que pus a investigar mostrou isso com o
+  sol de lado. Depois achei que os raios erravam o terreno: a medida contava como erro os raios que caíam exatamente
+  em arestas da malha.
+- **O mar** (`Ocean`, `OceanFlow`): o espectro de vento (JONSWAP com o fator de profundidade e o espalhamento em
+  direção), 4 cascatas de 256² com faixas de onda disjuntas, a transformada de Fourier como kernel genérico (`Fft`).
+  Smoke `ocean`: altura significativa +1,2 %, período de pico −0,3 %, direção −0,1°; velocidade de fase a 0,1 % em água
+  funda e em água rasa; repetível bit a bit (SC-005).
+- **Referências em precisão dupla**: águas rasas (o esquema escolhido conserva massa e momento: Ritter e Stoker abaixo de
+  3 %, lago em repouso exato), espectro, transformada, rede de água.
+- **Defeito aberto, do motor**: com o plano distante da câmera a dezenas de quilômetros, a profundidade do mapa de
+  sombra virtual perde resolução perto da câmera (passo de 2,4 a 4,8 mm contra um viés de 1 texel de 0,5 a 3,9 mm) e
+  aparece ruído de sombra no chão junto dela. A corrigir nesta spec (o terreno pede esse alcance).
+- **A seguir**: a malha do mar e o material da água; a edição do relevo sem quadro longo; a rede de água (fase C).
+
+## 2026-12-26 (noite) — O mar desenhado, a hierarquia de raios e a costa medida
+
+- **A superfície do mar**: `ocean(options)` (o `Ocean` com a malha em anéis em volta da vista, refeita a cada quadro com
+  a altura e o deslocamento horizontal das ondas) e `seaWater()` (a interface, a absorção, o espalhamento, a normal das
+  ondas por pixel e a rugosidade das ondas que o pixel não representa). Caso `superficie`: a malha a 2·10⁻⁷ m das ondas
+  lidas de volta.
+- **Engano meu, registrado**: a primeira medida do mar deu 488 ms por quadro e eu escrevi que era o custo da óptica. Não
+  era. O mar quase liso ficava mais lento ainda (655 ms): a hierarquia de raios ordenava as primitivas com 10 bits por
+  eixo na caixa da malha, e numa caixa de 30 km por 2 m os triângulos de perto da câmera caíam todos nas mesmas células.
+  Com os bits distribuídos pelos lados da caixa: 24 ms. Vale também para o terreno.
+- **Mais três correções no motor, achadas pelo mar**: o raio vertical sobre um vértice perdia a caixa (0 × ∞; `terrain`
+  `raios` agora 81 de 81); a normal por pixel cujo reflexo cairia atrás da face geométrica perdia o caminho e o pixel
+  saía preto (agora é inclinada até o reflexo sair rente à face, no motor e na referência da CPU); a interface áspera
+  sorteava uma microfaceta só, e de raspão o Fresnel dela vai de 0,1 a 1 — grão forte; agora cada lobo escolhe entre 8
+  candidatas (a mesma esperança; os casos `rough`, `rough-source`, `relief`, `ripple`, `glint` e `sphere` do smoke
+  `refraction` passam contra a referência).
+- **A costa medida** (caso `custo`: relevo, mar e céu a 1280 × 720, câmera andando; vão da GPU): 41,7 ms no perfil
+  alto; 30 ms no médio e no baixo. Sem a óptica da água a cena custa 13,8 ms; a refração e o reflexo traçados somam
+  18 ms, o espalhamento do meio 11 ms, as cáusticas 4 ms. **O SC-013 não fecha** com isso; volta no fechamento, com a
+  cena inteira (rios e águas rasas).
+- **O detalhe pela altura** (`set.cells` com `reach`): no mar a célula dobra a cada vez que a altura da vista dobra. No
+  relevo ainda não: a altura que conta é a da vista sobre o chão, e o campo ainda não a conhece.
+- **SC-006 em aberto**: de 2 km de altura a faixa de ondas que se vê (6 a 64 m) vem de uma cascata que se repete a cada
+  419 m. Com 256 ondas por lado nenhuma escolha de lados evita isso; a saída é somar a mesma cascata espelhada no eixo do
+  vento (o mesmo espectro, outra rede de repetição).
+- **Grão restante na água** (a costa, um quadro, câmera andando): 0,46 % dos pixels mais de 40 % abaixo dos vizinhos
+  (0,19 % sem as cáusticas).
+- **A seguir**: a rede de água (fase C) e as águas rasas (fase F).
+
+## 2026-12-27 — Fase C: a rede de água e a erosão; a água doce; o ruído do mar
+
+- **A rede de água na GPU** (`waterNetwork(relevo, opções)`): um grafo de geometria sobre um campo em grade fixo (o
+  domínio: 512² células em 16 km por padrão) com as regras por célula em repetições — o enchimento das depressões
+  (Planchon & Darboux), o receptor pelo maior declive, a vazão acumulada, o perfil de equilíbrio dos rios (a lei da
+  potência do rio em regime), o relevo escavado até ele, o talude das encostas, e de novo o enchimento e a vazão sobre o
+  chão escavado. Com teto de passadas por quadro (96): o cálculo se espalha por alguns segundos sem quadro longo. O
+  resultado vai para o `WaterNetwork` (um campo por célula: chão escavado, nível, vazão, receptor, relevo de antes).
+- **O relevo lê a rede** (`terrain({ water })`): a altura é a regra do relevo menos o que a água escavou (interpolado
+  da grade do domínio) e, nos rios, o leito — o rio é a curva que passa pelos meios dos caminhos entre as células, com a
+  largura e a profundidade pela vazão, e o fundo só desce. A marca de leito e margem vai pela malha até o material.
+- **A água doce** (`freshWaters`, `freshWater`): a superfície dos rios e dos lagos da rede como malha em anéis (a
+  solução de regime: o nível ao longo do rio, o plano do lago). É o que se vê de longe; as águas rasas a refinam perto.
+- **Medido** (caso `rede`, domínio de 96²): o nível da água a 7·10⁻⁶ m do enchimento do chão que a GPU gravou, a vazão a
+  5·10⁻⁷, nenhuma encosta além do talude; a água que sai do domínio é a chuva de todo ele; o nível só desce ao longo dos
+  receptores; o fundo do rio na malha desenhada só desce e tem a profundidade da vazão; a superfície da água doce a
+  2·10⁻⁶ m do nível do rio. Contra a referência inteira em precisão dupla, 80 % das células a menos de 5 cm: no plano
+  de um lago duas vizinhas têm o mesmo declive, o arredondamento decide o receptor e a árvore dos rios muda ali.
+- **No motor**: o estágio dos grafos anuncia o que um nó de saída grava fora do alvo do grafo, e refaz (com todos os
+  níveis do campo) o grafo que o consulta; a posse de um descritor vale para o recurso que a entidade tem (um grafo sem
+  geometria de saída não derruba o estágio).
+- **Engano meu**: marquei a rede como calculada escrevendo num dado da entidade dela — isso fazia o grafo da rede
+  recomeçar, sem fim, e o relevo lia a rede pela metade. O primeiro teste passou por sorte (a câmera andava e refazia
+  os níveis). A marca agora vai no próprio campo, gravada pela GPU.
+- **O ruído do mar** (apontado pelo usuário): os pontos escuros vinham em blocos de 2 × 2 e faltava neles só o reflexo.
+  Duas causas: a origem do raio refletido era afastada 2·10⁻⁴ × a coordenada ao longo do raio (a 500 m, metros: o raio
+  rasante nascia debaixo da onda seguinte), e na segunda interface a roleta escolhia a transmissão e o reflexo sumia
+  inteiro. Pixels mais de 40 % abaixo dos vizinhos: 0,46 % → 0,03 %. Sobra um grão de 1,3 % entre dois quadros com tudo
+  parado, igual com e sem cáusticas, espalhamento e rugosidade — causa ainda não achada.
+- **Aberto da fase C**: as nascentes pontuais, a marca das quedas, `Lake` e `River` postos à mão (T038), a deposição
+  de sedimento; pontos brancos soltos em volta do rio na imagem do caso `rede`.
+
+## 2026-12-27 (manhã) — As águas rasas, os corpos na água e as cenas no aplicativo
+
+- **As águas rasas na GPU** (`shallowWater(opções, regras)`): o esquema da referência em precisão dupla, em três
+  programas por passo. O chão, a fonte de água, o nível imposto e a profundidade inicial são regras do grafo da
+  entidade. Smoke `shallowWater`: o rompimento de barragem a 5·10⁻⁷ m da referência, a 0,36 % de Stoker (a frente a
+  0,97 %) e a 0,65 % de Ritter; o lago com ilhas parado depois de 10 000 passos, com a massa exata; o rio num canal com
+  a mesma vazão em três seções (0,075 %), igual à da fonte, e a profundidade a 4 % do escoamento uniforme de Manning. A
+  malha da superfície sai com a água do próprio quadro (4·10⁻⁷ m): o grafo que lê a água roda depois do estágio dela.
+- **Corpos rígidos na água** (`WaterBodies`): o empuxo e o arrasto de cada forma de collider, somados na reação dos
+  corpos que os fluidos de partículas já usam. Smoke `waterBodies`: as caixas de densidade 0,3, 0,5 e 0,8 da água
+  assentam com 29,9 %, 49,9 % e 79,8 % submersos; a mais densa afunda; no canal, a caixa segue a correnteza (fica atrás
+  quando ela acelera, à frente quando freia; 1,8 % no fim); a balsa no mar sobe e desce com as ondas.
+- **Dois enganos meus**: amostrei a forma dentro da caixa da tabela de colisão, que é a da esfera envolvente — o cubo
+  saía com 9 % de volume a mais e a balsa chata com 40 % a menos (a caixa de densidade 0,8 afundava); agora a grade de
+  amostras é a do referencial da forma. E li como defeito do arrasto os 10 % que a caixa ficava atrás da correnteza:
+  era o amortecimento linear padrão do corpo rígido (0,1 por segundo).
+- **As cenas no aplicativo** (`claflow-web`, ramo local `feature/050-terreno-e-aguas`): `mar`, `costa`, `rio` e
+  `objeto-na-agua`, cada uma conferida por um quadro. A 1280 × 720 no perfil alto, sem janela: 32, 18, 66 e 20 quadros
+  por segundo — a costa e o mar com corpos estão longe dos 60 (o SC-013 segue aberto).
+- **Portões rodados sobre o ramo**: lint (0 erros), formatação, ciclos de importação, código morto, documentação e a
+  construção da biblioteca passam; 3 194 testes de unidade passam. A cobertura e a bateria de regressões ficam para o
+  fechamento.
+- **O que falta da spec**: a água de partículas acionada (fase G), as cachoeiras (H), a esteira e a consulta da água
+  (I), as bordas (J), o guia e as cenas do lago e da cachoeira (K), o fechamento (L); e, do que já entrou, a repetição
+  do mar visto de cima (SC-006), o custo da costa (SC-013), a onda na costa, as águas rasas em volta da vista
+  alimentadas pela rede, as nascentes pontuais, as quedas, `Lake` e `River` postos à mão, a edição do relevo sem quadro
+  longo, a sombra com o plano distante da câmera a dezenas de quilômetros.
+
+## 2026-12-27 (noite) — O mar sem repetição, o trecho de rio, a consulta, as regressões e os portões
+
+- **O mar** agora é lido com uma mistura de três grades deslocadas por triângulo (não se repete: de 2 km de altura a
+  autocorrelação da superfície no lado da cascata das ondas médias é −0,08) e no nível de uma pirâmide de médias de cada
+  cascata, calculada a cada quadro (as ondas menores que o pixel saem da normal e entram na rugosidade). A pirâmide numa
+  passada só custava 6,6 ms (uma invocação somava 65 536 amostras); em duas passadas curtas ela some da lista.
+- **O trecho de rio do relevo em águas rasas** (`riverReach`): o chão do terreno com o leito, a água no nível da rede, o
+  nível imposto na borda. No caso `rede`: 0,77 m de água no leito, a superfície no nível da rede, 0,94 m/s rio abaixo.
+- **A consulta da água** (`WaterQuery`), as **nascentes** da rede, o aviso `waterUnavailable`, a medida M5 (águas rasas
+  de 512²: 1,04 ms por quadro; de 1024²: 3,37 ms).
+- **Regressões** (um smoke por vez): passam `rayScene`, `spatialQueries`, `meshCollider`, `parametricSurfaces`,
+  `caustics`, `nodeGraphs`, `transforms`, `render`, `views`, `farOrigin`, `integration`, `rigidContacts`, `stacking`,
+  `coupling`, `joints`, `particles`, `particleEffects`, `softSurface`, `fluidSurface`, `sky`, `lighting`, 14 casos do
+  `refraction`, os 12 casos do `fluidField` (um por vez: o smoke inteiro passa dos 20 minutos do prazo) e 7 casos do
+  `globalIllumination` (`furnace`, `dark`, `leak`, `stability`, `moving`, `response`, `budget`; os casos contra o
+  traçador da CPU não rodaram: o smoke inteiro passou dos 20 minutos).
+- **Uma regressão minha, achada pela bateria**: a ordenação nova da hierarquia de raios também era usada pela árvore dos
+  pares da colisão; a ordem das formas mudou a ordem em que o solver via os contatos, e a bacia do `meshCollider`
+  assentava a −3,7 mm (o limite é 3). A colisão voltou à ordem de sempre; a nova fica só na estrutura de raios.
+- **Não passa**: o caso `timing` do `fog` — a névoa a 4,31 % do quadro de medida contra 4,2 % (6,18 % logo depois de
+  outros smokes pesados). Não mexi na névoa; a medida já constava como instável nas pendências.
+- **Portões**: lint (0 erros), formatação, ciclos, código morto, tipos, 3 194 testes com cobertura, documentação e a
+  construção da biblioteca passam.

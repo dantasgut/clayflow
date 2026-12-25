@@ -181,6 +181,20 @@ export interface SetNodeInstance {
         readonly slot: number;
         readonly capacity: number;
     }[];
+    /**
+     * Do nó que fecha uma repetição (spec 050): quantas vezes o trecho roda (`times` ≥ 1) e quantas no máximo por
+     * quadro (`perFrame`; 0 = todas no mesmo quadro). Com o teto por quadro, o grafo segue pelos quadros seguintes de
+     * onde parou e só então grava o que vem depois da repetição.
+     */
+    repeats?(): { readonly times: number; readonly perFrame: number };
+    /**
+     * Do nó de saída que grava num Resource que não é o alvo do grafo (spec 050: a rede de água): o Resource e o
+     * descritor. O `GraphFlow` anuncia a produção dele no quadro em que a gravação do grafo termina — o grafo que o
+     * consulta roda de novo nesse quadro, depois.
+     */
+    produces?(): readonly { readonly resource: Resource; readonly descId: string }[];
+    /** Do nó que fecha uma repetição: leva o resultado do trecho de volta à entrada dele, para a volta seguinte. */
+    feedback?(frame: Frame): void;
 }
 
 /** O que a regra de capacidade de um nó lê: valores dos parâmetros e capacidades das entradas. */
@@ -220,6 +234,12 @@ export interface SetNodeDefinitionOptions {
     readonly shares?: Readonly<Record<string, string>>;
     /** Os atributos que o nó guarda e lê na geometria que passa por ele (spec 049). */
     readonly attributes?: SetNodeAttributes;
+    /**
+     * O nó fecha uma repetição (spec 050): `begin` é a porta de entrada ligada ao nó que a abre. Os nós entre os dois
+     * (os que dependem do que abre e de que o que fecha depende) rodam `repeats().times` vezes; a cada volta o que fecha
+     * leva o resultado à entrada do trecho (`feedback`).
+     */
+    readonly repeat?: { readonly begin: string };
     /** Cria a instância (kernels ligados aos conjuntos). */
     readonly create: (c: SetNodeContext) => SetNodeInstance;
 }
@@ -235,6 +255,11 @@ export interface SetNodeAttributes {
     readonly reads?: readonly AttributeRead[];
     /** Portas de saída com mapa de origem. */
     readonly remaps?: readonly string[];
+    /**
+     * Domínios em que o nó tem buffer de atributos próprio mesmo sem guardar um atributo novo (spec 050: o nó que abre
+     * uma repetição copia os atributos para o buffer em que o trecho recebe, a cada volta, o resultado da anterior).
+     */
+    readonly owns?: readonly AttributeDomain[];
 }
 
 /** Definição de um nó de conjunto (imutável). */
@@ -250,6 +275,7 @@ export interface SetNodeDefinition {
     readonly through: Readonly<Record<string, string>>;
     readonly shares: Readonly<Record<string, string>>;
     readonly attributes: Required<SetNodeAttributes>;
+    readonly repeat: { readonly begin: string } | undefined;
     readonly create: (c: SetNodeContext) => SetNodeInstance;
     /** Uso do nó com valores próprios. */
     with(values: Readonly<Record<string, ExtensionParamValue>>): SetNodeUse;
@@ -302,6 +328,7 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
         stores: Object.freeze([...(options.attributes?.stores ?? [])]),
         reads: Object.freeze([...(options.attributes?.reads ?? [])]),
         remaps: Object.freeze([...(options.attributes?.remaps ?? [])]),
+        owns: Object.freeze([...(options.attributes?.owns ?? [])]),
     });
     for (const port of attributes.remaps)
         if (!(port in outputs)) fail(`mapa de origem para '${port}', que não é porta de saída`);
@@ -321,6 +348,12 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
         if (inSets.get(from) !== schema)
             fail(`'${out}' partilha '${from}', que não é conjunto de entrada do mesmo schema`);
     }
+    const repeat = options.repeat === undefined ? undefined : Object.freeze({ ...options.repeat });
+    if (repeat !== undefined) {
+        const begin = inputs[repeat.begin];
+        if (begin === undefined || 'kind' in begin)
+            fail(`a repetição abre em '${repeat.begin}', que não é porta de conjunto de entrada`);
+    }
     const definition: SetNodeDefinition = Object.freeze({
         level: 'set' as const,
         name: options.name,
@@ -333,6 +366,7 @@ export function defineSetNode(options: SetNodeDefinitionOptions): SetNodeDefinit
         through,
         shares,
         attributes,
+        repeat,
         create: options.create,
         with(values: Readonly<Record<string, ExtensionParamValue>>): SetNodeUse {
             for (const k of Object.keys(values))

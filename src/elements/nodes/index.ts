@@ -2,9 +2,13 @@ import type { NodeDefinition } from '../../scene/graph/NodeDefinition';
 import type { AttributeDomain, AttributeType } from '../../scene/graph/AttributeLayout';
 import { NodeRegistry } from '../../scene/graph/NodeRegistry';
 import { attribute, convertDomain, storeAttribute, type AttributeCarrier } from './set/attributes';
+import { cellEdge, cellNeighbor, cellSize } from './set/cellNeighbor';
+import { cellsMesh } from './set/cells';
+import { viewPosition as viewPositionNode } from './set/view';
 import { instanceOnPoints } from './set/instances';
 import { instancesOutput } from './set/instancesOutput';
 import { nearest, raycast } from './set/query';
+import { viewPosition } from './set/view';
 import { meshOutputWith } from './set/output';
 import { attributeChannels } from '../geometry/AttributeChannels';
 import { deleteGeometry, meshToPoints } from './set/meshOps';
@@ -47,9 +51,14 @@ import {
     joinGeometry,
     subdivide,
     realizeCopies,
+    cells,
+    cellsRepeatBegin,
+    cellsRepeatEnd,
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
+import { terrain as terrainRules } from './terrain';
+import { water } from './water';
 
 export { compareOps } from './condition';
 export { SetNodeKernels } from './set/SetNodeKernels';
@@ -61,6 +70,7 @@ export {
     MESH,
     POINTS,
     INSTANCES,
+    CELLS,
     U32S,
     MeshTriangleSchema,
     SetPointSchema,
@@ -91,6 +101,15 @@ export {
     instancesOutput,
     type CarriedAttribute,
 } from './set';
+/**
+ * O campo em grade (spec 050): `cellNeighbor(nome, tipo, [colunas, linhas])` é o nó de ponto que lê, na regra de uma
+ * célula, o atributo de uma célula vizinha. O campo nasce em `nodes.set.cells`, os valores entram com
+ * `storeAttribute(nome, tipo, 'cell', 'cells')` e um trecho se repete entre `nodes.set.cellsRepeatBegin` e
+ * `nodes.set.cellsRepeatEnd`.
+ */
+export { cellNeighbor } from './set/cellNeighbor';
+/** `cellsMesh(altura)`: a malha em anéis de um campo em grade de vários níveis (spec 050). */
+export { cellsMesh } from './set/cells';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';
@@ -122,6 +141,9 @@ const set = {
     subdivide,
     instanceOnPoints: instanceOnPoints(),
     realizeCopies,
+    cells,
+    cellsRepeatBegin,
+    cellsRepeatEnd,
 } as const;
 
 /**
@@ -154,6 +176,14 @@ export const nodes = {
     image,
     /** As consultas a outra geometria nas regras de um grafo de geometria (spec 049). */
     query: { raycast, nearest },
+    /** A vista ativa numa regra (spec 050): `position`, a câmera no espaço local do dono do grafo. */
+    view: { position: viewPosition },
+    /** As ondas do mar da cena numa regra (spec 050). */
+    water,
+    /** As regras por célula da rede de água de um relevo (spec 050). */
+    terrain: terrainRules,
+    /** Na regra de um campo em grade (spec 050): `size`, o lado da célula do nível em avaliação. */
+    cell: { size: cellSize, edge: cellEdge },
     set,
 } as const;
 
@@ -180,11 +210,16 @@ export const pointNodes: readonly NodeDefinition[] = Object.freeze(
 export const defaultNodeRegistry = new NodeRegistry([
     ...pointNodes,
     ...Object.values(set),
+    cellSize,
+    cellEdge,
     ...Object.values(material),
     ...Object.values(relief),
     ...Object.values(height),
     // O nó da imagem de uma vista é criado por nome de vista (`image.view(nome)`): fora do registro.
     image.virtual,
+    viewPositionNode,
+    ...Object.values(water),
+    ...Object.values(terrainRules),
     deleteGeometry('point'),
     deleteGeometry('face'),
     meshToPoints('vertices'),
@@ -194,7 +229,7 @@ export const defaultNodeRegistry = new NodeRegistry([
 // Os nós de atributo são criados por função, com o nome, o tipo e o domínio do atributo no nome do nó (spec 049): o
 // registro os refaz pelo nome.
 const ATTRIBUTE_TYPES: readonly string[] = ['f32', 'vec3f', 'color', 'i32', 'bool'];
-const ATTRIBUTE_DOMAINS: readonly string[] = ['point', 'face', 'instance'];
+const ATTRIBUTE_DOMAINS: readonly string[] = ['point', 'face', 'instance', 'cell'];
 /** As partes de `a.b.c…` quando são exatamente `count`; senão `undefined`. */
 const parts = (rest: string, count: number): string[] | undefined => {
     const list = rest.split('.');
@@ -209,7 +244,7 @@ defaultNodeRegistry.family('input.attribute.', (rest) => {
 defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
     const p = parts(rest, 4);
     if (p === undefined || !ATTRIBUTE_TYPES.includes(p[3]!)) return undefined;
-    const known = ['mesh.point', 'mesh.face', 'points.point', 'instances.instance'];
+    const known = ['mesh.point', 'mesh.face', 'points.point', 'instances.instance', 'cells.cell'];
     if (!known.includes(`${p[0]}.${p[1]}`)) return undefined;
     return storeAttribute(
         p[2]!,
@@ -217,6 +252,24 @@ defaultNodeRegistry.family('set.storeAttribute.', (rest) => {
         p[1] as AttributeDomain,
         p[0] as AttributeCarrier,
     );
+});
+// A malha em anéis leva o nome do atributo de altura no nome (spec 050).
+defaultNodeRegistry.family('set.cellsMesh.', (rest) => {
+    // altura[.deslocamento[.marcas]]; '-' no lugar do deslocamento = sem ele.
+    const [height, shift, marks, ...more] = rest.split('.');
+    const ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
+    if (height === undefined || !ident.test(height) || more.length > 0) return undefined;
+    if (shift !== undefined && shift !== '-' && !ident.test(shift)) return undefined;
+    if (marks !== undefined && !ident.test(marks)) return undefined;
+    return cellsMesh(height, shift === '-' ? undefined : shift, marks);
+});
+// O nó que lê uma célula vizinha leva o atributo, o tipo e o deslocamento no nome (spec 050).
+defaultNodeRegistry.family('input.cellNeighbor.', (rest) => {
+    const p = parts(rest, 4);
+    if (p === undefined || !ATTRIBUTE_TYPES.includes(p[1]!)) return undefined;
+    const offset = [Number(p[2]), Number(p[3])] as const;
+    if (!offset.every(Number.isInteger)) return undefined;
+    return cellNeighbor(p[0]!, p[1] as AttributeType, offset);
 });
 defaultNodeRegistry.family('set.instanceOnPoints.carry.', (rest) => {
     const list = rest.split('.');

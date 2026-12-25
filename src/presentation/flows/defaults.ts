@@ -55,6 +55,13 @@ import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
 import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
 import { Transform } from '../../elements/scene/Transform';
 import { InstanceRange } from '../../elements/geometry/InstanceRange';
+import { OceanFlow } from '../../elements/water/OceanFlow';
+import { ShallowWater } from '../../elements/water/ShallowWater';
+import { ShallowWaterFlow } from '../../elements/water/ShallowWaterFlow';
+import { WaterBodyFlow } from '../../elements/water/WaterBodyFlow';
+import { WaterQueryFlow } from '../../elements/water/WaterQueryFlow';
+import { WaterNetwork } from '../../elements/water/WaterNetwork';
+import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { GraphFlow, GraphQueryFlow, type GraphFlowOptions } from '../../scene/graph/GraphFlow';
 import { RaySceneFlow } from '../../elements/raytrace/RaySceneFlow';
@@ -605,6 +612,32 @@ function createPresentationDefaults(flows: FlowRegistry): {
                 access: 'readWrite',
                 after: requestsAfter,
             }),
+            // Os níveis de altura do colisor do terreno (spec 050): o grafo do relevo os grava; o estágio dos colisores os
+            // leva ao campo no quadro seguinte, antes da física.
+            use.resource(SurfaceCollider, 'levels', {
+                access: 'write',
+                scope: 'entities',
+                ...(writesAfter === undefined ? {} : { after: writesAfter }),
+            }),
+            // A rede de água do relevo (spec 050): o grafo dela a grava no estágio dos grafos; o relevo que a lê (o grafo
+            // dos anéis, que lê a vista) roda no estágio de consulta, depois.
+            use.descriptor(
+                WaterNetwork.schema,
+                'field',
+                writesAfter === undefined ? { access: 'write' } : { after: ['GraphFlow'] },
+            ),
+            // As águas rasas (spec 050): o grafo da entidade grava o chão; o estágio delas avança a água; a malha da
+            // superfície (um grafo que consulta a água) roda no estágio de consulta, depois.
+            ...(writesAfter === undefined
+                ? [use.descriptor(ShallowWater.schema, 'ground', { access: 'write' })]
+                : [
+                      // O grafo do chão que lê a rede de água (`riverReach`) roda aqui.
+                      use.descriptor(ShallowWater.schema, 'ground', {
+                          access: 'write',
+                          after: ['GraphFlow'],
+                      }),
+                      use.descriptor(ShallowWater.schema, 'state', { after: ['ShallowWaterFlow'] }),
+                  ]),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined
                 ? []
@@ -636,6 +669,21 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // A composição das matrizes de mundo entre as rodadas dos grafos que consultam a cena (spec 049).
     const transformRoundRegistration = flows.register((ctx) => new TransformRoundFlow(ctx), {
         type: 'transformRound',
+        phase: 'transform',
+    });
+    // O mar por espectro (spec 050): as ondas de cada `Ocean` da cena, a cada quadro.
+    const oceanRegistration = flows.register((ctx) => new OceanFlow(ctx), {
+        type: 'ocean',
+        phase: 'transform',
+    });
+    // As águas rasas (spec 050): avançam depois de o grafo da entidade gravar o chão.
+    const shallowWaterRegistration = flows.register((ctx) => new ShallowWaterFlow(ctx), {
+        type: 'shallowWater',
+        phase: 'transform',
+    });
+    // A consulta da água num ponto (spec 050): a altura, a profundidade e a velocidade, com a água do quadro.
+    const waterQueryRegistration = flows.register((ctx) => new WaterQueryFlow(ctx), {
+        type: 'waterQuery',
         phase: 'transform',
     });
     // Céu físico (spec 033): as tabelas da atmosfera e a vista do céu.
@@ -859,6 +907,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'spatialQuery',
         phase: 'physics',
     });
+    // Os corpos rígidos na água ampla (spec 050): o empuxo e o arrasto, somados na reação dos corpos.
+    flows.register(() => new WaterBodyFlow(), {
+        type: 'waterBody',
+        phase: 'physics',
+    });
     // A torneira (spec 047, T027): as fontes que fazem nascer nos fluidos, no grupo de subpassos dos solvers de
     // partículas — antes deles, a cada passo.
     flows.register((ctx) => new FluidSourceFlow(ctx), {
@@ -914,6 +967,9 @@ function createPresentationDefaults(flows: FlowRegistry): {
             graphRegistration,
             graphQueryRegistration,
             transformRoundRegistration,
+            oceanRegistration,
+            shallowWaterRegistration,
+            waterQueryRegistration,
             skyRegistration,
             cloudNoiseRegistration,
             fluidFieldRegistration,

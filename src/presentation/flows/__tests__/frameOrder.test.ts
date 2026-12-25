@@ -322,11 +322,19 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
+            // Os níveis de altura do colisor do terreno (spec 050): o grafo os grava; o estágio dos colisores lê os do
+            // quadro anterior.
+            'GraphFlow → GraphQueryFlow: desc:Collider.levels',
             'GraphFlow → GraphQueryFlow: desc:Geometry.indices',
             'GraphFlow → GraphQueryFlow: desc:Geometry.indirect',
             'GraphFlow → GraphQueryFlow: desc:Geometry.vertices',
             'GraphFlow → GraphQueryFlow: desc:Geometry.wireEdges',
+            // As águas rasas (spec 050): o grafo da entidade grava o chão num dos dois estágios (o que lê a rede de
+            // água, no de consulta).
+            'GraphFlow → GraphQueryFlow: desc:ShallowWater.ground',
             'GraphFlow → GraphQueryFlow: desc:VirtualTextures.requests',
+            // A rede de água do relevo (spec 050): o grafo dela a grava; o do relevo, que lê a vista, a lê depois.
+            'GraphFlow → GraphQueryFlow: desc:WaterNetwork.field',
             'GraphFlow → GraphQueryFlow: pool:Transform',
             'GraphFlow → GraphQueryFlow: pool:VertexAttributes',
             'GraphFlow → TransformFlow: pool:Transform',
@@ -338,6 +346,8 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             // O gás (spec 047, T059) contorna os colisores: depois do solver rígido e dos colisores de superfície.
             'LCPFlow[LCPSchema] → GasFlow: pool:LCPSchema',
             'LCPFlow[LCPSchema] → TransformRoundFlow: pool:Transform',
+            // Os corpos na água (spec 050): o empuxo lê os corpos como o solver rígido os deixa.
+            'LCPFlow[LCPSchema] → WaterBodyFlow: pool:LCPSchema',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',
@@ -352,10 +362,12 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'SPHFlow[SPHSchema] → BodySleepFlow: pool:SPHSchema',
             'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
             'SurfaceColliderFlow[SurfaceCollider] → GasFlow: pool:SurfaceColliderCell',
+            'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Collider.levels',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indices',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.indirect',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Geometry.vertices',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: pool:Transform',
+            'SurfaceColliderFlow[SurfaceCollider] → WaterBodyFlow: pool:SurfaceColliderCell',
             // A fonte de malha (spec 047, T023) lê os índices das geometrias que o estágio das superfícies escreve.
             'SurfaceFlow → EmitterFlow: desc:Geometry.indices',
             'SurfaceFlow → TransformRoundFlow: pool:WorldTransform',

@@ -733,15 +733,30 @@ export interface PtInterfaceSample {
 
 /**
  * A normal de sombreamento na face `nf` (a geométrica `normal` voltada para o raio `d`): `shading` (no sentido de
- * `normal`; ausente = a geométrica) no sentido de `nf` e, se o raio a vê por trás, inclinada até vê-la de frente — a
- * regra de `refraction_shading_normal` do motor.
+ * `normal`; ausente = a geométrica) no sentido de `nf`; se o raio a vê por trás, inclinada até vê-la de frente; e se o
+ * reflexo especular nela cairia atrás da face, inclinada até ele sair rente a ela — a regra de
+ * `refraction_shading_normal` do motor.
  */
 function shadingFace(shading: Vec3 | undefined, normal: Vec3, nf: Vec3, d: Vec3): Vec3 {
     if (shading === undefined) return nf;
-    const ns = dot(normal, nf) < 0 ? scale(shading, -1) : shading;
+    const raw = dot(normal, nf) < 0 ? scale(shading, -1) : shading;
     const v = scale(d, -1);
-    const c = dot(ns, v);
-    return c <= 0 ? normalize(sub(ns, scale(v, c - 1e-3))) : ns;
+    const c = dot(raw, v);
+    const ns = c <= 0 ? normalize(sub(raw, scale(v, c - 1e-3))) : raw;
+    // O reflexo especular nela não cai atrás da face geométrica: inclinada para `nf` o mínimo que o deixa rente à face.
+    const iz = Math.max(dot(v, nf), 0);
+    const threshold = Math.min(0.9 * iz, 0.01);
+    const reflected = sub(scale(ns, 2 * dot(ns, v)), v);
+    if (dot(nf, reflected) >= threshold) return ns;
+    const side = sub(ns, scale(nf, dot(ns, nf)));
+    if (dot(side, side) <= 1e-12) return nf;
+    const x = normalize(side);
+    const ix = dot(v, x);
+    const a = Math.max(ix * ix + iz * iz, 1e-12);
+    const b = 2 * (a + iz * threshold);
+    const root = Math.sqrt(Math.max(b * b - 4 * a * (threshold + iz) ** 2, 0));
+    const nz2 = Math.min(Math.max((0.25 * (ix < 0 ? b + root : b - root)) / a, 0), 1);
+    return normalize(add(scale(x, Math.sqrt(1 - nz2)), scale(nf, Math.sqrt(nz2))));
 }
 
 /**

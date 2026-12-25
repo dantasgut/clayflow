@@ -1,0 +1,178 @@
+import { Entity } from '../../scene/contracts/Entity';
+import type { Resource } from '../../scene/contracts/Resource';
+import { ResourceState } from '../../scene/contracts/ResourceState';
+import { FieldType } from '../../scene/descriptors/FieldType';
+import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
+import { StructSchema } from '../../scene/descriptors/StructSchema';
+
+/** Opções de um `ShallowWater`. Unidades do SI. */
+export interface ShallowWaterOptions {
+    /** O centro do domínio no plano (x, z). Padrão (0, 0). */
+    readonly center?: readonly [number, number];
+    /** Células por lado: [em x, em z]. Padrão [256, 256]. */
+    readonly resolution?: readonly [number, number];
+    /** O lado de uma célula (m). Padrão 1. */
+    readonly cell?: number;
+    /** O passo de tempo (s). Padrão 1/120. A onda mais rápida não pode atravessar meia célula num passo. */
+    readonly step?: number;
+    /** Passos por quadro. Padrão 2 (com o passo padrão, o tempo real a 60 quadros por segundo). */
+    readonly stepsPerFrame?: number;
+    /** A gravidade (m/s²). Padrão 9,80665. */
+    readonly gravity?: number;
+    /** O coeficiente de Manning do fundo (s/m^(1/3)); 0 = sem atrito. Padrão 0,03 (leito natural). */
+    readonly manning?: number;
+    /** A profundidade (m) abaixo da qual a célula é seca. Padrão 10⁻⁴. */
+    readonly dry?: number;
+}
+
+/** Dado de um `ShallowWater` (layout de `ShallowWater.schema`). */
+export interface ShallowWaterData {
+    origin: [number, number];
+    cell: number;
+    step: number;
+    width: number;
+    height: number;
+    gravity: number;
+    manning: number;
+    dry: number;
+    steps: number;
+    _pad0: number;
+    _pad1: number;
+}
+
+const WordSchema = new StructSchema('ShallowWaterWord', { value: FieldType.vec4f });
+
+/**
+ * Um corpo de águas rasas (spec 050, US5): a água sobre um chão num domínio retangular em grade, simulada na GPU pelo
+ * `ShallowWaterFlow` — a profundidade e a velocidade por célula, com frentes, remansos, molhar e secar, a massa
+ * conservada. O descritor `ground` (um `vec4f` por célula: o chão, a fonte de água em m/s, o nível imposto ou −3·10³⁸, a
+ * profundidade inicial) é gravado pelo grafo da entidade (`shallowWaterInput`); o `state` (profundidade, velocidade em
+ * x na face oeste, em z na face sul, —) é o da simulação. Quem desenha a água, as partículas e as consultas leem dali
+ * (`shallowWaterSample`). Um por cena.
+ */
+export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
+    /** Os parâmetros (uniform). */
+    static readonly schema = new StructSchema(
+        'ShallowWater',
+        {
+            origin: FieldType.vec2f,
+            cell: FieldType.f32,
+            step: FieldType.f32,
+            width: FieldType.u32,
+            height: FieldType.u32,
+            gravity: FieldType.f32,
+            manning: FieldType.f32,
+            dry: FieldType.f32,
+            steps: FieldType.u32,
+            _pad0: FieldType.u32,
+            _pad1: FieldType.u32,
+        },
+        { addressSpace: 'uniform' },
+    );
+
+    /** O schema de um `vec4f` do estado e do chão. */
+    static readonly wordSchema = WordSchema;
+
+    state: ResourceState = ResourceState.Uninitialized;
+
+    /** @throws RangeError resolução fora de 4 a 2048, ou célula, passo ou gravidade não positivos. */
+    constructor(options: ShallowWaterOptions = {}) {
+        super();
+        const [width, height] = options.resolution ?? [256, 256];
+        const whole = (v: number): boolean => Number.isInteger(v) && v >= 4 && v <= 2048;
+        if (!whole(width) || !whole(height))
+            throw new RangeError(
+                `ShallowWater: resolution [${width}, ${height}] fora de 4 a 2048.`,
+            );
+        const positive = (name: string, value: number): number => {
+            if (!(value > 0) || !Number.isFinite(value))
+                throw new RangeError(`ShallowWater: ${name} ${value} tem de ser positivo.`);
+            return value;
+        };
+        const cell = positive('cell', options.cell ?? 1);
+        const center = options.center ?? ([0, 0] as const);
+        this.data = {
+            // A célula (i, j) tem o centro em origem + (i, j) · célula.
+            origin: [center[0] - 0.5 * (width - 1) * cell, center[1] - 0.5 * (height - 1) * cell],
+            cell,
+            step: positive('step', options.step ?? 1 / 120),
+            width,
+            height,
+            gravity: positive('gravity', options.gravity ?? 9.80665),
+            manning: Math.max(0, options.manning ?? 0.03),
+            dry: positive('dry', options.dry ?? 1e-4),
+            steps: Math.max(1, Math.trunc(options.stepsPerFrame ?? 2)),
+            _pad0: 0,
+            _pad1: 0,
+        };
+    }
+
+    /** As células do domínio. */
+    get cells(): number {
+        return this.rawData.width * this.rawData.height;
+    }
+
+    /** A resolução: [células em x, em z]. */
+    get resolution(): readonly [number, number] {
+        return [this.rawData.width, this.rawData.height];
+    }
+
+    /** O lado de uma célula (m). */
+    get cell(): number {
+        return this.rawData.cell;
+    }
+
+    /** O centro da célula (0, 0) no plano. */
+    get origin(): readonly [number, number] {
+        return [this.rawData.origin[0], this.rawData.origin[1]];
+    }
+
+    /** O centro do domínio: (x, 0, z). */
+    get center(): readonly [number, number, number] {
+        const d = this.rawData;
+        return [
+            d.origin[0] + 0.5 * (d.width - 1) * d.cell,
+            0,
+            d.origin[1] + 0.5 * (d.height - 1) * d.cell,
+        ];
+    }
+
+    /** Passos por quadro. */
+    get stepsPerFrame(): number {
+        return this.rawData.steps;
+    }
+
+    /**
+     * Conta as gravações do chão pelo grafo: quando muda, o estágio põe a água na profundidade inicial. Não é dado da
+     * entidade (escrevê-lo faria o grafo dela recomeçar).
+     */
+    seeded = 0;
+
+    /** Os passos que o estágio já gravou desde a última semente (o tempo simulado é `stepped` × o passo). */
+    stepped = 0;
+
+    getDescriptors(): readonly GPUDescriptor[] {
+        return [
+            { id: 'params', role: 'uniform', schema: ShallowWater.schema },
+            {
+                id: 'ground',
+                role: 'storage-rw',
+                schema: WordSchema,
+                upload: 'never',
+                count: this.cells,
+            },
+            {
+                id: 'state',
+                role: 'storage-rw',
+                schema: WordSchema,
+                upload: 'never',
+                count: this.cells,
+            },
+        ];
+    }
+
+    getPipelineDescriptors(): readonly PipelineDescriptor[] {
+        return [];
+    }
+}

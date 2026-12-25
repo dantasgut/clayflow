@@ -20,6 +20,11 @@ import { noise, sampling } from '../../gpu/shaders/math';
 import { attributesLoad, attributesMix } from './attributeShaders';
 import { originWrite, SetOriginSchema } from './origin';
 import commonSource from '../../gpu/wgsl/nodes/set/set_common.wgsl?raw';
+import cellsSource from '../../gpu/wgsl/nodes/set/set_cells.wgsl?raw';
+import cellsMeshSource from '../../gpu/wgsl/nodes/set/set_cells_mesh.wgsl?raw';
+import cellsMeshCommonSource from '../../gpu/wgsl/nodes/set/set_cells_mesh_common.wgsl?raw';
+import cellsMeshTrianglesSource from '../../gpu/wgsl/nodes/set/set_cells_mesh_triangles.wgsl?raw';
+import cellFrameSource from '../../gpu/wgsl/nodes/set/set_cell_frame.wgsl?raw';
 import gridSource from '../../gpu/wgsl/nodes/set/set_grid.wgsl?raw';
 import displaceReadySource from '../../gpu/wgsl/nodes/set/set_displace_ready.wgsl?raw';
 import displaceSource from '../../gpu/wgsl/nodes/set/set_displace.wgsl?raw';
@@ -40,6 +45,10 @@ import compactSource from '../../gpu/wgsl/nodes/set/set_compact.wgsl?raw';
 import meshOutputSource from '../../gpu/wgsl/nodes/set/set_mesh_output.wgsl?raw';
 import pointsOutputSource from '../../gpu/wgsl/nodes/set/set_points_output.wgsl?raw';
 import {
+    CellGridSchema,
+    CellsParamsSchema,
+    CellsMeshParamsSchema,
+    SetCellSchema,
     DisplaceParamsSchema,
     DistributeParamsSchema,
     GridParamsSchema,
@@ -96,6 +105,12 @@ export const setResources = Object.freeze({
         schema: SetInstanceSchema,
         array: true,
     }),
+    cellsIn: storage('set_cells_in', 'read', { schema: SetCellSchema, array: true }),
+    cellsOut: storage('set_cells_out', 'read_write', { schema: SetCellSchema, array: true }),
+    cellGridIn: storage('cell_grid_in', 'read', { schema: CellGridSchema, array: true }),
+    cellGridOut: storage('cell_grid_out', 'read_write', { schema: CellGridSchema, array: true }),
+    cellsParams: params('cells_params', CellsParamsSchema),
+    cellsMesh: params('cells_mesh', CellsMeshParamsSchema),
     u32In: storage('set_u32_in', 'read', { wgsl: 'u32', array: true }),
     u32Out: storage('set_u32_out', 'read_write', { wgsl: 'u32', array: true }),
     /** Registros `SetCount` do grafo, em leitura (`set_count_level`, kernels despachados pelo mesmo registro). */
@@ -135,6 +150,84 @@ export const setCommon = wgslModule({
     source: commonSource,
     requires: [SCAN_GROUP.module],
 });
+
+/** Entrada `center` de `set.cells` (spec 050): o centro do campo por regra; pronto, o do parâmetro `center`. */
+export const cellsCenter: BindablePoint = Object.freeze({
+    name: 'cells_center',
+    ready: wgslModule({
+        name: 'cells_center_ready',
+        source: '// O centro pronto do nó `set.cells` (spec 050): o do parâmetro `center` (chega em `position`).\nfn cells_center(position: vec3f, normal: vec3f, uv: vec2f, index: u32) -> vec3f {\n    return position;\n}',
+    }),
+});
+
+/** `set.cells` (spec 050). */
+export const setCells = wgslModule({
+    name: 'set_cells',
+    source: cellsSource,
+    requires: [setCommon, R.cellsParams, R.cellGridOut, cellsCenter.ready],
+    structs: [CellsParamsSchema, CellGridSchema],
+});
+
+/** A altura da amostra `index` do campo, para `set.cellsMesh`: pronto, zero (o campo sem o atributo de altura). */
+export const cellsMeshHeight: BindablePoint = Object.freeze({
+    name: 'cells_mesh_height',
+    ready: wgslModule({
+        name: 'cells_mesh_height_ready',
+        source: '// Sem o atributo de altura no campo: a malha fica plana (spec 050).\nfn cells_mesh_height(index: u32) -> f32 {\n    return 0.0;\n}',
+    }),
+});
+
+/** O deslocamento horizontal da amostra `index` do campo, para `set.cellsMesh`: pronto, nenhum. */
+export const cellsMeshShift: BindablePoint = Object.freeze({
+    name: 'cells_mesh_shift',
+    ready: wgslModule({
+        name: 'cells_mesh_shift_ready',
+        source: '// Sem atributo de deslocamento no campo: o vértice fica no ponto da grade (spec 050).\nfn cells_mesh_shift(index: u32) -> vec3f {\n    return vec3f(0.0);\n}',
+    }),
+});
+
+/** A coordenada de textura da amostra `index` do campo, para `set.cellsMesh`: pronta, o ponto do plano. */
+export const cellsMeshMark: BindablePoint = Object.freeze({
+    name: 'cells_mesh_mark',
+    ready: wgslModule({
+        name: 'cells_mesh_mark_ready',
+        source: '// Sem atributo de marcas no campo: a coordenada de textura é o ponto do plano (spec 050).\nfn cells_mesh_mark(index: u32, plane: vec2f) -> vec2f {\n    return plane;\n}',
+    }),
+});
+
+/** Os retângulos e as contagens da malha em anéis (spec 050). */
+const cellsMeshCommon = wgslModule({
+    name: 'set_cells_mesh_common',
+    source: cellsMeshCommonSource,
+});
+
+/** `set.cellsMesh` (spec 050): os vértices da malha em anéis de um campo de vários níveis. */
+export const setCellsMesh = wgslModule({
+    name: 'set_cells_mesh',
+    source: cellsMeshSource,
+    requires: [
+        setCommon,
+        cellsMeshCommon,
+        R.cellsMesh,
+        R.cellGridIn,
+        R.verticesOut,
+        cellsMeshHeight.ready,
+        cellsMeshShift.ready,
+        cellsMeshMark.ready,
+    ],
+    structs: [CellsMeshParamsSchema, CellGridSchema, MeshVertexSchema],
+});
+
+/** `set.cellsMesh`: os triângulos (os índices não dependem do campo). */
+export const setCellsMeshTriangles = wgslModule({
+    name: 'set_cells_mesh_triangles',
+    source: cellsMeshTrianglesSource,
+    requires: [setCommon, cellsMeshCommon, R.cellsMesh, R.trianglesOut],
+    structs: [CellsMeshParamsSchema, MeshTriangleSchema],
+});
+
+/** A célula em avaliação e o índice das vizinhas (spec 050). */
+export const cellFrame = wgslModule({ name: 'set_cell_frame', source: cellFrameSource });
 
 /** `set.grid`. */
 export const setGrid = wgslModule({

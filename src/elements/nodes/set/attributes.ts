@@ -31,7 +31,11 @@ import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslReso
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
 import { fixedPoint, setCount } from '../../gpu/compute/shaders';
+import { cellNeighborBindings } from './cellNeighbor';
 import {
+    CELLS,
+    CellGridSchema,
+    SetCellSchema,
     INSTANCES,
     MESH,
     MeshTriangleSchema,
@@ -39,7 +43,7 @@ import {
     SetInstanceSchema,
     SetPointSchema,
 } from './schemas';
-import { setCommon, setResources as R } from './shaders';
+import { cellFrame, setCommon, setResources as R } from './shaders';
 import { SetNodeKernels } from './SetNodeKernels';
 
 // Atributos com nome na geometria de um grafo (spec 049, US1): ler um atributo numa regra e guardar o valor de uma
@@ -97,9 +101,9 @@ const storeParams = wgslResource({
 
 /**
  * A geometria em que um atributo é guardado: a malha (por ponto ou por face), a nuvem de pontos (por ponto) ou as cópias
- * (por cópia).
+ * (por cópia) ou o campo em grade (por célula, spec 050).
  */
-export type AttributeCarrier = 'mesh' | 'points' | 'instances';
+export type AttributeCarrier = 'mesh' | 'points' | 'instances' | 'cells';
 
 /**
  * O contexto do elemento `i` de cada (geometria, domínio): a posição, a normal e a coordenada de textura que a regra
@@ -152,6 +156,28 @@ export const ELEMENT_CONTEXT: Readonly<
         ].join('\n'),
         requires: [R.instancesIn],
         structs: [SetInstanceSchema],
+    },
+    // A amostra de um campo em grade (spec 050): o ponto dela no plano y = 0, a normal +y e, como coordenada de
+    // textura, a posição na grade em [0, 1]². O nível, a coluna, a linha e o tamanho da grade ficam à mão das
+    // leituras das vizinhas.
+    'cells.cell': {
+        code: [
+            '    let layer = cell_grid_in[0].width * cell_grid_in[0].height;',
+            '    cell_level = i / layer;',
+            '    cell_base = cell_level * layer;',
+            '    let grid = cell_grid_in[cell_level];',
+            '    // O nível que não mudou de lugar desde a última gravação fica como está.',
+            '    if (grid.fresh == 0u) { return; }',
+            '    let within = i - cell_base;',
+            '    cell_extent = vec2i(i32(grid.width), i32(grid.height));',
+            '    cell_size = grid.cell;',
+            '    cell_coord = vec2i(i32(within % grid.width), i32(within / grid.width));',
+            '    let position = vec3f(grid.origin_x + f32(cell_coord.x) * grid.cell, 0.0, grid.origin_z + f32(cell_coord.y) * grid.cell);',
+            '    let normal = vec3f(0.0, 1.0, 0.0);',
+            '    let uv = vec2f(cell_coord) / vec2f(max(cell_extent - vec2i(1), vec2i(1)));',
+        ].join('\n'),
+        requires: [R.cellGridIn, cellFrame],
+        structs: [CellGridSchema, SetCellSchema],
     },
     'points.point': {
         code: [
@@ -282,7 +308,7 @@ export function storeAttribute(
     const key = `${carrier}:${domain}:${name}:${type}`;
     const known = stores.get(key);
     if (known !== undefined) return known;
-    const geometry = { mesh: MESH, points: POINTS, instances: INSTANCES }[carrier];
+    const geometry = { mesh: MESH, points: POINTS, instances: INSTANCES, cells: CELLS }[carrier];
     const elements = geometry.domains[domain];
     if (elements === undefined || ELEMENT_CONTEXT[`${carrier}.${domain}`] === undefined)
         throw new RangeError(
@@ -310,24 +336,36 @@ export function storeAttribute(
                 [R.trianglesIn, 'triangles'],
                 [R.pointsIn, 'points'],
                 [R.instancesIn, 'instances'],
+                [R.cellGridIn, 'grid'],
             ]);
             k.kernel(
                 'store',
                 fused === undefined
                     ? shader
-                    : bindPoints(shader, new Map([[value.at, fused.module]])),
+                    : bindPoints(
+                          shader,
+                          new Map([
+                              [value.at, fused.module],
+                              // A regra de uma célula lê também as vizinhas (spec 050).
+                              ...(domain === 'cell'
+                                  ? cellNeighborBindings(fused.module, c.layout)
+                                  : []),
+                          ]),
+                      ),
                 'store_attribute_main',
                 [
                     ...(fused === undefined ? [] : [[fused.resource, fused.params] as const]),
                     [storeParams, k.params],
                     [R.countsRead, c.counts],
-                    ...context.requires.map(
-                        (r) =>
-                            [
-                                r as WgslResource,
-                                c.input(carrier, sources.get(r as WgslResource)!).buffer,
-                            ] as const,
-                    ),
+                    ...context.requires
+                        .filter((r) => sources.has(r as WgslResource))
+                        .map(
+                            (r) =>
+                                [
+                                    r as WgslResource,
+                                    c.input(carrier, sources.get(r as WgslResource)!).buffer,
+                                ] as const,
+                        ),
                     [attributesIn, c.attributes('input', carrier, domain)!.buffer],
                     [attributesOut, c.attributes('output', carrier, domain)!.buffer],
                 ],

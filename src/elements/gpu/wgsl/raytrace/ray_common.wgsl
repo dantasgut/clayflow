@@ -37,20 +37,27 @@ const RAY_INSTANCE_POINT_EMITTER: u32 = 0x04000000u;
 /** Distância de "sem acerto". */
 const RAY_MISS: f32 = 3.0e38;
 
-/** Espalha os 10 bits baixos a cada 3 bits. */
-fn ray_expand_bits(v: u32) -> u32 {
-    var x = v & 0x3FFu;
-    x = (x * 0x00010001u) & 0xFF0000FFu;
-    x = (x * 0x00000101u) & 0x0F00F00Fu;
-    x = (x * 0x00000011u) & 0xC30C30C3u;
-    x = (x * 0x00000005u) & 0x49249249u;
-    return x;
-}
-
-/** Código de Morton de 30 bits de um ponto normalizado em [0, 1]³ (x no bit mais alto de cada trio). */
-fn ray_morton(p: vec3f) -> u32 {
-    let q = vec3u(clamp(floor(p * 1024.0), vec3f(0.0), vec3f(1023.0)));
-    return (ray_expand_bits(q.x) << 2u) | (ray_expand_bits(q.y) << 1u) | ray_expand_bits(q.z);
+/**
+ * Código de 30 bits de um ponto normalizado em [0, 1]³ numa caixa de lados `extent`: cada bit divide ao meio o eixo em
+ * que a célula ainda é maior (num cubo, o código de Morton: x, y, z intercalados). Numa caixa achatada — um terreno ou um mar
+ * de quilômetros com metros de altura — os bits vão para os eixos largos, e as primitivas pequenas de perto da vista
+ * não caem todas na mesma célula.
+ */
+fn ray_morton_fit(p: vec3f, extent: vec3f) -> u32 {
+    var q = clamp(p, vec3f(0.0), vec3f(0.99999994));
+    var size = extent;
+    var code = 0u;
+    for (var b = 0u; b < 30u; b++) {
+        var axis = 0u;
+        if (size.y > size[axis]) { axis = 1u; }
+        if (size.z > size[axis]) { axis = 2u; }
+        let twice = q[axis] * 2.0;
+        let bit = floor(twice);
+        q[axis] = twice - bit;
+        size[axis] *= 0.5;
+        code = (code << 1u) | u32(bit);
+    }
+    return code;
 }
 
 /** Float → u32 com a mesma ordem (para `atomicMin`/`atomicMax`). */
@@ -62,6 +69,16 @@ fn ray_order_f32(x: f32) -> u32 {
 /** Inverso de `ray_order_f32`. */
 fn ray_unorder_f32(u: u32) -> f32 {
     return bitcast<f32>(select(~u, u ^ 0x80000000u, (u & 0x80000000u) != 0u));
+}
+
+/**
+ * O inverso da direção do raio para `ray_box`, finito: o componente nulo vira ±1e30 em vez de infinito. Com infinito,
+ * o raio paralelo a um eixo que passa exatamente na face de uma caixa (um raio vertical sobre um vértice de uma malha
+ * em grade) dava 0 × ∞ nas lâminas, e a caixa era perdida.
+ */
+fn ray_inverse(d: vec3f) -> vec3f {
+    let safe = select(d, select(vec3f(1e-30), vec3f(-1e-30), d < vec3f(0.0)), abs(d) < vec3f(1e-30));
+    return 1.0 / safe;
 }
 
 /**

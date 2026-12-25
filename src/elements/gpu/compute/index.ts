@@ -41,3 +41,4 @@ export type {
     GridTableView,
     SpatialHashGridOptions,
 } from './SpatialHashGrid';
+export { Fft, type FftOptions } from './Fft';

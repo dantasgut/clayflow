@@ -62,6 +62,32 @@ export const INSTANCES = setType(
     { instance: 'instances' },
 );
 
+/** Célula de um campo em grade (spec 050): um valor por célula; os outros são atributos com nome, por célula. */
+export const SetCellSchema = new StructSchema('SetCell', { value: FieldType.f32 });
+
+/**
+ * A grade de um nível de um campo (spec 050): a largura e a altura em amostras, o lado da célula (m), o canto de menor
+ * x e z (no referencial do dono do grafo), se o nível mudou na última gravação (`fresh`), a geração dos valores do
+ * grafo com que foi gravado e o número do nível. A amostra (x, y) fica em origem + (x, y) · célula.
+ */
+export const CellGridSchema = new StructSchema('CellGrid', {
+    width: FieldType.u32,
+    height: FieldType.u32,
+    cell: FieldType.f32,
+    fresh: FieldType.u32,
+    origin_x: FieldType.f32,
+    origin_z: FieldType.f32,
+    generation: FieldType.u32,
+    level: FieldType.u32,
+});
+
+/** Porta de campo em grade: as células e as grades (um registro por nível); atributos por célula. */
+export const CELLS = setType(
+    'cells',
+    { cells: SetCellSchema, grid: CellGridSchema },
+    { cell: 'cells' },
+);
+
 /** Porta de conjunto u32 (entrada e saída das primitivas: soma de prefixos, ordenação, compactação, redução). */
 export const U32S = setType('u32s', { values: SetU32Schema });
 
@@ -71,6 +97,40 @@ const uniform = { addressSpace: 'uniform' } as const;
 export const GridParamsSchema = new StructSchema(
     'GridParams',
     { nu: FieldType.u32, nv: FieldType.u32, size_u: FieldType.f32, size_v: FieldType.f32 },
+    uniform,
+);
+
+/** Parâmetros de `set.cells`: a grade do nível mais fino, os níveis, o centro dado e a geração dos valores. */
+export const CellsParamsSchema = new StructSchema(
+    'CellsParams',
+    {
+        width: FieldType.u32,
+        height: FieldType.u32,
+        cell: FieldType.f32,
+        levels: FieldType.u32,
+        center_x: FieldType.f32,
+        center_z: FieldType.f32,
+        generation: FieldType.u32,
+        always: FieldType.u32,
+        reach: FieldType.f32,
+        ground: FieldType.f32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+    },
+    uniform,
+);
+
+/** Parâmetros da cópia dos atributos por célula (`set.cellsRepeatBegin`, `set.cellsRepeatEnd`). */
+export const CellCopyParamsSchema = new StructSchema(
+    'CellCopyParams',
+    { elements_slot: FieldType.u32 },
+    uniform,
+);
+
+/** Parâmetros de `set.cellsMesh`: as células por lado de um nível e os níveis. */
+export const CellsMeshParamsSchema = new StructSchema(
+    'CellsMeshParams',
+    { cells: FieldType.u32, levels: FieldType.u32 },
     uniform,
 );
 

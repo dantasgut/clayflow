@@ -1,0 +1,194 @@
+// As águas rasas (spec 050, fase F) — o esquema de `water/reference/shallowWater.ts` (Chentanez & Müller, 2010; o
+// transporte que conserva o momento de Stelling & Duinmeijer, 2003; a escala das saídas de Mei, Decaudin & Hu, 2007):
+// grade deslocada, a profundidade `h` no centro da célula, a velocidade nas faces. O estado de uma célula (i, j) é
+// (h, a velocidade em x na face com (i − 1, j), a velocidade em z na face com (i, j − 1), —); as faces da borda do
+// domínio são paredes. O chão de uma célula é (a cota do chão, a fonte de água em m/s — chuva, nascente; negativa
+// tira —, o nível imposto ou −3e38 sem ele, a profundidade inicial).
+//
+// Um passo são três programas, cada um lendo `shallow_in` e gravando `shallow_out`:
+//   - `shallow_advect_main`: a velocidade levada pelo escoamento, na forma que conserva o momento.
+//   - `shallow_depth_main`: a profundidade pelos fluxos das faces com a profundidade a montante, as saídas de cada
+//     célula reduzidas na mesma proporção quando levariam mais água do que ela tem; a fonte e o nível imposto.
+//   - `shallow_surface_main`: o desnível da superfície acelera a água (a face entre uma célula seca e uma molhada
+//     abaixo do chão dela não deixa passar), o atrito do fundo (Manning, implícito) e o limite da velocidade.
+// `shallow_seed_main` põe a profundidade inicial, em repouso.
+// Requer: WORKGROUP_SIZE, shallow (os parâmetros), shallow_in, shallow_out, shallow_ground.
+
+fn shallow_size() -> vec2i {
+    return vec2i(i32(shallow.width), i32(shallow.height));
+}
+
+fn shallow_index(c: vec2i) -> u32 {
+    return u32(c.y) * shallow.width + u32(c.x);
+}
+
+// A profundidade da célula `c` (dentro do domínio).
+fn shallow_h(c: vec2i) -> f32 {
+    return shallow_in[shallow_index(c)].x;
+}
+
+// A velocidade em x na face oeste da coluna i (entre i − 1 e i), linha j: a linha presa ao domínio, a coluna a [0, nx];
+// as faces da borda valem zero.
+fn shallow_u(c: vec2i) -> f32 {
+    let n = shallow_size();
+    let i = clamp(c.x, 0, n.x);
+    if (i <= 0 || i >= n.x) { return 0.0; }
+    return shallow_in[shallow_index(vec2i(i, clamp(c.y, 0, n.y - 1)))].y;
+}
+
+// A velocidade em z na face sul da linha j (entre j − 1 e j), coluna i.
+fn shallow_w(c: vec2i) -> f32 {
+    let n = shallow_size();
+    let j = clamp(c.y, 0, n.y);
+    if (j <= 0 || j >= n.y) { return 0.0; }
+    return shallow_in[shallow_index(vec2i(clamp(c.x, 0, n.x - 1), j))].z;
+}
+
+// O fluxo (m²/s) pela face oeste da coluna i, linha j, com a profundidade de quem está a montante; fora das linhas do
+// domínio, zero.
+fn shallow_qx(c: vec2i) -> f32 {
+    let n = shallow_size();
+    if (c.y < 0 || c.y >= n.y) { return 0.0; }
+    let i = clamp(c.x, 0, n.x);
+    if (i <= 0 || i >= n.x) { return 0.0; }
+    let v = shallow_in[shallow_index(vec2i(i, c.y))].y;
+    return v * select(shallow_h(vec2i(i, c.y)), shallow_h(vec2i(i - 1, c.y)), v > 0.0);
+}
+
+// O fluxo pela face sul da linha j, coluna i.
+fn shallow_qz(c: vec2i) -> f32 {
+    let n = shallow_size();
+    if (c.x < 0 || c.x >= n.x) { return 0.0; }
+    let j = clamp(c.y, 0, n.y);
+    if (j <= 0 || j >= n.y) { return 0.0; }
+    let v = shallow_in[shallow_index(vec2i(c.x, j))].z;
+    return v * select(shallow_h(vec2i(c.x, j)), shallow_h(vec2i(c.x, j - 1)), v > 0.0);
+}
+
+fn shallow_cell(gid: vec3u, nwg: vec3u) -> vec3i {
+    let i = gid.x + gid.y * nwg.x * WORKGROUP_SIZE;
+    if (i >= shallow.width * shallow.height) { return vec3i(0, 0, -1); }
+    return vec3i(i32(i % shallow.width), i32(i / shallow.width), i32(i));
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn shallow_seed_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let at = shallow_cell(gid, nwg);
+    if (at.z < 0) { return; }
+    shallow_out[u32(at.z)] = vec4f(max(shallow_ground[u32(at.z)].w, 0.0), 0.0, 0.0, 0.0);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn shallow_advect_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let at = shallow_cell(gid, nwg);
+    if (at.z < 0) { return; }
+    let c = at.xy;
+    let here = shallow_in[u32(at.z)];
+    let scale = shallow.step / shallow.cell;
+    var u1 = 0.0;
+    if (c.x >= 1) {
+        u1 = here.y;
+        let depth = 0.5 * (shallow_h(c - vec2i(1, 0)) + here.x);
+        if (depth > shallow.dry) {
+            // Ao longo de x: os fluxos nos centros das duas células da face, com a velocidade a montante de cada um.
+            let left = 0.5 * (shallow_qx(c - vec2i(1, 0)) + shallow_qx(c));
+            let right = 0.5 * (shallow_qx(c) + shallow_qx(c + vec2i(1, 0)));
+            let along = right * select(shallow_u(c + vec2i(1, 0)), shallow_u(c), right >= 0.0)
+                - left * select(shallow_u(c), shallow_u(c - vec2i(1, 0)), left >= 0.0) - here.y * (right - left);
+            // Através (z): os fluxos de z nos dois cantos da face.
+            let low = 0.5 * (shallow_qz(c - vec2i(1, 0)) + shallow_qz(c));
+            let high = 0.5 * (shallow_qz(c + vec2i(-1, 1)) + shallow_qz(c + vec2i(0, 1)));
+            let across = high * select(shallow_u(c + vec2i(0, 1)), shallow_u(c), high >= 0.0)
+                - low * select(shallow_u(c), shallow_u(c - vec2i(0, 1)), low >= 0.0) - here.y * (high - low);
+            u1 = here.y - scale / depth * (along + across);
+        }
+    }
+    var w1 = 0.0;
+    if (c.y >= 1) {
+        w1 = here.z;
+        let depth = 0.5 * (shallow_h(c - vec2i(0, 1)) + here.x);
+        if (depth > shallow.dry) {
+            let low = 0.5 * (shallow_qz(c - vec2i(0, 1)) + shallow_qz(c));
+            let high = 0.5 * (shallow_qz(c) + shallow_qz(c + vec2i(0, 1)));
+            let along = high * select(shallow_w(c + vec2i(0, 1)), shallow_w(c), high >= 0.0)
+                - low * select(shallow_w(c), shallow_w(c - vec2i(0, 1)), low >= 0.0) - here.z * (high - low);
+            let left = 0.5 * (shallow_qx(c - vec2i(0, 1)) + shallow_qx(c));
+            let right = 0.5 * (shallow_qx(c + vec2i(1, -1)) + shallow_qx(c + vec2i(1, 0)));
+            let across = right * select(shallow_w(c + vec2i(1, 0)), shallow_w(c), right >= 0.0)
+                - left * select(shallow_w(c), shallow_w(c - vec2i(1, 0)), left >= 0.0) - here.z * (right - left);
+            w1 = here.z - scale / depth * (along + across);
+        }
+    }
+    shallow_out[u32(at.z)] = vec4f(here.x, u1, w1, 0.0);
+}
+
+// A fração das saídas da célula `c` que cabe na água que ela tem (1 = todas): fora do domínio, 1.
+fn shallow_keep(c: vec2i) -> f32 {
+    let n = shallow_size();
+    if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) { return 1.0; }
+    let out = max(0.0, -shallow_qx(c)) + max(0.0, shallow_qx(c + vec2i(1, 0))) + max(0.0, -shallow_qz(c))
+        + max(0.0, shallow_qz(c + vec2i(0, 1)));
+    let have = shallow_h(c) * shallow.cell / shallow.step;
+    return select(1.0, have / max(out, 1e-30), out > have);
+}
+
+// O fluxo pela face oeste de `c` com a escala das saídas da célula a montante.
+fn shallow_fx(c: vec2i) -> f32 {
+    let q = shallow_qx(c);
+    return q * select(shallow_keep(c), shallow_keep(c - vec2i(1, 0)), q > 0.0);
+}
+
+fn shallow_fz(c: vec2i) -> f32 {
+    let q = shallow_qz(c);
+    return q * select(shallow_keep(c), shallow_keep(c - vec2i(0, 1)), q > 0.0);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn shallow_depth_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let at = shallow_cell(gid, nwg);
+    if (at.z < 0) { return; }
+    let c = at.xy;
+    let here = shallow_in[u32(at.z)];
+    let ground = shallow_ground[u32(at.z)];
+    let net = shallow_fx(c) - shallow_fx(c + vec2i(1, 0)) + shallow_fz(c) - shallow_fz(c + vec2i(0, 1));
+    var h = max(0.0, here.x + shallow.step / shallow.cell * net);
+    // A fonte (chuva, nascente; negativa tira água) e o nível imposto (a borda aberta: o mar, o rio que segue).
+    h = max(0.0, h + shallow.step * ground.y);
+    if (ground.z > -1.0e30) { h = max(0.0, ground.z - ground.x); }
+    shallow_out[u32(at.z)] = vec4f(h, here.y, here.z, 0.0);
+}
+
+// A velocidade da face entre as células `a` (atrás) e `b` (à frente) depois do desnível da superfície, do atrito e do
+// limite.
+fn shallow_face(v: f32, a: vec2i, b: vec2i) -> f32 {
+    let ha = shallow_h(a);
+    let hb = shallow_h(b);
+    let ba = shallow_ground[shallow_index(a)].x;
+    let bb = shallow_ground[shallow_index(b)].x;
+    let dry_a = ha <= shallow.dry;
+    let dry_b = hb <= shallow.dry;
+    if (dry_a && dry_b) { return 0.0; }
+    if (dry_a && bb + hb <= ba) { return 0.0; }
+    if (dry_b && ba + ha <= bb) { return 0.0; }
+    var next = v - shallow.gravity * shallow.step / shallow.cell * ((bb + hb) - (ba + ha));
+    // O atrito do fundo (Manning), implícito: g n² |v| / h^(4/3).
+    if (shallow.manning > 0.0) {
+        let depth = max(0.5 * (ha + hb), shallow.dry);
+        next /= 1.0 + shallow.step * shallow.gravity * shallow.manning * shallow.manning * abs(next) / pow(depth, 4.0 / 3.0);
+    }
+    let limit = 0.5 * shallow.cell / shallow.step;
+    return clamp(next, -limit, limit);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn shallow_surface_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let at = shallow_cell(gid, nwg);
+    if (at.z < 0) { return; }
+    let c = at.xy;
+    let here = shallow_in[u32(at.z)];
+    var u = 0.0;
+    if (c.x >= 1) { u = shallow_face(here.y, c - vec2i(1, 0), c); }
+    var w = 0.0;
+    if (c.y >= 1) { w = shallow_face(here.z, c - vec2i(0, 1), c); }
+    shallow_out[u32(at.z)] = vec4f(here.x, u, w, 0.0);
+}

@@ -463,6 +463,51 @@ dependências de módulo (`requires`) e dois sub-grafos diferentes com o mesmo n
 (`serialization`); na leitura, versão diferente, tipo fora do registro e sub-grafo não declarado. Para serializar grafos
 com nós próprios (como o `myWaves` acima, que depende da `wgslLib.noise`), registre-os num `NodeRegistry`.
 
+### Campo em grade
+
+Além de malha, pontos e cópias, um grafo de geometria trabalha com um **campo em grade** (spec 050): células numa grade
+regular do plano xz, com valores por célula. É o conjunto para o que se calcula célula a célula olhando as vizinhas — a
+difusão, a erosão, o escoamento da água — e que depois vira altura, cor ou máscara.
+
+- `nodes.set.cells` cria o campo: `resolution` (colunas, linhas), `cell` (o lado da célula, em metros) e `center`.
+- Os valores são atributos com nome, por célula: `storeAttribute(nome, tipo, 'cell', 'cells')`. A regra recebe a
+  posição do centro da célula, a posição dela na grade em [0, 1]² (`uv`) e o índice; `attributeInput(nome, tipo, 'cell')`
+  lê o valor da própria célula.
+- `cellNeighbor(nome, tipo, [colunas, linhas])` lê, na regra, o atributo de uma célula vizinha como estava antes do nó
+  que avalia a regra (todas as células leem o mesmo estado); fora da grade vale a célula da borda mais perto.
+- Um trecho se repete entre `nodes.set.cellsRepeatBegin` e `nodes.set.cellsRepeatEnd` (`times` voltas): a cada volta
+  os nós do trecho leem o resultado da anterior. Com `perFrame`, o motor faz no máximo esse número de voltas por quadro
+  e continua nos seguintes; o que vem depois da repetição só é gravado no fim, e até lá vale o resultado anterior.
+  Repetição dentro de repetição é recusada na montagem.
+
+```ts
+// A média com as quatro vizinhas, 50 vezes: um pico que se espalha.
+const graph = new NodeGraph({
+    nodes: {
+        c: nodes.set.cells.with({ resolution: [256, 256], cell: 0.5 }),
+        p: graphArgument('position'),
+        len: nodes.math.length,
+        seed: storeAttribute('height', 'f32', 'cell', 'cells'),
+        open: nodes.set.cellsRepeatBegin,
+        self: attributeInput('height', 'f32', 'cell').with({}),
+        left: cellNeighbor('height', 'f32', [-1, 0]).with({}),
+        // … right, down, up, as somas e a multiplicação por 0,2 …
+        blur: storeAttribute('height', 'f32', 'cell', 'cells'),
+        close: nodes.set.cellsRepeatEnd.with({ times: 50 }),
+    },
+    links: [
+        ['c.cells', 'seed.cells'],
+        ['p.value', 'len.v'],
+        ['len.value', 'seed.value'],
+        ['seed.cells', 'open.cells'],
+        ['open.cells', 'blur.cells'],
+        // … a regra ligada em 'blur.value' …
+        ['blur.cells', 'close.cells'],
+        ['open.cells', 'close.begin'],
+    ],
+});
+```
+
 ## Biblioteca
 
 A biblioteca fica na C3, em `src/elements/nodes`, um subdiretório por categoria (`input/`, `math/`, `map/`, `color/`,

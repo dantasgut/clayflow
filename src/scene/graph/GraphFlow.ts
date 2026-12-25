@@ -33,6 +33,7 @@ import { GEOMETRY_ROUNDS } from './geometryRounds';
 import { orderGraphs, type GraphOrder } from './graphOrder';
 import {
     consultedChanged,
+    VIEW_TAG,
     movedByCpu,
     movedByGpu,
     queriedEntities,
@@ -158,6 +159,11 @@ interface Running {
     instances: SetNodeInstance[];
     /** Precisa ser refeito. */
     stale: boolean;
+    /**
+     * Onde a gravação está (spec 050): o passo da ordem de gravação e, numa repetição com teto por quadro, as voltas
+     * já gravadas. Volta ao começo quando o grafo termina ou quando um valor muda.
+     */
+    cursor: { step: number; iteration: number };
     /** Gravado neste quadro (fica limpo quando o quadro é enviado). */
     recorded: boolean;
     /** A leitura das contagens (capacidade excedida) está pedida ou em espera. */
@@ -168,6 +174,8 @@ interface Running {
     waiting: boolean;
     /** Os objetos da cena que as regras do grafo consultam (os `subject` dos nós de ponto). */
     queries: Resource[];
+    /** Alguma regra lê a vista ativa (spec 050): o grafo roda de novo quando a câmera ou o dono se movem. */
+    viewer: boolean;
     /** O último excesso avisado (`chave:pedido;…`): o mesmo excesso não avisa de novo. */
     warned: string;
 }
@@ -186,6 +194,80 @@ function isCompiled(r: Running): boolean {
     return r.tracked.every((t) => t.ready());
 }
 
+/** O módulo `root` tem `target` na árvore de dependências. */
+function requiresModule(root: WgslModule, target: WgslModule): boolean {
+    const seen = new Set<WgslModule>();
+    const walk = (m: WgslModule): boolean => {
+        if (m === target) return true;
+        if (seen.has(m)) return false;
+        seen.add(m);
+        return m.requires.some(walk);
+    };
+    return walk(root);
+}
+
+/** As voltas e o teto por quadro da repetição que o nó `end` fecha. */
+function repeatsOf(r: Running, end: number): { times: number; perFrame: number } {
+    const declared = r.instances[end]!.repeats?.() ?? { times: 1, perFrame: 0 };
+    return {
+        times: Math.max(1, Math.floor(declared.times)),
+        perFrame: Math.max(0, Math.floor(declared.perFrame)),
+    };
+}
+
+/**
+ * A gravação de `r` termina neste quadro (spec 050)? Não, se a repetição em que ela está (ou uma adiante) tem mais
+ * voltas a fazer que o teto por quadro dela.
+ */
+function finishes(r: Running): boolean {
+    const steps = r.plan.schedule;
+    for (let k = r.cursor.step; k < steps.length; k++) {
+        const step = steps[k]!;
+        if (step.kind !== 'repeat') continue;
+        const { times, perFrame } = repeatsOf(r, step.end);
+        const done = k === r.cursor.step ? r.cursor.iteration : 0;
+        if (perFrame > 0 && times - done > perFrame) return false;
+    }
+    return true;
+}
+
+/** O grafo `r` grava o resultado neste quadro: desatualizado, compilado e com a gravação terminando nele. */
+function writes(r: Running): boolean {
+    return r.stale && isCompiled(r) && finishes(r);
+}
+
+/**
+ * Grava os nós de `r` pela ordem de gravação, a partir de onde ela parou (spec 050). Numa repetição: o nó que abre uma
+ * vez; em cada volta, os nós do trecho — e, a partir da segunda, antes deles o resultado da anterior levado à entrada
+ * do trecho; no fim, o nó que fecha. Com teto por quadro, para ao atingi-lo e devolve `false`: o resto fica para o
+ * quadro seguinte e nada do que vem depois da repetição é gravado até lá.
+ */
+function recordSchedule(frame: Frame, r: Running): boolean {
+    const steps = r.plan.schedule;
+    while (r.cursor.step < steps.length) {
+        const step = steps[r.cursor.step]!;
+        if (step.kind === 'node') {
+            r.instances[step.node]!.record(frame);
+            r.cursor.step++;
+            continue;
+        }
+        const end = r.instances[step.end]!;
+        const { times, perFrame } = repeatsOf(r, step.end);
+        if (r.cursor.iteration === 0) r.instances[step.begin]!.record(frame);
+        const stop = perFrame > 0 ? Math.min(times, r.cursor.iteration + perFrame) : times;
+        for (let k = r.cursor.iteration; k < stop; k++) {
+            if (k > 0) end.feedback?.(frame);
+            for (const b of step.body) r.instances[b]!.record(frame);
+        }
+        r.cursor.iteration = stop;
+        if (stop < times) return false;
+        end.record(frame);
+        r.cursor = { step: r.cursor.step + 1, iteration: 0 };
+    }
+    r.cursor = { step: 0, iteration: 0 };
+    return true;
+}
+
 /** As faixas de instâncias das peças: gravadas neste quadro se algum grafo do estágio roda (spec 049). */
 function announceRanges(
     running: ReadonlyMap<EntityId, Running>,
@@ -193,7 +275,7 @@ function announceRanges(
     c: Ctx,
 ): void {
     let any = false;
-    for (const r of running.values()) any ||= r.stale && isCompiled(r);
+    for (const r of running.values()) any ||= writes(r);
     const slots = c.bound.slots as unknown as Record<
         string,
         { readonly entries: readonly { readonly resources: readonly Resource[] }[] } | undefined
@@ -207,16 +289,55 @@ function announceRanges(
     });
 }
 
+/**
+ * O que o grafo `r` consulta foi gravado neste quadro: ele roda de novo com os valores dos nós regravados — o campo em
+ * grade que só refaz o nível que mudou de lugar refaz todos (spec 050: o relevo que lê a rede de água).
+ */
+function refreshConsulting(r: Running, env: QueryEnvironment): void {
+    if (r.queries.length === 0 || !consultedChanged(r.queries, env)) return;
+    for (const instance of r.instances) instance.update();
+    r.stale = true;
+}
+
+/** Anuncia o que os nós de saída de `r` gravam fora do alvo do grafo, no quadro em que a gravação dele termina. */
+function announceOutputs(r: Running, c: Ctx): void {
+    const wrote = writes(r);
+    for (const instance of r.instances)
+        for (const out of instance.produces?.() ?? []) c.produced(out.resource, out.descId, wrote);
+}
+
 /** Os grafos cujo dono ou consultado teve a transformação escrita pela CPU rodam de novo (spec 049). */
 function markMoved(
     running: ReadonlyMap<EntityId, Running>,
     poolKey: string,
     ranges: readonly (readonly [number, number])[],
     env: QueryEnvironment,
+    camera: Resource | undefined,
 ): void {
-    for (const r of running.values())
-        if (r.queries.length > 0 && movedByCpu(r.queries, r.entity, poolKey, ranges, env))
+    for (const r of running.values()) {
+        const watched = watchedBy(r, camera);
+        if (watched !== undefined && movedByCpu(watched, r.entity, poolKey, ranges, env))
             r.stale = true;
+    }
+}
+
+/**
+ * Os objetos cuja transformação faz o grafo `r` rodar de novo (com a do dono): os que ele consulta e, se lê a vista, a
+ * câmera ativa. `undefined`: o grafo não depende de transformação nenhuma.
+ */
+function watchedBy(r: Running, camera: Resource | undefined): readonly Resource[] | undefined {
+    if (r.viewer) return camera === undefined ? r.queries : [...r.queries, camera];
+    return r.queries.length > 0 ? r.queries : undefined;
+}
+
+/** O grafo `r` roda de novo neste quadro pelo que lê da cena (spec 049, spec 050)? */
+function sceneChanged(r: Running, camera: Resource | undefined, env: QueryEnvironment): boolean {
+    const watched = watchedBy(r, camera);
+    if (watched === undefined) return false;
+    return (
+        (r.queries.length > 0 && consultedChanged(r.queries, env))
+        || movedByGpu(watched, r.entity, env)
+    );
 }
 
 /** A ordem de execução dos grafos (o consultado antes) e os grafos de um ciclo (spec 049, FR-023). */
@@ -266,6 +387,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private blocked = new Set<EntityId>();
     private cycleKey = '';
     private readonly reference: GraphFlowOptions['reference'];
+    /** A câmera ativa (o Resource do slot), para os grafos que leem a vista. */
+    private camera: Resource | undefined;
     /** O estágio escreve depois do dono dos dados (o de consulta). */
     private readonly late: boolean;
     private hasCamera = true;
@@ -374,6 +497,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                         this.bound = c.bound.slots.pools;
                         this.hasCamera =
                             c.bound.slots.camera !== undefined || this.reference === undefined;
+                        this.camera = c.bound.slots.camera?.resource;
                         this.track(
                             c.bound.slots.graphs.entries.map((e) => e.entityId),
                             [],
@@ -396,7 +520,13 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     run: (e, c) => {
                         // A transformação de um consultado (ou do dono) escrita pela CPU: os grafos que o consultam rodam.
                         if (e.type === 'poolWritten' && e.schema !== SetGraph.schema) {
-                            markMoved(this.running, e.poolKey, e.ranges, this.environment);
+                            markMoved(
+                                this.running,
+                                e.poolKey,
+                                e.ranges,
+                                this.environment,
+                                this.camera,
+                            );
                             return;
                         }
                         this.refresh();
@@ -415,18 +545,17 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                         for (const r of this.running.values()) {
                             if (r.plan.animated) r.stale = true;
                             // O que o grafo consulta foi gravado neste quadro: ele roda de novo, depois (spec 049).
-                            if (
-                                r.queries.length > 0
-                                && (consultedChanged(r.queries, this.environment)
-                                    || movedByGpu(r.queries, r.entity, this.environment))
-                            )
-                                r.stale = true;
+                            refreshConsulting(r, this.environment);
+                            if (sceneChanged(r, this.camera, this.environment)) r.stale = true;
+                            // O que os nós de saída gravam fora do alvo (spec 050: a rede de água), no quadro em que
+                            // a gravação termina.
+                            announceOutputs(r, c);
                             // Quem lê a geometria escrita (a estrutura de raios, spec 033) a refaz nos quadros em que
                             // o grafo a escreve.
                             if (
                                 r.target?.getDescriptors().some((d) => d.id === 'vertices') === true
                             )
-                                c.produced(r.target, 'vertices', r.stale && isCompiled(r));
+                                c.produced(r.target, 'vertices', writes(r));
                         }
                         // O estágio de consulta anuncia a intenção das cópias que os grafos dele gravam neste quadro: a rodada
                         // da composição só roda com ela (spec 049).
@@ -523,6 +652,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
         const reference = this.reference;
         if (reference === undefined || this.hasCamera || !r.plan.tags.has(reference.tag))
             return module;
+        // Só a regra que lê o referencial o tem na árvore (as outras regras do mesmo grafo ficam como estão).
+        if (!requiresModule(module, reference.point.ready)) return module;
         return bindPoints(module, new Map([[reference.point, reference.origin]]));
     }
 
@@ -531,7 +662,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
      * (depois de a estrutura de raios do quadro ter o que eles leem).
      */
     protected belongs(graph: SetGraph): boolean {
-        return graph.consults.length === 0;
+        return !graph.late;
     }
 
     /** Avisa que as rodadas não foram intercaladas (o estágio de consulta, fora do grupo). */
@@ -543,8 +674,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     protected record(frame: Frame, r: Running): void {
         // Editada a estrutura, o resultado anterior segue valendo até compilarem os programas novos (spec 049).
         if (!r.stale || !isCompiled(r)) return;
-        for (const instance of r.instances) instance.record(frame);
-        r.recorded = true;
+        // Com uma repetição de teto por quadro ainda em curso, o grafo segue desatualizado e continua no próximo.
+        r.recorded = recordSchedule(frame, r);
     }
 
     /** Os parâmetros de execução de novo (a geometria consultada pode ter entrado) e a ordem dos grafos. */
@@ -678,6 +809,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private rebindPools(ctx: Ctx): void {
         this.bound = ctx.bound.slots.pools;
         this.hasCamera = ctx.bound.slots.camera !== undefined || this.reference === undefined;
+        this.camera = ctx.bound.slots.camera?.resource;
         const pooled = Object.keys(this.targetPools);
         if (pooled.length === 0 && this.rangeOptions.length === 0) return;
         for (const [id, r] of this.running) {
@@ -713,6 +845,8 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             this.writeInputs(r);
             for (const instance of r.instances) instance.update();
             r.stale = true;
+            // Um valor novo no meio de uma repetição em curso: ela recomeça.
+            r.cursor = { step: 0, iteration: 0 };
         }
     }
 
@@ -781,6 +915,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             points,
             instances: [],
             stale: true,
+            cursor: { step: 0, iteration: 0 },
             recorded: false,
             checking: false,
             tracked: [],
@@ -788,6 +923,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             queries: subjectsOf(
                 plan.nodes.flatMap((n) => [...n.points.values()].map((p) => p.graph)),
             ),
+            viewer: plan.tags.has(VIEW_TAG),
             warned: '',
         };
         this.writeInputs(r);
@@ -970,7 +1106,7 @@ export class GraphQueryFlow extends GraphFlow implements SubstepSolver {
     readonly substepGroup = GEOMETRY_ROUNDS;
 
     protected override belongs(graph: SetGraph): boolean {
-        return graph.consults.length > 0;
+        return graph.late;
     }
 
     private warnedSequential = false;
@@ -1021,6 +1157,6 @@ function roundsOf(
 ): number {
     let rounds = 0;
     for (const [id, r] of running)
-        if (r.stale && isCompiled(r)) rounds = Math.max(rounds, (levels.get(id) ?? 0) + 1);
+        if (writes(r)) rounds = Math.max(rounds, (levels.get(id) ?? 0) + 1);
     return rounds;
 }

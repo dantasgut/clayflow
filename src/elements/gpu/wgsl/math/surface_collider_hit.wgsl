@@ -305,6 +305,111 @@ fn surface_mesh_cone(n: vec3f, face: vec3f, a: vec4f, b: vec4f) -> vec3f {
     return best;
 }
 
+// ── Os níveis de altura (spec 050) ────────────────────────────────────────────────────────────────────────────────
+// Modo 2: `ny` níveis de `nx` × `nx` alturas em volta de um centro, o nível l com a célula dobrada l vezes — os dados de
+// um campo em grade de vários níveis, gravados pelo grafo de geometria que desenha o terreno. Depois do cabeçalho vêm a
+// grade de cada nível (canto x, canto z, lado da célula, —) e as alturas (nível, linha, coluna). A altura num ponto é
+// a do nível mais fino que o contém, pelo triângulo da célula (os mesmos dois da malha desenhada, `set.cellsMesh`), e na
+// faixa de `(nx − 1)/8` células junto à borda dele os nós vão para os do nível seguinte, como na malha.
+
+// A grade do nível `level`: (canto x, canto z, lado da célula).
+fn surface_level_grid(c: SurfaceColliderInfo, base: u32, level: u32) -> vec3f {
+    return surface_field3(base, SURFACE_COLLIDER_HEADER + 4u * level);
+}
+
+// A altura no nó (x, z) do nível `level` (fora da grade, o da borda).
+fn surface_level_at(c: SurfaceColliderInfo, base: u32, level: u32, g: vec2i) -> f32 {
+    let q = vec2u(clamp(g, vec2i(0), vec2i(i32(c.nx) - 1)));
+    return surface_field(base, SURFACE_COLLIDER_HEADER + 4u * c.ny + level * c.nx * c.nx + q.y * c.nx + q.x);
+}
+
+// A altura e a inclinação (dh/dx, dh/dz) no nó `n` do nível `level` (diferenças centrais).
+fn surface_level_node(c: SurfaceColliderInfo, base: u32, level: u32, n: vec2i) -> vec3f {
+    let cell = surface_level_grid(c, base, level).z;
+    return vec3f(
+        surface_level_at(c, base, level, n),
+        (surface_level_at(c, base, level, n + vec2i(1, 0)) - surface_level_at(c, base, level, n - vec2i(1, 0))) / (2.0 * cell),
+        (surface_level_at(c, base, level, n + vec2i(0, 1)) - surface_level_at(c, base, level, n - vec2i(0, 1))) / (2.0 * cell),
+    );
+}
+
+// Quanto o nó `n` do nível `level` já é do nível seguinte (0 a 1): cresce na faixa junto à borda de fora, como na
+// malha desenhada (`set.cellsMesh`); 0 no último nível.
+fn surface_level_alpha(c: SurfaceColliderInfo, level: u32, n: vec2i) -> f32 {
+    if (level + 1u >= c.ny) { return 0.0; }
+    let cells = i32(c.nx) - 1;
+    let edge = min(min(n.x, cells - n.x), min(n.y, cells - n.y));
+    return clamp(1.0 - f32(edge) / f32(cells / 8), 0.0, 1.0);
+}
+
+// O nó `n` do nível `level` como a malha desenhada o tem: onde ele fica (em células do nível) e a altura com a
+// inclinação. Na faixa de transição o nó de coluna ou linha ímpar desliza para o vizinho par, e a altura e a inclinação
+// vão para as do nível seguinte nesse ponto.
+struct SurfaceLevelVertex {
+    at: vec2f,
+    value: vec3f,
+}
+
+fn surface_level_vertex(c: SurfaceColliderInfo, base: u32, level: u32, n: vec2i) -> SurfaceLevelVertex {
+    let own = surface_level_node(c, base, level, n);
+    let alpha = surface_level_alpha(c, level, n);
+    if (alpha <= 0.0) { return SurfaceLevelVertex(vec2f(n), own); }
+    let grid = surface_level_grid(c, base, level);
+    let next = surface_level_grid(c, base, level + 1u);
+    let even = n - (n & vec2i(1));
+    let at = vec2i(round((grid.xy + vec2f(even) * grid.z - next.xy) / next.z));
+    return SurfaceLevelVertex(
+        mix(vec2f(n), vec2f(even), alpha),
+        mix(own, surface_level_node(c, base, level + 1u, at), alpha),
+    );
+}
+
+// O valor (altura e inclinação) do triângulo (a, b, d) no ponto `g`, se `g` está nele: `w` = 1; fora, ou no triângulo
+// nulo, `w` = 0.
+fn surface_level_triangle(g: vec2f, a: SurfaceLevelVertex, b: SurfaceLevelVertex, d: SurfaceLevelVertex) -> vec4f {
+    let e1 = b.at - a.at;
+    let e2 = d.at - a.at;
+    let det = e1.x * e2.y - e1.y * e2.x;
+    if (abs(det) < 1e-9) { return vec4f(0.0); }
+    let q = g - a.at;
+    let u = (q.x * e2.y - q.y * e2.x) / det;
+    let v = (e1.x * q.y - e1.y * q.x) / det;
+    if (u < -1e-4 || v < -1e-4 || u + v > 1.0 + 1e-4) { return vec4f(0.0); }
+    return vec4f(a.value + (b.value - a.value) * u + (d.value - a.value) * v, 1.0);
+}
+
+// A célula `i` do nível no ponto `g`: os dois triângulos dela, como na malha — (a, c, b) e (b, c, e), com a diagonal
+// de b a c.
+fn surface_level_cell(c: SurfaceColliderInfo, base: u32, level: u32, i: vec2i, g: vec2f) -> vec4f {
+    let vb = surface_level_vertex(c, base, level, i + vec2i(1, 0));
+    let vc = surface_level_vertex(c, base, level, i + vec2i(0, 1));
+    let low = surface_level_triangle(g, surface_level_vertex(c, base, level, i), vb, vc);
+    if (low.w > 0.0) { return low; }
+    return surface_level_triangle(g, surface_level_vertex(c, base, level, i + vec2i(1, 1)), vc, vb);
+}
+
+fn surface_levels_hit(c: SurfaceColliderInfo, base: u32, local: vec3f) -> ColliderHit {
+    let cells = f32(c.nx - 1u);
+    for (var level = 0u; level < c.ny; level++) {
+        let grid = surface_level_grid(c, base, level);
+        let g = (local.xz - grid.xy) / grid.z;
+        if (!(g.x >= 0.0 && g.y >= 0.0 && g.x <= cells && g.y <= cells)) { continue; }
+        let i = vec2i(min(vec2u(g), vec2u(c.nx - 2u)));
+        var value = surface_level_cell(c, base, level, i, g);
+        // Na faixa de transição os nós deslizam até uma célula para o lado menor: o ponto pode estar no triângulo de
+        // uma célula vizinha do lado maior.
+        if (value.w == 0.0) { value = surface_level_cell(c, base, level, i + vec2i(1, 0), g); }
+        if (value.w == 0.0) { value = surface_level_cell(c, base, level, i + vec2i(0, 1), g); }
+        if (value.w == 0.0) { value = surface_level_cell(c, base, level, i + vec2i(1, 1), g); }
+        if (value.w == 0.0) { continue; }
+        // A distância pela altura do triângulo; a normal pela inclinação dos nós interpolada (contínua nas arestas).
+        let normal = normalize(vec3f(-value.y, 1.0, -value.z));
+        return ColliderHit((local.y - value.x) * normal.y, normal);
+    }
+    // Fora do último nível: sem terreno.
+    return surface_hit_far();
+}
+
 // Folga de contato do colisor que começa em `first` (somada ao raio de quem colide).
 fn surface_collider_margin(first: u32) -> f32 {
     return surface_field(first, 61u);
@@ -343,6 +448,7 @@ fn collider_hit_surface_local(first: u32, local: vec3f) -> ColliderHit {
 // A distância e a normal no espaço do colisor (a cópia em `base`): o campo de alturas, ou o de distâncias com a
 // distância exata dos triângulos perto da malha que os tem.
 fn surface_hit_local(c: SurfaceColliderInfo, base: u32, local: vec3f) -> ColliderHit {
+    if (c.mode == 2u) { return surface_levels_hit(c, base, local); }
     let lo = surface_field3(base, 0u);
     let hi = surface_field3(base, 4u);
     let extent = max(hi - lo, vec3f(1e-12));

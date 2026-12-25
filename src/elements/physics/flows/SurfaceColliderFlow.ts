@@ -32,6 +32,7 @@ import {
 } from '../../../scene/flows/slots';
 import { bindPoints } from '../../../scene/shaders/bindPoints';
 import { Time } from '../../../scene/time/Time';
+import { LevelsColliderCopy } from '../collision/LevelsColliderCopy';
 import type { EntityId } from '../../../scene/world/EntityId';
 import { SpaceFunction } from '../../extension/SpaceFunction';
 import { SurfaceFunction } from '../../extension/SurfaceFunction';
@@ -74,6 +75,8 @@ export interface SurfaceColliderSlots extends SlotMap {
     readonly functions: EntitiesSlot;
     /** Colisores de malha (P2): o campo construído dos triângulos do próprio colisor. */
     readonly meshes: EntitiesSlot;
+    /** Colisores de níveis de altura (spec 050): os níveis gravados pelo grafo da mesma entidade. */
+    readonly leveled: EntitiesSlot;
     /** Pool do campo (cabeçalho e valores de todos os colliders de superfície). */
     readonly fields: PoolSlot<false>;
     /** Funções `space` da cena (com alguma, a superfície anima). */
@@ -200,6 +203,9 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
         use.resource(GraphGeometry, 'vertices', { previous: true }),
         use.resource(GraphGeometry, 'indices', { previous: true }),
         use.resource(GraphGeometry, 'indirect', { previous: true }),
+        // Os níveis de altura que o grafo do terreno gravou (spec 050): levados ao campo no quadro seguinte, antes da
+        // física (o relevo não muda no tempo; os níveis só mudam de lugar com a vista).
+        use.resource(SurfaceCollider, 'levels', { previous: true }),
     ];
     readonly slots: SurfaceColliderSlots;
     /**
@@ -215,6 +221,8 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     private readonly pools: ResourceDirectory;
     private readonly work: WorkContext;
     private readonly states = new Map<EntityId, ColliderState>();
+    /** As cópias dos colisores de níveis de altura (spec 050) e quantos quadros ainda têm a gravar. */
+    private readonly leveled = new Map<EntityId, LeveledState>();
     private readonly warnedSteps = new Set<EntityId>();
     /** Pipeline da amostragem de cada colisor (pela função da entidade, ou a pronta), ativo ao compilar. */
     private readonly pointPipelines = new ExtensionPipelines<EntityId>();
@@ -248,6 +256,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 all: [ParametricSurface, SurfaceCollider, SurfaceFunction],
             }),
             meshes: slot.entities({ all: [MeshCollider] }),
+            leveled: slot.entities({ all: [SurfaceCollider, GraphGeometry] }),
             // Regrava o campo dos colisores que mudaram; os outros ficam como estavam.
             fields: slot.pool(SurfaceCollider.cellSchema.name, { access: 'readWrite' }),
             spaces: slot.entities({ all: [SpaceFunction] }),
@@ -396,6 +405,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 this.meshDirty = true;
             }
         }
+        recordLeveled(frame, this.leveled);
         // A faixa dos triângulos da malha escolhida por evento (`selectMesh`).
         if (this.meshRecordDirty) this.recordMesh(frame, bound);
     }
@@ -503,6 +513,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     private sync(ctx: Ctx): void {
         if (!this.dirty) return;
         this.dirty = false;
+        this.syncLeveled(ctx);
         const { colliders, functions, fields, meshes } = ctx.bound.slots;
         const present = new Set<EntityId>();
         for (const entry of [...colliders.entries, ...meshes.entries]) {
@@ -511,7 +522,13 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             present.add(id);
             // O colisor de malha (P2): as amostras são os vértices dos triângulos dele.
             const mesh = entry.resources.find((r): r is MeshCollider => r instanceof MeshCollider);
-            const shape = shapeOf(mesh ?? entry.get(SurfaceCollider));
+            const collider = mesh ?? entry.get(SurfaceCollider);
+            // Os níveis de altura (spec 050) são gravados pelo grafo de geometria do terreno, não assados aqui.
+            if (collider.mode === 'levels') {
+                present.delete(id);
+                continue;
+            }
+            const shape = shapeOf(collider);
             let st = this.states.get(id);
             if (st !== undefined && st.shape.key !== shape.key) {
                 this.releaseBuild(ctx, st);
@@ -763,6 +780,13 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 else st.stale = true;
             }
         }
+        // O dono de um colisor de níveis mudou de lugar: o cabeçalho é regravado.
+        for (const [id, st] of this.leveled) {
+            const slot = this.pools.poolSlotOf(poolKey, id);
+            if (slot === undefined) continue;
+            if (ranges.some(([first, count]) => slot >= first && slot < first + count))
+                st.pending = LEVELED_FRAMES;
+        }
     }
 
     /** Estado do colisor: o rascunho e os parâmetros como descritores do trabalho (a C2 aloca na hora). */
@@ -859,6 +883,50 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
      */
     private graphProduced(): void {
         markGraphMeshesStale(this.states, this.pools);
+        markLeveled(this.leveled, this.pools);
+    }
+
+    /**
+     * Os colisores de níveis de altura (spec 050): uma cópia por colisor, ligada aos níveis dele e ao pool dos campos.
+     * Sem os níveis ou o campo alocados, tenta de novo no próximo quadro.
+     */
+    private syncLeveled(ctx: Ctx): void {
+        const { leveled, fields, worlds } = ctx.bound.slots;
+        const present = new Set<EntityId>();
+        for (const entry of leveled.entries) {
+            const collider = entry.get(SurfaceCollider);
+            if (collider.mode !== 'levels') continue;
+            const id = entry.entityId;
+            present.add(id);
+            const levels = this.pools.bufferOf(collider, 'levels');
+            const first = fields.slotOf(id);
+            if (levels?.subkind !== 'storage' || first === undefined) {
+                this.dirty = true;
+                continue;
+            }
+            let st = this.leveled.get(id);
+            if (st === undefined) {
+                st = {
+                    copy: new LevelsColliderCopy(this.work, String(id)),
+                    geometry: entry.get(GraphGeometry),
+                    pending: 0,
+                };
+                this.leveled.set(id, st);
+            }
+            st.copy.prepare(levels, fields.buffer, {
+                first,
+                samples: collider.data.nx,
+                levels: collider.data.ny,
+                worldSlot: worlds?.slotOf(id) ?? NONE,
+                margin: collider.data.margin,
+            });
+            st.pending = LEVELED_FRAMES;
+        }
+        for (const [id, st] of this.leveled) {
+            if (present.has(id)) continue;
+            st.copy.dispose();
+            this.leveled.delete(id);
+        }
     }
 
     /** Libera as passadas da construção do colisor (a amostragem é de `pointPipelines`). */
@@ -897,7 +965,7 @@ function shapeOf(c: SurfaceCollider): Shape {
     const mesh = c instanceof MeshCollider ? c.triangleCount : 0;
     // Na malha, `nv` leva se ela é fechada (o sinal pela paridade).
     const [nu, nv] = mesh > 0 ? [0, (c as MeshCollider).closed ? 1 : 0] : c.sampling;
-    const mode = c.mode;
+    const mode = c.mode === 'distance' ? 'distance' : 'height';
     const cells = c.cellCount;
     const jfa: number[] = [];
     if (mode === 'distance') {
@@ -918,6 +986,34 @@ function shapeOf(c: SurfaceCollider): Shape {
         copies: c.data.copies,
         jfa,
     };
+}
+
+/**
+ * Quadros em que a cópia dos níveis é gravada depois de uma mudança (spec 050): o grafo grava os níveis depois deste
+ * estágio no quadro, e as matrizes de mundo lidas são as do quadro anterior — a mudança de um quadro chega no seguinte.
+ */
+const LEVELED_FRAMES = 2;
+
+/** Um colisor de níveis de altura: a cópia, a geometria do grafo que grava os níveis e os quadros a gravar. */
+interface LeveledState {
+    readonly copy: LevelsColliderCopy;
+    readonly geometry: GraphGeometry;
+    pending: number;
+}
+
+/** Os colisores de níveis cujo grafo gravou (o quadro anterior) têm a cópia a gravar. */
+function markLeveled(leveled: ReadonlyMap<EntityId, LeveledState>, pools: ResourceDirectory): void {
+    for (const st of leveled.values())
+        if (pools.isProduced(st.geometry, 'vertices')) st.pending = LEVELED_FRAMES;
+}
+
+/** Grava as cópias pendentes dos colisores de níveis (as que já compilaram). */
+function recordLeveled(frame: Frame, leveled: ReadonlyMap<EntityId, LeveledState>): void {
+    for (const st of leveled.values()) {
+        if (st.pending === 0 || !st.copy.ready()) continue;
+        st.copy.record(frame);
+        st.pending--;
+    }
 }
 
 /** Marca para refazer o colisor de cada malha cuja geometria de grafo foi reescrita (spec 049). */
