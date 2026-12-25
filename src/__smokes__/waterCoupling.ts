@@ -204,7 +204,8 @@ const stoneAt = (x: number): RigidBody =>
 async function caseStill(): Promise<void> {
     log('caso parado');
     const s = await scene(() => undefined);
-    await run(s.app, 120);
+    await run(s.app, 20);
+    await run(s.app, 100);
     const region = await regionOf(s);
     log(`  2 s sem toque: estado da região ${region.state}, partículas vivas ${region.alive}`);
     check(

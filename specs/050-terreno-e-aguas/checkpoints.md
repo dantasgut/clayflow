@@ -257,3 +257,8 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   região da GPU a cada 2 quadros e acorda ou adormece o solver; a água parada custava 3 ms de PBF por quadro, agora
   zero). O pedido negado vira o evento `waterRegionDenied`. Caso `custo` (SC-014): a região viva acrescenta 1,95 ms de
   GPU; as mesmas partículas num tanque com a mesma física custam 4,10 ms.
+- **Visto num quadro do aplicativo** (cena `pedra-no-lago`, 1280 × 720, perfil alto): o respingo e a coroa aparecem, e
+  a onda segue pelo lago. Três defeitos à vista, todos da junção que ainda não foi feita (T075, T076): a região é um
+  quadrado mais escuro (a malha da água do lago continua desenhada por cima da superfície das partículas — duas
+  camadas de água); a superfície das partículas é encaroçada ao lado da do lago, lisa; e com a região viva a cena cai
+  para 6 a 8 quadros por segundo.
