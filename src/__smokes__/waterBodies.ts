@@ -1,6 +1,7 @@
 // Spec 050 — Smoke dos corpos na água ampla (US7). Montado pelo caminho de autoria.
 //   - empuxo (SC-009): caixas de densidades diferentes soltas numa água parada (águas rasas, 2 m de fundo) assentam com
 //     a fração submersa da razão das densidades (a menos de 2 %); uma caixa mais densa que a água afunda.
+//   - ondas: uma balsa sobre o mar por espectro sobe e desce com as ondas e não afunda.
 //   - correnteza (SC-009): uma caixa solta num canal com água corrente chega à velocidade da correnteza (a menos de 5 %).
 import {
     Application,
@@ -8,6 +9,7 @@ import {
     createScene,
     graphArgument,
     nodes,
+    Ocean,
     RigidBody,
     shallowWater,
     Transform,
@@ -268,7 +270,43 @@ async function caseCurrent(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * O mar (US7): uma balsa solta sobre o mar por espectro boia e sobe e desce com as ondas — fica junto da superfície (o
+ * centro a menos da altura das ondas do nível do mar) e não afunda nem é lançada.
+ */
+async function caseWaves(): Promise<void> {
+    log('caso ondas');
+    let raft: RigidBody | undefined;
+    const app = await scene((a) => {
+        a.world.insert(new Ocean({ wind: 7, fetch: 80_000, level: 0, seed: 3 }));
+        a.world.insert(new WaterBodies({ water: 'ocean', density: 1025 }));
+        raft = new RigidBody({
+            shape: 'box',
+            halfExtents: [1.0, 0.2, 1.0],
+            mass: 1025 * 0.4 * 2 * 0.4 * 2,
+            position: [0, 0.3, 0],
+            linearDamping: 0,
+        });
+        a.world.insert(raft);
+    });
+    let [lowest, highest, travelled] = [Infinity, -Infinity, 0];
+    for (let round = 0; round < 20; round++) {
+        await run(app, 30);
+        const body = (await app.resources.read(raft!, 'body')) as { pos: number[] };
+        lowest = Math.min(lowest, body.pos[1]!);
+        highest = Math.max(highest, body.pos[1]!);
+        travelled = Math.hypot(body.pos[0]!, body.pos[2]!);
+    }
+    log(
+        `  a balsa em 10 s: o centro entre ${lowest.toFixed(2)} e ${highest.toFixed(2)} m (o nível do mar em 0); a ${travelled.toFixed(2)} m de onde foi solta`,
+    );
+    check(lowest > -1.5 && highest < 1.5, 'ondas: a balsa fica junto da superfície do mar');
+    check(highest - lowest > 0.05, 'ondas: a balsa sobe e desce com as ondas');
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    ondas: caseWaves,
     empuxo: caseBuoyancy,
     correnteza: caseCurrent,
 };
