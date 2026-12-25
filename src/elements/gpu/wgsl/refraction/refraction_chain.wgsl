@@ -812,10 +812,16 @@ fn refraction_chain_follow_one(j: u32) {
     // A interface lisa segue sempre sem sorteio — também o canal da dispersão já aberto e a dispersão adiada sem a vaga
     // do lobo menor, que antes iam pela roleta (os pontos coloridos que trocavam de um quadro para o outro): o lobo de
     // mais energia segue, o outro vai à vaga livre ou é cortado, e a energia cortada é medida (`truncated`).
-    // A interface áspera também (spec 050): os pesos dos dois lobos são a média das microfacetas candidatas
-    // (`REFRACTION_FACETS`), não o Fresnel de uma só — com a roleta, o reflexo que tocava a água de novo de raspão
-    // sumia inteiro numa fração dos pixels (os pontos escuros do mar).
-    let polished = !disperse;
+    // A interface áspera também, quando há vaga para o lobo menor (spec 050): os pesos dos dois lobos são a média das
+    // microfacetas candidatas (`REFRACTION_FACETS`), não o Fresnel de uma só — com a roleta, o reflexo que tocava a água
+    // de novo de raspão sumia inteiro numa fração dos pixels (os pontos escuros do mar). Sem vaga, ou com o lobo menor
+    // abaixo do corte, ela segue pela roleta, que não perde energia.
+    var rough_spare = NONE;
+    if (!smooth_node && !disperse && !replaying_exact) {
+        let least = p.weight * select(reflect_weight, transmit_weight, luminance(reflect_weight) > luminance(transmit_weight));
+        if (max(least.r, max(least.g, least.b)) >= REFRACTION_MINOR_CUT) { rough_spare = refraction_chain_spare(s); }
+    }
+    let polished = !disperse && (smooth_node || rough_spare != NONE);
     if (polished) {
         let reflects_major = luminance(reflect_weight) > luminance(transmit_weight);
         let major_dir = select(transmit_dir, reflect_dir, reflects_major);
@@ -828,7 +834,9 @@ fn refraction_chain_follow_one(j: u32) {
             // `REFRACTION_MINOR_CUT` do pixel, ele é truncado sem gastar a vaga nem as rodadas de um caminho.
             var spare = NONE;
             let minor_energy = p.weight * minor_weight;
-            if (max(minor_energy.r, max(minor_energy.g, minor_energy.b)) >= REFRACTION_MINOR_CUT) {
+            if (!smooth_node) {
+                spare = rough_spare;
+            } else if (max(minor_energy.r, max(minor_energy.g, minor_energy.b)) >= REFRACTION_MINOR_CUT) {
                 spare = refraction_chain_spare(s);
             }
             if (spare != NONE) {

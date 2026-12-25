@@ -47,12 +47,14 @@ const REFRACTION_LOOK_WEIGHT: f32 = 0.1;
 
 /**
  * Origem do raio que sai da interface no ponto `p` (face `nf`) na direção `dir`: andando sobre a própria linha do raio
- * até ficar a 2e-4·(tamanho das coordenadas) da superfície — a precisão do ponto cai com elas. Afastar pela normal
+ * até ficar a 1e-5·(tamanho das coordenadas) da superfície — a precisão do ponto cai com elas (~80 passos do
+ * arredondamento de f32). Era 2e-4: a 500 m da origem o raio rasante do reflexo do mar nascia metros adiante, debaixo da
+ * onda seguinte, e o reflexo se perdia (os pontos escuros do mar, spec 050). Afastar pela normal
  * desloca a linha de lado, e numa lupa (ampliação forte perto das dobras da cáustica) uma fração de milímetro no ponto
  * de saída cria ou apaga traços inteiros da imagem.
  */
 fn refraction_departure(p: vec3f, nf: vec3f, dir: vec3f) -> vec3f {
-    let gap = 2e-4 * max(1.0, max(abs(p.x), max(abs(p.y), abs(p.z))));
+    let gap = 1e-5 * max(1.0, max(abs(p.x), max(abs(p.y), abs(p.z))));
     return p + dir * (gap / max(abs(dot(dir, nf)), 0.05));
 }
 
