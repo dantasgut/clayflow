@@ -146,10 +146,10 @@ async function scene(
     app.world.insert(water);
     app.world.insert(new WaterBodies({ water: 'shallow' }));
     const wet = particleWater(water, {
-        capacity: 20000,
+        capacity: Number(new URLSearchParams(location.search).get('zzcap') ?? 20000),
         radius: 1,
         calm: options.calm ?? 1,
-        depth: DEPTH,
+        depth: Number(new URLSearchParams(location.search).get('zzdepth') ?? DEPTH),
         // `?look`: com a aparência da água nas partículas (o campo da superfície entra no quadro).
         ...(new URLSearchParams(location.search).get('look') === null
             ? {}

@@ -17,6 +17,7 @@ import {
     createScene,
     DirectionalLight,
     GraphGeometry,
+    SphereGeometry,
     RayQuery,
     RayScene,
     RigidBody,
@@ -607,6 +608,73 @@ async function caseRays(): Promise<void> {
  * chuva de todo o domínio; ao longo dos receptores o nível só desce; e na malha desenhada o fundo do rio principal só
  * desce (com a tolerância de uma célula) e fica abaixo do relevo sem a água.
  */
+// Um corpo entra na cena com ela rodando: a estrutura de raios ganha mais uma hierarquia e o buffer dos parâmetros da
+// construção é realocado. Os programas de cópia das malhas que já estavam ficavam ligados ao buffer antigo, e a GPU
+// recusava o quadro inteiro (a tela preta da cena `lago-de-montanha` quando a pedra era solta).
+async function caseEntry(): Promise<void> {
+    log('caso entrada');
+    const base: TerrainOptions = {
+        seed: 7,
+        cells: 64,
+        extent: 4000,
+        nearResolution: 0.5,
+        layers: [
+            { amplitude: 140, wavelength: 1500, octaves: 5 },
+            { amplitude: 1.5, wavelength: 40, octaves: 4 },
+        ],
+    };
+    const network = waterNetwork(terrainRelief(base), {
+        resolution: 96,
+        extent: 2850,
+        seaLevel: -25,
+        rain: 40,
+    });
+    const s = await scene({ ...base, water: network }, [0, 200, 0], [0, 0, 0], {
+        rays: true,
+        populate: (app) => {
+            app.world.insert(network);
+            const reach = riverReach(network, base, { resolution: [64, 64], cell: 0.5 });
+            app.world.insert(reach.water);
+            app.world.insert(
+                reach.surface
+                    .add(new StandardMaterial())
+                    .add(freshWater())
+                    .add(new Transform({ position: [...reach.water.center, 1] })),
+            );
+            app.world.insert(
+                freshWaters(network, { cells: 64, nearResolution: 0.5, extent: 4000 })
+                    .add(new StandardMaterial())
+                    .add(freshWater())
+                    .add(new Transform()),
+            );
+        },
+    });
+    const run = async (frames: number): Promise<void> => {
+        for (let f = 0; f < frames; f++) {
+            s.app.step(1 / 60);
+            if (f % 10 === 9) await nextGpuFrame(s.app);
+        }
+    };
+    await run(60);
+    const before = engineErrors.length;
+    // Mais duas malhas: a quinta hierarquia passa da capacidade dos parâmetros (4 regiões).
+    for (const x of [0, 2])
+        s.app.world.insert(
+            new RigidBody({ shape: 'sphere', radius: 0.5, mass: 100, position: [x, 190, 4] })
+                .add(new SphereGeometry({ radius: 0.5 }))
+                .add(new StandardMaterial()),
+        );
+    await run(40);
+    log(
+        `  erros da GPU: ${before} antes e ${engineErrors.length - before} depois de os corpos entrarem`,
+    );
+    check(
+        engineErrors.length === 0,
+        'entrada: um corpo entra na cena com terreno, rio, água doce e raios sem erro da GPU',
+    );
+    s.app.dispose();
+}
+
 async function caseNetwork(): Promise<void> {
     log('caso rede');
     const N = 96;
@@ -933,6 +1001,7 @@ async function caseNetwork(): Promise<void> {
 
 const CASES: Record<string, () => Promise<void>> = {
     rede: caseNetwork,
+    entrada: caseEntry,
     raios: caseRays,
     colisao: caseCollision,
     aneis: caseRings,

@@ -226,6 +226,8 @@ interface Blas {
     written: boolean;
     /** O que gravar neste quadro (decidido no `framePrepare`). */
     action: 'build' | 'refit' | 'none';
+    /** A geração dos parâmetros da construção com que os programas de cópia foram ligados. */
+    buildGeneration?: number;
     /**
      * Topologia nova no próximo quadro (esferas: marcada quando a espera do relógio vence, a cada
      * `REFIT_FRAMES` reajustes).
@@ -1645,9 +1647,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         const points =
             pool !== undefined ? { key: pool as object, source: pool as BindingSource } : vertices;
         if (points === undefined) return;
-        if (points.key === b.particlePool && b.gatherSpheres !== undefined) return;
+        // Os parâmetros da construção realocados (mais uma hierarquia na cena): o programa é refeito com o buffer novo,
+        // sem reconstruir a hierarquia — ligado ao antigo, o quadro inteiro era recusado (buffer destruído em uso).
+        const current = b.buildGeneration === this.params.generation;
+        if (points.key === b.particlePool && current && b.gatherSpheres !== undefined) return;
+        if (points.key !== b.particlePool) b.built = false;
         this.releaseGather(b);
-        b.built = false;
+        b.buildGeneration = this.params.generation;
         b.particlePool = points.key;
         b.gatherSpheres = this.work.work.pipelines.kernel({
             discriminator: `ray_scene:gather_spheres:${b.key}`,
@@ -1668,9 +1674,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             b.sources?.vertices.key === src.vertices.key
             && b.sources.indices === src.indices
             && b.sources.indirect === src.indirect;
-        if (same && b.gatherVertices !== undefined) return;
+        // Os parâmetros da construção realocados: os programas são refeitos com o buffer novo (ver `ensureGatherSpheres`).
+        const current = b.buildGeneration === this.params.generation;
+        if (same && current && b.gatherVertices !== undefined) return;
         if (!same) b.built = false;
         this.releaseGather(b);
+        b.buildGeneration = this.params.generation;
         b.sources = src;
         const asSource = (buf: AnyBufferSpec): BindingSource =>
             buf as Exclude<AnyBufferSpec, StagingBufferSpec>;

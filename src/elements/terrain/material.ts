@@ -45,13 +45,31 @@ export function terrainMaterial(options: TerrainMaterialOptions = {}): MaterialF
             s: nodes.input.surfaceSample(),
             at: nodes.math.split3,
             up: nodes.math.split3,
-            // A cor pela altura: areia, vegetação, terra alta, neve.
-            ground: nodes.color.ramp4.with({
-                stop0: [...(options.sand ?? [0.62, 0.56, 0.4]), sea + 0.5],
-                stop1: [...(options.grass ?? [0.13, 0.24, 0.07]), sea + 3],
-                stop2: [...(options.highland ?? [0.27, 0.24, 0.16]), tree],
-                stop3: [...(options.snow ?? [0.9, 0.92, 0.95]), snow],
+            // A cor pela altura: areia, vegetação, terra alta, neve. Cada troca numa faixa própria: a areia vira
+            // vegetação nos 2,5 m acima da praia, a vegetação segue até perto da linha das árvores e só na faixa final
+            // (um quinto da subida, até 60 m) dá lugar à terra alta, que clareia até a neve. Com uma rampa só, linear
+            // entre as paradas, um vale longe do nível do mar saía inteiro da cor da terra alta.
+            sandColor: nodes.math.value3.with({ value: [...(options.sand ?? [0.62, 0.56, 0.4])] }),
+            grassColor: nodes.math.value3.with({
+                value: [...(options.grass ?? [0.13, 0.24, 0.07])],
             }),
+            highColor: nodes.math.value3.with({
+                value: [...(options.highland ?? [0.27, 0.24, 0.16])],
+            }),
+            snowColor: nodes.math.value3.with({ value: [...(options.snow ?? [0.9, 0.92, 0.95])] }),
+            beach0: nodes.math.value.with({ value: sea + 0.5 }),
+            beach1: nodes.math.value.with({ value: sea + 3 }),
+            tree0: nodes.math.value.with({
+                value: tree - Math.min(60, 0.2 * Math.max(tree - sea - 3, 0)),
+            }),
+            tree1: nodes.math.value.with({ value: tree }),
+            snow1: nodes.math.value.with({ value: snow }),
+            toGrass: nodes.math.smoothstep,
+            toHigh: nodes.math.smoothstep,
+            toSnow: nodes.math.smoothstep,
+            low: nodes.math.mix3,
+            mid: nodes.math.mix3,
+            ground: nodes.math.mix3,
             // A rocha onde a encosta é íngreme (a normal longe da vertical).
             rock: nodes.math.value3.with({ value: [...(options.rock ?? [0.3, 0.28, 0.26])] }),
             steep: nodes.math.value.with({ value: slope - 0.1 }),
@@ -81,12 +99,29 @@ export function terrainMaterial(options: TerrainMaterialOptions = {}): MaterialF
         links: [
             ['s.world_position', 'at.v'],
             ['s.normal', 'up.v'],
-            ['at.y', 'ground.t'],
+            ['beach0.value', 'toGrass.edge0'],
+            ['beach1.value', 'toGrass.edge1'],
+            ['at.y', 'toGrass.x'],
+            ['tree0.value', 'toHigh.edge0'],
+            ['tree1.value', 'toHigh.edge1'],
+            ['at.y', 'toHigh.x'],
+            ['tree1.value', 'toSnow.edge0'],
+            ['snow1.value', 'toSnow.edge1'],
+            ['at.y', 'toSnow.x'],
+            ['sandColor.value', 'low.a'],
+            ['grassColor.value', 'low.b'],
+            ['toGrass.value', 'low.t'],
+            ['low.value', 'mid.a'],
+            ['highColor.value', 'mid.b'],
+            ['toHigh.value', 'mid.t'],
+            ['mid.value', 'ground.a'],
+            ['snowColor.value', 'ground.b'],
+            ['toSnow.value', 'ground.t'],
             ['steep.value', 'flat.edge0'],
             ['gentle.value', 'flat.edge1'],
             ['up.y', 'flat.x'],
             ['rock.value', 'color.a'],
-            ['ground.color', 'color.b'],
+            ['ground.value', 'color.b'],
             ['flat.value', 'color.t'],
             ...(options.water === true
                 ? ([
