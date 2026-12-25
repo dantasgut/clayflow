@@ -4,13 +4,18 @@
 //     posição da frente e o perfil a menos de 3 %).
 //   - repouso (SC-007): um lago sobre fundo irregular, com ilhas: depois de 10 000 passos a velocidade fica abaixo de
 //     10⁻⁴ m/s e a massa se conserva a 10⁻⁴.
+//   - rio (SC-008): um canal com fonte na cabeceira e nível imposto na foz — em regime, a mesma vazão em três seções,
+//     a profundidade do escoamento uniforme, e a malha da superfície com a água do próprio quadro.
 import {
     Application,
     Camera,
     createScene,
     graphArgument,
+    GraphGeometry,
     nodes,
     shallowWater,
+    shallowWaterSurface,
+    StandardMaterial,
     Transform,
     type ShallowWater,
     type ShallowWaterRules,
@@ -37,7 +42,10 @@ function check(ok: boolean, message: string): void {
     else failures.push(message);
 }
 
-async function scene(water: ShallowWater): Promise<Application> {
+async function scene(
+    water: ShallowWater,
+    populate?: (app: Application) => void,
+): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 128;
@@ -51,6 +59,7 @@ async function scene(water: ShallowWater): Promise<Application> {
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
     app.world.insert(new Camera({ fov: 1, near: 0.1, far: 100 }).add(new Transform()));
     app.world.insert(water);
+    populate?.(app);
     await app.whenReady({ timeoutMs: 120_000 });
     return app;
 }
@@ -277,7 +286,225 @@ async function caseRest(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * O rio (SC-008): um canal de 80 m com declive de 0,5 %, fundo de 4 m de largura e margens a 45°, alimentado por uma
+ * fonte de 3 m³/s na cabeceira e com o nível imposto na foz. Em regime, a vazão é a mesma em três seções (a menos de
+ * 1 %) e é a da fonte; a profundidade é a do escoamento uniforme de Manning; e a malha da superfície tem a altura da
+ * água do próprio quadro.
+ */
+async function caseRiver(): Promise<void> {
+    log('caso rio');
+    const [NX, NZ, CELL, STEP, PER] = [160, 32, 0.5, 1 / 120, 60];
+    const [SLOPE, HALF, FLOW, MANNING] = [0.005, 2, 3, 0.03];
+    const x = (i: number): number => (i - 0.5 * (NX - 1)) * CELL;
+    const z = (j: number): number => (j - 0.5 * (NZ - 1)) * CELL;
+    const bedAt = (px: number, pz: number): number =>
+        -SLOPE * px + Math.max(Math.abs(pz) - HALF, 0);
+    // A cabeceira: as quatro primeiras colunas, sobre o fundo; a foz: as duas últimas colunas.
+    const head = x(3) + 0.5 * CELL;
+    const mouth = x(NX - 3) + 0.5 * CELL;
+    const headCells = 4 * Math.round((2 * HALF) / CELL);
+    const rate = FLOW / (headCells * CELL * CELL);
+    const value = (id: string, v: number): Record<string, unknown> => ({
+        [id]: nodes.math.value.with({ value: v }),
+    });
+    /** Os nós comuns de uma regra: x, z, |z| − meia largura (≥ 0 nas margens). */
+    const frame = (t: string): { nodes: Record<string, unknown>; links: [string, string][] } => ({
+        nodes: {
+            [`${t}_at`]: graphArgument('position'),
+            [`${t}_xyz`]: nodes.math.split3,
+            [`${t}_abs`]: nodes.math.abs,
+            ...value(`${t}_half`, HALF),
+            [`${t}_over`]: nodes.math.sub,
+            ...value(`${t}_zero`, 0),
+            [`${t}_bank`]: nodes.math.max,
+            ...value(`${t}_slope`, -SLOPE),
+            [`${t}_fall`]: nodes.math.mul,
+            [`${t}_bed`]: nodes.math.add,
+        },
+        links: [
+            [`${t}_at.value`, `${t}_xyz.v`],
+            [`${t}_xyz.z`, `${t}_abs.x`],
+            [`${t}_abs.value`, `${t}_over.a`],
+            [`${t}_half.value`, `${t}_over.b`],
+            [`${t}_over.value`, `${t}_bank.a`],
+            [`${t}_zero.value`, `${t}_bank.b`],
+            [`${t}_xyz.x`, `${t}_fall.a`],
+            [`${t}_slope.value`, `${t}_fall.b`],
+            [`${t}_fall.value`, `${t}_bed.a`],
+            [`${t}_bank.value`, `${t}_bed.b`],
+        ],
+    });
+    /** 1 onde `port` < `edge` (com `sign` = 1) ou > `edge` (−1), 0 fora: um degrau. */
+    const side = (
+        t: string,
+        port: string,
+        edge: number,
+        sign: number,
+    ): { nodes: Record<string, unknown>; links: [string, string][]; out: string } => ({
+        nodes: {
+            ...value(`${t}_edge`, edge),
+            [`${t}_d`]: nodes.math.sub,
+            ...value(`${t}_k`, sign * 1e6),
+            [`${t}_s`]: nodes.math.mul,
+            [`${t}_c`]: nodes.math.clamp,
+        },
+        links: [
+            [`${t}_edge.value`, `${t}_d.a`],
+            [port, `${t}_d.b`],
+            [`${t}_d.value`, `${t}_s.a`],
+            [`${t}_k.value`, `${t}_s.b`],
+            [`${t}_s.value`, `${t}_c.x`],
+        ],
+        out: `${t}_c.value`,
+    });
+    const bedFrame = frame('bed');
+    const bed = {
+        nodes: bedFrame.nodes,
+        links: bedFrame.links,
+        output: 'bed_bed.value',
+    } as ShallowWaterRules['bed'];
+    // A fonte: a taxa na cabeceira (x < head) sobre o fundo (|z| < meia largura).
+    const srcFrame = frame('src');
+    const upstream = side('src_up', 'src_xyz.x', head, 1);
+    const inside = side('src_in', 'src_abs.value', HALF, 1);
+    const source = {
+        nodes: {
+            ...srcFrame.nodes,
+            ...upstream.nodes,
+            ...inside.nodes,
+            src_both: nodes.math.mul,
+            ...value('src_rate', rate),
+            src_out: nodes.math.mul,
+        },
+        links: [
+            ...srcFrame.links,
+            ...upstream.links,
+            ...inside.links,
+            [upstream.out, 'src_both.a'],
+            [inside.out, 'src_both.b'],
+            ['src_both.value', 'src_out.a'],
+            ['src_rate.value', 'src_out.b'],
+        ],
+        output: 'src_out.value',
+    } as ShallowWaterRules['bed'];
+    // O nível imposto na foz (x > mouth): o fundo do canal ali mais a profundidade do escoamento uniforme.
+    const NORMAL = 0.5;
+    const lvlFrame = frame('lvl');
+    const downstream = side('lvl_down', 'lvl_xyz.x', mouth, -1);
+    const level = {
+        nodes: {
+            ...lvlFrame.nodes,
+            ...downstream.nodes,
+            ...value('lvl_depth', NORMAL),
+            lvl_surface: nodes.math.add,
+            ...value('lvl_none', -3e38),
+            lvl_out: nodes.math.mix,
+        },
+        links: [
+            ...lvlFrame.links,
+            ...downstream.links,
+            ['lvl_fall.value', 'lvl_surface.a'],
+            ['lvl_depth.value', 'lvl_surface.b'],
+            ['lvl_none.value', 'lvl_out.a'],
+            ['lvl_surface.value', 'lvl_out.b'],
+            [downstream.out, 'lvl_out.t'],
+        ],
+        output: 'lvl_out.value',
+    } as ShallowWaterRules['bed'];
+    const water = shallowWater(
+        { resolution: [NX, NZ], cell: CELL, step: STEP, stepsPerFrame: PER, manning: MANNING },
+        { bed, source, level },
+    );
+    const surface = shallowWaterSurface(water);
+    const app = await scene(water, (a) => {
+        a.world.insert(
+            surface
+                .add(new StandardMaterial())
+                .add(new Transform({ position: [...water.center, 1] })),
+        );
+    });
+    const geometry = app.world
+        .resourcesOf(app.world.entityIdOfResource(surface)!)
+        .find((r) => r instanceof GraphGeometry)!;
+    /** A vazão (m³/s) pela face oeste da coluna `i`. */
+    const discharge = (s: Float32Array, i: number): number => {
+        let q = 0;
+        for (let j = 0; j < NZ; j++) {
+            const u = s[4 * (j * NX + i) + 1]!;
+            q += u * (u > 0 ? s[4 * (j * NX + i - 1)]! : s[4 * (j * NX + i)]!) * CELL;
+        }
+        return q;
+    };
+    let state = await stateOf(app, water);
+    let flows = [0, 0, 0];
+    for (let round = 0; round < 12; round++) {
+        await advance(app, water, water.stepped + 40 * PER);
+        state = await stateOf(app, water);
+        flows = [40, 80, 120].map((i) => discharge(state, i));
+        // Em regime: as três seções a menos de 0,2 % umas das outras.
+        if (Math.max(...flows) - Math.min(...flows) < 0.002 * FLOW && round >= 2) break;
+    }
+    const middle = Math.floor(NZ / 2);
+    const depth = state[4 * (middle * NX + 80)]!;
+    const speed = state[4 * (middle * NX + 80) + 1]!;
+    // O escoamento uniforme de Manning na seção (o fundo de 4 m e as margens a 45° até a profundidade h).
+    const manning = (h: number): number => {
+        const area = 2 * HALF * h + h * h;
+        const wet = 2 * HALF + 2 * Math.SQRT2 * h;
+        return (area * (area / wet) ** (2 / 3) * Math.sqrt(SLOPE)) / MANNING;
+    };
+    let [lo, hi] = [0.01, 3];
+    for (let k = 0; k < 60; k++) {
+        const mid = 0.5 * (lo + hi);
+        if (manning(mid) < FLOW) lo = mid;
+        else hi = mid;
+    }
+    const normal = 0.5 * (lo + hi);
+    log(
+        `  ${water.stepped} passos (${(water.stepped * STEP).toFixed(0)} s): a vazão nas três seções ${flows.map((q) => q.toFixed(4)).join(', ')} m³/s (a fonte: ${FLOW}); no meio do canal ${depth.toFixed(3)} m de fundo a ${speed.toFixed(2)} m/s (o escoamento uniforme de Manning: ${normal.toFixed(3)} m)`,
+    );
+    const spread = (Math.max(...flows) - Math.min(...flows)) / FLOW;
+    check(
+        spread < 0.01,
+        `rio: a vazão igual nas três seções (${(100 * spread).toFixed(3)} %; SC-008)`,
+    );
+    check(Math.abs(flows[1]! - FLOW) / FLOW < 0.01, 'rio: a vazão é a da fonte');
+    check(
+        Math.abs(depth - normal) / normal < 0.1,
+        `rio: a profundidade é a do escoamento uniforme (${depth.toFixed(3)} m, ${normal.toFixed(3)} m)`,
+    );
+    // A malha da superfície no mesmo quadro que o estado: a altura da água de cada célula molhada.
+    app.step(1 / 60);
+    await nextGpuFrame(app);
+    const now = await stateOf(app, water);
+    const series = app.resources.channelOf(geometry, 'vertices');
+    const raw = await readBuffer(
+        app,
+        series?.buffer(0) ?? app.resources.bufferOf(geometry, 'vertices')!,
+        'shallow_surface',
+    );
+    const vertices = new Float32Array(raw.buffer, raw.byteOffset, 8 * NX * NZ);
+    let [worst, wet] = [0, 0];
+    // Cada vértice da malha está sobre o centro de uma célula: a altura dele é a da água dela.
+    for (let k = 0; k < NX * NZ; k++) {
+        const [vx, vy, vz] = [vertices[8 * k]!, vertices[8 * k + 1]!, vertices[8 * k + 2]!];
+        const i = Math.round(vx / CELL + 0.5 * (NX - 1));
+        const j = Math.round(vz / CELL + 0.5 * (NZ - 1));
+        const h = now[4 * (j * NX + i)]!;
+        if (h <= 1e-4) continue;
+        wet++;
+        worst = Math.max(worst, Math.abs(vy - (bedAt(x(i), z(j)) + h)));
+    }
+    log(
+        `  a malha da superfície: ${wet} vértices sobre a água, a ${worst.toExponential(2)} m da altura dela no mesmo quadro`,
+    );
+    check(wet > 1000 && worst < 1e-4, 'rio: a malha da superfície tem a altura da água do quadro');
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    rio: caseRiver,
     barragem: caseDam,
     repouso: caseRest,
 };

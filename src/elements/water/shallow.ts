@@ -289,7 +289,8 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
     const size: [number, number] = [(width - 1) * water.cell, (height - 1) * water.cell];
     const graph = new NodeGraph({
         nodes: {
-            grid: nodes.set.grid.with({ resolution: [width, height], size }),
+            // A grade põe o primeiro eixo ao longo de z: a resolução e o tamanho vão trocados.
+            grid: nodes.set.grid.with({ resolution: [height, width], size: [size[1], size[0]] }),
             at: graphArgument('position'),
             // A grade nasce em volta da origem do dono (posto no centro do domínio): o ponto do corpo é o dela mais o
             // centro.
