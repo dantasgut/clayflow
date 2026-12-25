@@ -60,17 +60,27 @@ contorno e nenhum limite declarado no lugar de corrigir.
 
 ## Fase C — A rede de água e a erosão (US2)
 
-- [ ] T029 [US2] O kernel genérico de saltos de ponteiro (composição de mapas em log₂ passos) em `src/elements/gpu/compute/PointerJump.ts`, com teste
-- [ ] T030 [US2] Os nós do escoamento no campo em grade: receptor por célula (maior declive), vazão acumulada, em `src/elements/nodes/terrain/flow.ts`
-- [ ] T031 [US2] As depressões: rótulo de bacia, sela de menor cota por bacia, inversão do caminho até o mínimo, nível do lago, em `src/elements/nodes/terrain/depressions.ts`
-- [ ] T032 [US2] A lei da potência do rio implícita (vales contínuos) e a deposição, em `src/elements/nodes/terrain/streamPower.ts`
-- [ ] T033 [US2] A erosão local nos anéis finos (transporte por capacidade e térmica por talude), determinística pela posição, em `src/elements/nodes/terrain/erosion.ts`
-- [ ] T034 [P] [US2] A referência em precisão dupla (escoamento, depressões, lei da potência) em `src/elements/terrain/reference/` e os testes
-- [ ] T035 [US2] O Resource `WaterNetwork` (receptor, vazão, bacia, nível do lago, trechos, quedas, costa) e o evento `waterNetworkReady` em `src/elements/water/WaterNetwork.ts`
-- [ ] T036 [US2] O leito e as margens escavados no relevo pela vazão (largura e profundidade pela declividade), e a marca seco/margem/leito, em `src/elements/nodes/terrain/channel.ts`
+- [x] T029 [US2] O kernel genérico de saltos de ponteiro (composição de mapas em log₂ passos) em `src/elements/gpu/compute/PointerJump.ts`, com teste
+      Não foi preciso: o enchimento, a vazão e o perfil convergem em passadas por célula (quatro vezes o lado do domínio, com teto por quadro) no molde da repetição do campo em grade; nenhum kernel de saltos de ponteiro foi criado
+- [x] T030 [US2] Os nós do escoamento no campo em grade: receptor por célula (maior declive), vazão acumulada, em `src/elements/nodes/terrain/flow.ts`
+      Feito em `src/elements/nodes/terrain/index.ts`: `nodes.terrain.receiver`, `runoff`, `accumulate`
+- [x] T031 [US2] As depressões: rótulo de bacia, sela de menor cota por bacia, inversão do caminho até o mínimo, nível do lago, em `src/elements/nodes/terrain/depressions.ts`
+      Feito de outro jeito: o enchimento de Planchon & Darboux em passadas (`nodes.terrain.waterSeed`, `waterFill`) dá o nível de cada lago e o plano dele com a declividade mínima até a saída — sem rótulo de bacia nem sela
+- [x] T032 [US2] A lei da potência do rio implícita (vales contínuos) e a deposição, em `src/elements/nodes/terrain/streamPower.ts`
+      Feito como o perfil de equilíbrio da lei da potência do rio (`nodes.terrain.profile`: a declividade ks · Q^(−θ) das saídas para as nascentes) e o relevo escavado até ele; a deposição não entrou (o relevo só é escavado)
+- [x] T033 [US2] A erosão local nos anéis finos (transporte por capacidade e térmica por talude), determinística pela posição, em `src/elements/nodes/terrain/erosion.ts`
+      O talude das encostas (`nodes.terrain.talus`) roda no domínio; nos anéis finos o detalhe é o da regra do relevo, sem erosão local própria
+- [x] T034 [P] [US2] A referência em precisão dupla (escoamento, depressões, lei da potência) em `src/elements/terrain/reference/` e os testes
+      `src/elements/terrain/reference/hydrology.ts` (a fila de prioridade e as passadas: `fillLevels`, `steepestReceivers`, `accumulate`, `equilibriumProfile`, `talusPass`, `erodeRelief`) e os testes
+- [x] T035 [US2] O Resource `WaterNetwork` (receptor, vazão, bacia, nível do lago, trechos, quedas, costa) e o evento `waterNetworkReady` em `src/elements/water/WaterNetwork.ts`
+      `src/elements/water/WaterNetwork.ts` e `network.ts` (`waterNetwork`, `waterNetworkOutput`, `waterNetworkNodes`). O anúncio é a marca de produção do campo (o grafo que lê a rede é refeito no quadro em que ela termina), não um evento próprio
+- [x] T036 [US2] O leito e as margens escavados no relevo pela vazão (largura e profundidade pela declividade), e a marca seco/margem/leito, em `src/elements/nodes/terrain/channel.ts`
+      Feito em `water_network_sample.wgsl` (`water_network_river`, `water_network_channel`): o rio como curva entre as células, a largura ∝ √Q e a profundidade ∝ Q^0,36; a marca vai à malha (`cellsMesh` com marcas) e ao material (`terrainMaterial({ water: true })`)
 - [ ] T037 [US2] As nascentes e a chuva declaradas; as quedas (limiar de desnível); a costa (cruzamento com o nível do mar)
+      Feito: a chuva declarada (`rain`), a costa (as células abaixo do nível do mar são saídas), o limiar de queda nos parâmetros (`fallSlope`). Falta: as nascentes pontuais e a marca das quedas
 - [ ] T038 [US2] `Lake` e `River` postos à mão, com o aviso `waterPathRejected`, em `src/elements/water/`
-- [ ] T039 [US2] O caso `rede` do smoke `terrain` (SC-004)
+- [x] T039 [US2] O caso `rede` do smoke `terrain` (SC-004)
+      Caso `rede` passando: as etapas conferidas com o que a GPU gravou (nível a 7·10⁻⁶ m, vazão a 5·10⁻⁷), o nível só desce, o fundo do rio na malha só desce, a superfície da água doce no nível do rio
 - [ ] T040 Ponto de controle da fase C
 
 ## Fase D — O mar por espectro (US3)

@@ -105,3 +105,35 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
 - **Grão restante na água** (a costa, um quadro, câmera andando): 0,46 % dos pixels mais de 40 % abaixo dos vizinhos
   (0,19 % sem as cáusticas).
 - **A seguir**: a rede de água (fase C) e as águas rasas (fase F).
+
+## 2026-12-27 — Fase C: a rede de água e a erosão; a água doce; o ruído do mar
+
+- **A rede de água na GPU** (`waterNetwork(relevo, opções)`): um grafo de geometria sobre um campo em grade fixo (o
+  domínio: 512² células em 16 km por padrão) com as regras por célula em repetições — o enchimento das depressões
+  (Planchon & Darboux), o receptor pelo maior declive, a vazão acumulada, o perfil de equilíbrio dos rios (a lei da
+  potência do rio em regime), o relevo escavado até ele, o talude das encostas, e de novo o enchimento e a vazão sobre o
+  chão escavado. Com teto de passadas por quadro (96): o cálculo se espalha por alguns segundos sem quadro longo. O
+  resultado vai para o `WaterNetwork` (um campo por célula: chão escavado, nível, vazão, receptor, relevo de antes).
+- **O relevo lê a rede** (`terrain({ water })`): a altura é a regra do relevo menos o que a água escavou (interpolado
+  da grade do domínio) e, nos rios, o leito — o rio é a curva que passa pelos meios dos caminhos entre as células, com a
+  largura e a profundidade pela vazão, e o fundo só desce. A marca de leito e margem vai pela malha até o material.
+- **A água doce** (`freshWaters`, `freshWater`): a superfície dos rios e dos lagos da rede como malha em anéis (a
+  solução de regime: o nível ao longo do rio, o plano do lago). É o que se vê de longe; as águas rasas a refinam perto.
+- **Medido** (caso `rede`, domínio de 96²): o nível da água a 7·10⁻⁶ m do enchimento do chão que a GPU gravou, a vazão a
+  5·10⁻⁷, nenhuma encosta além do talude; a água que sai do domínio é a chuva de todo ele; o nível só desce ao longo dos
+  receptores; o fundo do rio na malha desenhada só desce e tem a profundidade da vazão; a superfície da água doce a
+  2·10⁻⁶ m do nível do rio. Contra a referência inteira em precisão dupla, 80 % das células a menos de 5 cm: no plano
+  de um lago duas vizinhas têm o mesmo declive, o arredondamento decide o receptor e a árvore dos rios muda ali.
+- **No motor**: o estágio dos grafos anuncia o que um nó de saída grava fora do alvo do grafo, e refaz (com todos os
+  níveis do campo) o grafo que o consulta; a posse de um descritor vale para o recurso que a entidade tem (um grafo sem
+  geometria de saída não derruba o estágio).
+- **Engano meu**: marquei a rede como calculada escrevendo num dado da entidade dela — isso fazia o grafo da rede
+  recomeçar, sem fim, e o relevo lia a rede pela metade. O primeiro teste passou por sorte (a câmera andava e refazia
+  os níveis). A marca agora vai no próprio campo, gravada pela GPU.
+- **O ruído do mar** (apontado pelo usuário): os pontos escuros vinham em blocos de 2 × 2 e faltava neles só o reflexo.
+  Duas causas: a origem do raio refletido era afastada 2·10⁻⁴ × a coordenada ao longo do raio (a 500 m, metros: o raio
+  rasante nascia debaixo da onda seguinte), e na segunda interface a roleta escolhia a transmissão e o reflexo sumia
+  inteiro. Pixels mais de 40 % abaixo dos vizinhos: 0,46 % → 0,03 %. Sobra um grão de 1,3 % entre dois quadros com tudo
+  parado, igual com e sem cáusticas, espalhamento e rugosidade — causa ainda não achada.
+- **Aberto da fase C**: as nascentes pontuais, a marca das quedas, `Lake` e `River` postos à mão (T038), a deposição
+  de sedimento; pontos brancos soltos em volta do rio na imagem do caso `rede`.
