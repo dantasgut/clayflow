@@ -872,7 +872,7 @@ async function caseNetwork(): Promise<void> {
         { app: s.app, eye: s.eye, geometry: freshGeometry! },
         freshWaterShape(network, freshOptions),
     );
-    let [afloat, sunk] = [0, 0];
+    let [afloat, dry] = [0, false];
     let [climb, above, deepest, before] = [0, 0, 0, Infinity];
     const profile: string[] = [];
     for (let k = 0; k <= 16; k++) {
@@ -914,15 +914,14 @@ async function caseNetwork(): Promise<void> {
         const [tx, tz] = [p2[0] - p0[0], p2[1] - p0[1]];
         const run = Math.hypot(tx, tz);
         const [x, z] = [p1[0] - (tz / run) * 60, p1[1] + (tx / run) * 60];
-        sunk =
-            meshHeight(mesh.vertices, mesh.indices, x, z)
-            - meshHeight(surface.vertices, surface.indices, x, z);
+        // Longe do rio a malha da água não existe (os vértices sem água saem dela): nenhum triângulo sobre o ponto.
+        dry = Number.isNaN(meshHeight(surface.vertices, surface.indices, x, z));
     }
     log(
-        `  a água doce: a superfície a ${afloat.toExponential(2)} m do nível do rio ao longo da curva; a 60 m do rio, ${sunk.toFixed(1)} m debaixo do chão`,
+        `  a água doce: a superfície a ${afloat.toExponential(2)} m do nível do rio ao longo da curva; a 60 m do rio, ${dry ? 'não há malha de água' : 'há malha de água'}`,
     );
     check(afloat < 0.02, 'rede: a superfície da água do rio está no nível dele');
-    check(sunk > 1, 'rede: longe do rio a superfície da água fica debaixo do chão');
+    check(dry, 'rede: longe do rio não há malha de água');
     // O trecho do rio como águas rasas: o chão do relevo com o leito, a água no nível da rede, o nível imposto na borda.
     {
         const [RN, RC] = [96, 0.5];
