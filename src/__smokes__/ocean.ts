@@ -11,7 +11,6 @@
 //   - repetivel (FR-018): o mesmo tempo e os mesmos parâmetros dão a mesma superfície, bit a bit; outra semente, outra.
 import {
     Application,
-    BoxGeometry,
     Camera,
     createScene,
     DirectionalLight,
@@ -311,34 +310,8 @@ async function seaScene(
     // O céu: o que a água reflete.
     app.world.insert(new Sky({ sun: light }));
     app.world.insert(new RayScene());
-    const sea = ocean(
-        new URLSearchParams(location.search).get('v')?.includes('flat') === true
-            ? { ...options, wind: 0.3 }
-            : options,
-    );
-    // EXPERIMENTO (descartável): variantes para medir de onde vem o custo do quadro.
-    const variant = new URLSearchParams(location.search).get('v');
-    const renderer = app.defaults.renderer as unknown as {
-        caustics: { enabled: boolean };
-        lightPaths: { refraction: boolean; reflection: boolean };
-        profile: string;
-    };
-    if (variant?.includes('nocaustics') === true) renderer.caustics.enabled = false;
-    if (variant?.includes('norefr') === true) renderer.lightPaths.refraction = false;
-    if (variant?.includes('low') === true) renderer.profile = 'low';
-    if (variant?.includes('nocaustics') === true) renderer.caustics.enabled = false;
-    if (variant?.includes('floor') === true)
-        app.world.insert(
-            new BoxGeometry({ size: [60_000, 1, 60_000] })
-                .add(new StandardMaterial({ albedo: [0.5, 0.45, 0.35, 1] }))
-                .add(new Transform({ position: [0, -30, 0, 1] })),
-        );
-    app.world.insert(
-        sea
-            .add(new StandardMaterial())
-            .add(seaWater(variant?.includes('noscatter') === true ? { scatter: [0, 0, 0] } : {}))
-            .add(new Transform()),
-    );
+    const sea = ocean(options);
+    app.world.insert(sea.add(new StandardMaterial()).add(seaWater()).add(new Transform()));
     const geometry = app.world
         .resourcesOf(app.world.entityIdOfResource(sea)!)
         .find((r) => r instanceof GraphGeometry)!;
@@ -511,18 +484,6 @@ async function caseSurface(): Promise<void> {
             count++;
         }
     const last = timings.slice(-40);
-    // EXPERIMENTO: os passes mais caros.
-    const sums = new Map<string, number>();
-    for (const t of last)
-        for (const [k, ms] of Object.entries(t.passesMs))
-            sums.set(k, (sums.get(k) ?? 0) + ms / last.length);
-    log(
-        `  passes: ${[...sums]
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 9)
-            .map(([k, ms]) => `${k} ${ms.toFixed(1)}`)
-            .join('; ')}`,
-    );
     const mean = (f: (t: GpuFrameTimedPayload) => number): number =>
         last.reduce((a, t) => a + f(t), 0) / Math.max(1, last.length);
     log(
@@ -555,25 +516,9 @@ async function coastScene(
         rotation: Transform.lookRotation([...eye], [...look], [0, 1, 0]),
     });
     app.world.insert(new Camera({ fov: Math.PI / 3, near: 0.1, far: 60_000 }).add(eyeOf));
-    const back = new URLSearchParams(location.search).get('sun') === 'back';
-    const sun = new DirectionalLight({
-        direction: back ? [0.5, -0.45, 0.3, 0] : [-0.5, -0.45, -0.3, 0],
-        intensity: 3,
-    });
+    const sun = new DirectionalLight({ direction: [-0.5, -0.45, -0.3, 0], intensity: 3 });
     app.world.insert(sun);
     app.world.insert(new Sky({ sun }));
-    const zv = new URLSearchParams(location.search).get('v') ?? '';
-    const zr = app.defaults.renderer as unknown as {
-        caustics: { enabled: boolean };
-        lightPaths: { refraction: boolean };
-        profile: string;
-    };
-    if (zv.includes('nocaustics')) zr.caustics.enabled = false;
-    if (zv.includes('norefr')) zr.lightPaths.refraction = false;
-    if (zv.includes('noreflect'))
-        (zr.lightPaths as unknown as { reflection: boolean }).reflection = false;
-    if (zv.includes('low')) zr.profile = 'low';
-    if (zv.includes('medium')) zr.profile = 'medium';
     app.world.insert(new RayScene());
     app.world.insert(
         terrain({ seed: 7 })
@@ -584,8 +529,7 @@ async function coastScene(
     app.world.insert(
         ocean({ wind: 9, fetch: 150_000, level, seed: 2 })
             .add(new StandardMaterial())
-            // EXPERIMENTO (descartável): variantes para medir de onde vem o custo.
-            .add(seaWater(zv.includes('noscatter') ? { scatter: [0, 0, 0] } : {}))
+            .add(seaWater())
             .add(new Transform()),
     );
     await app.whenReady({ timeoutMs: 240_000 });

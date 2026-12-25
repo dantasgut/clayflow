@@ -165,3 +165,27 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   do mar visto de cima (SC-006), o custo da costa (SC-013), a onda na costa, as águas rasas em volta da vista
   alimentadas pela rede, as nascentes pontuais, as quedas, `Lake` e `River` postos à mão, a edição do relevo sem quadro
   longo, a sombra com o plano distante da câmera a dezenas de quilômetros.
+
+## 2026-12-27 (noite) — O mar sem repetição, o trecho de rio, a consulta, as regressões e os portões
+
+- **O mar** agora é lido com uma mistura de três grades deslocadas por triângulo (não se repete: de 2 km de altura a
+  autocorrelação da superfície no lado da cascata das ondas médias é −0,08) e no nível de uma pirâmide de médias de cada
+  cascata, calculada a cada quadro (as ondas menores que o pixel saem da normal e entram na rugosidade). A pirâmide numa
+  passada só custava 6,6 ms (uma invocação somava 65 536 amostras); em duas passadas curtas ela some da lista.
+- **O trecho de rio do relevo em águas rasas** (`riverReach`): o chão do terreno com o leito, a água no nível da rede, o
+  nível imposto na borda. No caso `rede`: 0,77 m de água no leito, a superfície no nível da rede, 0,94 m/s rio abaixo.
+- **A consulta da água** (`WaterQuery`), as **nascentes** da rede, o aviso `waterUnavailable`, a medida M5 (águas rasas
+  de 512²: 1,04 ms por quadro; de 1024²: 3,37 ms).
+- **Regressões** (um smoke por vez): passam `rayScene`, `spatialQueries`, `meshCollider`, `parametricSurfaces`,
+  `caustics`, `nodeGraphs`, `transforms`, `render`, `views`, `farOrigin`, `integration`, `rigidContacts`, `stacking`,
+  `coupling`, `joints`, `particles`, `particleEffects`, `softSurface`, `fluidSurface`, `sky`, `lighting`, 14 casos do
+  `refraction`, os 12 casos do `fluidField` (um por vez: o smoke inteiro passa dos 20 minutos do prazo) e 7 casos do
+  `globalIllumination` (`furnace`, `dark`, `leak`, `stability`, `moving`, `response`, `budget`; os casos contra o
+  traçador da CPU não rodaram: o smoke inteiro passou dos 20 minutos).
+- **Uma regressão minha, achada pela bateria**: a ordenação nova da hierarquia de raios também era usada pela árvore dos
+  pares da colisão; a ordem das formas mudou a ordem em que o solver via os contatos, e a bacia do `meshCollider`
+  assentava a −3,7 mm (o limite é 3). A colisão voltou à ordem de sempre; a nova fica só na estrutura de raios.
+- **Não passa**: o caso `timing` do `fog` — a névoa a 4,31 % do quadro de medida contra 4,2 % (6,18 % logo depois de
+  outros smokes pesados). Não mexi na névoa; a medida já constava como instável nas pendências.
+- **Portões**: lint (0 erros), formatação, ciclos, código morto, tipos, 3 194 testes com cobertura, documentação e a
+  construção da biblioteca passam.
