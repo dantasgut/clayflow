@@ -57,6 +57,7 @@ import {
 } from './set';
 import { space } from './space';
 import { surface } from './surface';
+import { terrain as terrainRules } from './terrain';
 import { water } from './water';
 
 export { compareOps } from './condition';
@@ -179,6 +180,8 @@ export const nodes = {
     view: { position: viewPosition },
     /** As ondas do mar da cena numa regra (spec 050). */
     water,
+    /** As regras por célula da rede de água de um relevo (spec 050). */
+    terrain: terrainRules,
     /** Na regra de um campo em grade (spec 050): `size`, o lado da célula do nível em avaliação. */
     cell: { size: cellSize },
     set,
@@ -215,6 +218,7 @@ export const defaultNodeRegistry = new NodeRegistry([
     image.virtual,
     viewPositionNode,
     ...Object.values(water),
+    ...Object.values(terrainRules),
     deleteGeometry('point'),
     deleteGeometry('face'),
     meshToPoints('vertices'),

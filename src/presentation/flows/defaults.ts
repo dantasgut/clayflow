@@ -56,6 +56,7 @@ import { GraphGeometry } from '../../elements/geometry/GraphGeometry';
 import { Transform } from '../../elements/scene/Transform';
 import { InstanceRange } from '../../elements/geometry/InstanceRange';
 import { OceanFlow } from '../../elements/water/OceanFlow';
+import { WaterNetwork } from '../../elements/water/WaterNetwork';
 import { SurfaceCollider } from '../../elements/physics/colliders/SurfaceCollider';
 import { VertexAttributesSchema } from '../../elements/geometry/VertexAttributesSchema';
 import { GraphFlow, GraphQueryFlow, type GraphFlowOptions } from '../../scene/graph/GraphFlow';
@@ -614,6 +615,13 @@ function createPresentationDefaults(flows: FlowRegistry): {
                 scope: 'entities',
                 ...(writesAfter === undefined ? {} : { after: writesAfter }),
             }),
+            // A rede de água do relevo (spec 050): o grafo dela a grava no estágio dos grafos; o relevo que a lê (o grafo
+            // dos anéis, que lê a vista) roda no estágio de consulta, depois.
+            use.descriptor(
+                WaterNetwork.schema,
+                'field',
+                writesAfter === undefined ? { access: 'write' } : { after: ['GraphFlow'] },
+            ),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined
                 ? []

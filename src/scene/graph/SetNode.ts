@@ -187,6 +187,12 @@ export interface SetNodeInstance {
      * onde parou e só então grava o que vem depois da repetição.
      */
     repeats?(): { readonly times: number; readonly perFrame: number };
+    /**
+     * Do nó de saída que grava num Resource que não é o alvo do grafo (spec 050: a rede de água): o Resource e o
+     * descritor. O `GraphFlow` anuncia a produção dele no quadro em que a gravação do grafo termina — o grafo que o
+     * consulta roda de novo nesse quadro, depois.
+     */
+    produces?(): readonly { readonly resource: Resource; readonly descId: string }[];
     /** Do nó que fecha uma repetição: leva o resultado do trecho de volta à entrada dele, para a volta seguinte. */
     feedback?(frame: Frame): void;
 }

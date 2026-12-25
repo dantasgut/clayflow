@@ -2,6 +2,8 @@ import { NodeGraph, graphArgument } from '../../scene/graph/NodeGraph';
 import { SetGraph } from '../../scene/graph/SetGraph';
 import { GraphGeometry } from '../geometry/GraphGeometry';
 import { nodes, storeAttribute, cellsMesh } from '../nodes';
+import { waterNetworkNodes } from '../water/network';
+import type { WaterNetwork } from '../water/WaterNetwork';
 import { TerrainCollider, terrainColliderOutput } from './collider';
 
 // O terreno procedural (spec 050, US1): um relevo gerado na GPU por regra e semente, como malha em anéis em volta da
@@ -42,6 +44,12 @@ export interface TerrainOptions {
     readonly height?: TerrainHeightRule;
     /** O terreno é colisor (corpos, fluidos e consultas). Padrão `true`. */
     readonly collider?: boolean;
+    /**
+     * A rede de água do relevo (`waterNetwork(terrainRelief(options), …)`, posta na cena): o relevo sai escavado pela
+     * água — os vales até o perfil de equilíbrio dos rios, as encostas no talude — e com o leito e as margens dos rios.
+     * Enquanto a rede é calculada (alguns segundos), o relevo aparece como é sem ela.
+     */
+    readonly water?: WaterNetwork;
 }
 
 /** As dimensões de um terreno: células por lado, níveis, a célula de perto e as contagens da malha. */
@@ -128,17 +136,36 @@ function layeredHeight(layers: readonly TerrainLayer[], seed: number): TerrainHe
 }
 
 /**
+ * A regra de altura do relevo das opções (as camadas do relevo padrão, ou a do autor): a mesma que `terrain` desenha, para
+ * a rede de água que o escava (`waterNetwork(terrainRelief(options), …)`).
+ */
+export function terrainRelief(options: TerrainOptions = {}): TerrainHeightRule {
+    return options.height ?? layeredHeight(options.layers ?? DEFAULT_LAYERS, options.seed ?? 0);
+}
+
+/**
  * O grafo de geometria de um terreno (spec 050): o campo em grade de vários níveis em volta da vista
  * (`nodes.view.position`), a altura por célula pela regra (as camadas do relevo padrão, ou a do autor) e a malha em
  * anéis. O atributo por célula `height` é a altura em metros.
  */
 export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
     const shape = terrainShape(options);
-    const rule =
-        options.height ?? layeredHeight(options.layers ?? DEFAULT_LAYERS, options.seed ?? 0);
+    const rule = terrainRelief(options);
+    // Com a rede de água: o relevo menos o que a água escavou (suavizado da grade do domínio), e nele o leito dos rios.
+    const net = options.water === undefined ? undefined : waterNetworkNodes(options.water);
+    const height = net === undefined ? rule.output : 'terrain_carved.x';
     return new NodeGraph({
         nodes: {
             ...rule.nodes,
+            ...(net === undefined
+                ? {}
+                : {
+                      terrain_at: graphArgument('position'),
+                      terrain_cut: net.cut,
+                      terrain_ground: nodes.math.sub,
+                      terrain_channel: net.channel,
+                      terrain_carved: nodes.math.split3,
+                  }),
             terrain_eye: nodes.view.position,
             terrain_cells: nodes.set.cells.with({
                 resolution: [shape.cells + 1, shape.cells + 1],
@@ -154,9 +181,19 @@ export function terrainGraph(options: TerrainOptions = {}): NodeGraph {
         },
         links: [
             ...rule.links,
+            ...(net === undefined
+                ? []
+                : ([
+                      ['terrain_at.value', 'terrain_cut.position'],
+                      [rule.output, 'terrain_ground.a'],
+                      ['terrain_cut.value', 'terrain_ground.b'],
+                      ['terrain_at.value', 'terrain_channel.position'],
+                      ['terrain_ground.value', 'terrain_channel.ground'],
+                      ['terrain_channel.value', 'terrain_carved.v'],
+                  ] as const)),
             ['terrain_eye.value', 'terrain_cells.center'],
             ['terrain_cells.cells', 'terrain_height.cells'],
-            [rule.output, 'terrain_height.value'],
+            [height, 'terrain_height.value'],
             ['terrain_height.cells', 'terrain_mesh.cells'],
             ['terrain_mesh.mesh', 'terrain_out.mesh'],
             ...(options.collider === false

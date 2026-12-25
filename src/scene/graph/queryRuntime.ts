@@ -144,7 +144,12 @@ export function consultedChanged(subjects: readonly Resource[], env: QueryEnviro
     const changes = env.changes;
     if (changes === undefined) return false;
     for (const subject of subjects)
-        if (env.resources.isProduced(subject, changes.subject)) return true;
+        for (const d of subject.getDescriptors()) {
+            // A geometria consultada anuncia pelo descritor dela; o consultado que não é geometria (spec 050: a rede
+            // de água), pelos descritores que só a GPU escreve.
+            const announces = d.id === changes.subject || ('upload' in d && d.upload === 'never');
+            if (announces && env.resources.isProduced(subject, d.id)) return true;
+        }
     for (const id of env.world.queryBySchema(changes.scene.schema))
         for (const resource of env.world.resourcesOf(id))
             if (

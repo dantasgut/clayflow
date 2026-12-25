@@ -10,3 +10,12 @@ export {
     type OceanSurfaceShape,
     type SeaWaterOptions,
 } from './sea';
+export { WaterNetwork, type WaterNetworkData, type WaterNetworkOptions } from './WaterNetwork';
+export {
+    waterNetwork,
+    waterNetworkGraph,
+    waterNetworkNodes,
+    waterNetworkOutput,
+    type ReliefRule,
+    type WaterNetworkNodes,
+} from './network';

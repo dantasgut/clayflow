@@ -32,6 +32,15 @@ function cellNeighborPoint(name: string, type: AttributeType): BindablePoint {
     return point;
 }
 
+/**
+ * O módulo pronto da leitura do atributo `name` das células vizinhas (`cell_neighbor_<name>(offset: vec2i)`), para o nó
+ * de ponto que lê várias vizinhas de uma vez no próprio código (o escoamento, spec 050): o nó o requer e leva a marca
+ * `attributeTag('cell', name, type)`; o programa do nó que avalia a regra põe a leitura do buffer no lugar.
+ */
+export function cellNeighborReady(name: string, type: AttributeType): WgslModule {
+    return cellNeighborPoint(name, type).ready;
+}
+
 const neighborReaders = new Map<string, WgslModule>();
 
 /** A leitura do atributo `name` de uma célula vizinha no buffer de atributos de entrada, para o layout do grafo. */

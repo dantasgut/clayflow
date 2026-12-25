@@ -1,0 +1,330 @@
+import { defineNode, type NodeDefinition } from '../../scene/graph/NodeDefinition';
+import { NodeGraph } from '../../scene/graph/NodeGraph';
+import { SetGraph } from '../../scene/graph/SetGraph';
+import { defineSetNode } from '../../scene/graph/SetNode';
+import { FieldType } from '../../scene/descriptors/FieldType';
+import { StructSchema } from '../../scene/descriptors/StructSchema';
+import type { BindablePoint } from '../../scene/shaders/bindPoints';
+import { bindPoints } from '../../scene/shaders/bindPoints';
+import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
+import { wgslResource } from '../../scene/shaders/WgslResource';
+import type { AttributeLayout } from '../../scene/graph/AttributeLayout';
+import { attributeInput, nodes, storeAttribute } from '../nodes';
+import { attributeBuffer } from '../nodes/set/attributeShaders';
+import { CELLS } from '../nodes/set/schemas';
+import { setCommon } from '../nodes/set/shaders';
+import { SetNodeKernels } from '../nodes/set/SetNodeKernels';
+import { waterNetworkSample } from './shaders';
+import { WaterNetwork, type WaterNetworkOptions } from './WaterNetwork';
+
+// A rede de água de um relevo (spec 050, US2), montada como grafo de geometria: o campo em grade do domínio, as
+// regras por célula da rede (`nodes.terrain.*`) em repetições com teto de passadas por quadro, e o nó que grava o
+// resultado no `WaterNetwork`. E os nós com que o grafo do relevo (e o material dele) leem a rede.
+
+const StoreParams = new StructSchema(
+    'WaterNetworkStore',
+    { count: FieldType.u32 },
+    { addressSpace: 'uniform' },
+);
+
+const storeParams = wgslResource({
+    name: 'water_network_store',
+    binding: { uniform: true },
+    type: { schema: StoreParams },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+const storeOut = wgslResource({
+    name: 'water_network_out',
+    binding: { storage: 'read_write' },
+    type: { wgsl: 'vec4f', array: true },
+    frequency: 'stage',
+    provider: 'private',
+});
+
+/** Os dois `vec4f` de uma célula, lidos dos atributos por célula do grafo: pronto, nulos. */
+const storeSource: BindablePoint = Object.freeze({
+    name: 'water_network_source',
+    ready: wgslModule({
+        name: 'water_network_source_ready',
+        source: '// Sem os atributos da rede no grafo (spec 050).\nfn water_network_first(i: u32) -> vec4f {\n    return vec4f(0.0);\n}\nfn water_network_second(i: u32) -> vec4f {\n    return vec4f(0.0);\n}',
+    }),
+});
+
+const sources = new Map<string, WgslModule>();
+
+/** A leitura dos atributos da rede (`bed`, `water`, `flow`, `receiver`, `relief`) por célula, para o layout do grafo. */
+function sourceOf(layout: AttributeLayout): WgslModule {
+    const schema = layout.schema('cell')!;
+    let module = sources.get(schema.name);
+    if (module === undefined) {
+        const buffer = attributeBuffer(schema, 'cell', 'in');
+        const at = `${buffer.name}[i]`;
+        module = wgslModule({
+            name: `water_network_source_${schema.name}`,
+            source: [
+                '// Os atributos da rede de água por célula (spec 050; gerado do layout).',
+                'fn water_network_first(i: u32) -> vec4f {',
+                `    return vec4f(${at}.bed, ${at}.water, ${at}.flow, f32(${at}.receiver));`,
+                '}',
+                'fn water_network_second(i: u32) -> vec4f {',
+                `    return vec4f(${at}.relief, 0.0, 0.0, 0.0);`,
+                '}',
+            ].join('\n'),
+            requires: [buffer],
+            structs: [schema],
+        });
+        sources.set(schema.name, module);
+    }
+    return module;
+}
+
+const storeKernel = wgslModule({
+    name: 'water_network_store_kernel',
+    source: /* wgsl */ `
+// Nó \`water.networkOutput\` (spec 050): grava no campo do \`WaterNetwork\` os atributos por célula que o grafo calculou.
+@compute @workgroup_size(SCAN_GROUP)
+fn water_network_store_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let i = set_invocation(gid, nwg);
+    if (i >= water_network_store.count) { return; }
+    water_network_out[2u * i] = water_network_first(i);
+    water_network_out[2u * i + 1u] = water_network_second(i);
+}
+`,
+    requires: [setCommon, storeParams, storeOut, storeSource.ready],
+    structs: [StoreParams],
+});
+
+const NETWORK_ATTRIBUTES = ['bed', 'water', 'flow', 'receiver', 'relief'] as const;
+
+/**
+ * `waterNetworkOutput`: grava no campo do `WaterNetwork` da entidade dona do grafo os atributos por célula `bed`,
+ * `water`, `flow`, `receiver` e `relief` do campo em grade, e marca a rede como calculada. Sem `WaterNetwork` na
+ * entidade, ou com a grade de outro tamanho, não grava nada.
+ */
+export const waterNetworkOutput = defineSetNode({
+    name: 'water.networkOutput',
+    inputs: { cells: CELLS },
+    attributes: { reads: NETWORK_ATTRIBUTES.map((name) => ({ name, domain: 'cell' as const })) },
+    create: (c) => {
+        const k = new SetNodeKernels(c, StoreParams);
+        const network = c.resources.find((r): r is WaterNetwork => r instanceof WaterNetwork);
+        const target =
+            network === undefined ? undefined : c.work.resources.bufferOf(network, 'field');
+        const attributes = c.attributes('input', 'cells', 'cell');
+        const schema = c.layout.schema('cell');
+        const count = c.input('cells', 'cells').capacity;
+        const ready =
+            network !== undefined
+            && target !== undefined
+            && target.subkind !== 'staging'
+            && attributes !== undefined
+            && schema !== undefined
+            && network.cells === count;
+        if (ready)
+            k.kernel(
+                'store',
+                bindPoints(storeKernel, new Map([[storeSource, sourceOf(c.layout)]])),
+                'water_network_store_main',
+                [
+                    [storeParams, k.params],
+                    [storeOut, target],
+                    [attributeBuffer(schema, 'cell', 'in'), attributes.buffer],
+                ],
+            );
+        return {
+            update: () => {
+                k.write({ count });
+                // Valores novos: a rede volta a ser calculada.
+                if (network !== undefined) network.ready = false;
+            },
+            record: (frame) => {
+                if (!ready) return;
+                k.direct(frame, 'water.network', 'store', count);
+                network.ready = true;
+            },
+            produces: () => (ready ? [{ resource: network, descId: 'field' }] : []),
+            dispose: () => {
+                k.dispose();
+            },
+        };
+    },
+});
+
+/** A regra de altura de um relevo: os nós, as ligações e a saída (`f32`), com a posição em `graphArgument('position')`. */
+export interface ReliefRule {
+    readonly nodes: ConstructorParameters<typeof NodeGraph>[0]['nodes'];
+    readonly links: NonNullable<ConstructorParameters<typeof NodeGraph>[0]['links']>;
+    readonly output: string;
+}
+
+/**
+ * O grafo que calcula a rede de água do relevo `relief` (a regra de altura; no domínio, o lado da célula é o da rede:
+ * o detalhe menor que ela fica de fora) com as opções de `network`: o relevo por célula; o enchimento das depressões; o
+ * receptor e a vazão; com a erosão, o perfil de equilíbrio dos rios, o relevo escavado até ele e o talude das encostas,
+ * e de novo o enchimento, o receptor e a vazão sobre o chão escavado; e a gravação no `WaterNetwork`. As repetições têm
+ * as passadas que o caminho mais longo do domínio pede (quatro vezes o lado, em células) e o teto por quadro das opções.
+ */
+export function waterNetworkGraph(network: WaterNetwork, relief: ReliefRule): NodeGraph {
+    const o = network.options;
+    const n = o.resolution;
+    const long = 4 * n;
+    const perFrame = o.passesPerFrame;
+    const sea = { sea: o.seaLevel };
+    type Nodes = ConstructorParameters<typeof NodeGraph>[0]['nodes'];
+    const graph: { -readonly [K in keyof Nodes]: Nodes[K] } = { ...relief.nodes };
+    const links: (readonly [string, string])[] = [...relief.links];
+    let last = 'net_cells.cells';
+    /** Guarda `value` no atributo `name` do campo que vem de `last`. */
+    const store = (id: string, name: string, type: 'f32' | 'i32', value: string): void => {
+        graph[id] = storeAttribute(name, type, 'cell', 'cells');
+        links.push([last, `${id}.cells`], [value, `${id}.value`]);
+        last = `${id}.cells`;
+    };
+    /** Repete `times` vezes a regra `value` no atributo `name`. */
+    const repeat = (id: string, name: string, value: string, times: number): void => {
+        graph[`${id}_open`] = nodes.set.cellsRepeatBegin;
+        graph[`${id}_close`] = nodes.set.cellsRepeatEnd.with({ times, perFrame });
+        links.push([last, `${id}_open.cells`]);
+        const open = `${id}_open.cells`;
+        last = open;
+        store(id, name, 'f32', value);
+        links.push([last, `${id}_close.cells`], [open, `${id}_close.begin`]);
+        last = `${id}_close.cells`;
+    };
+    graph.net_cells = nodes.set.cells.with({
+        resolution: [n, n],
+        cell: network.cell,
+        center: [...o.center],
+    });
+    graph.net_runoff = nodes.terrain.runoff.with({ rain: network.rainRate });
+    store('net_relief', 'relief', 'f32', relief.output);
+    /** O enchimento, o receptor e a vazão sobre o chão do atributo `ground`. */
+    const drain = (tag: string, ground: string): void => {
+        graph[`${tag}_ground`] = attributeInput(ground, 'f32', 'cell').with({});
+        graph[`${tag}_seed`] = nodes.terrain.waterSeed.with(sea);
+        graph[`${tag}_fill`] = nodes.terrain.waterFill.with({ ...sea, slope: o.minSlope });
+        graph[`${tag}_to`] = nodes.terrain.receiver.with(sea);
+        graph[`${tag}_sum`] = nodes.terrain.accumulate;
+        links.push(
+            [`${tag}_ground.value`, `${tag}_seed.ground`],
+            [`${tag}_ground.value`, `${tag}_fill.ground`],
+            [`${tag}_ground.value`, `${tag}_to.ground`],
+            ['net_runoff.value', `${tag}_sum.base`],
+        );
+        store(`${tag}_water0`, 'water', 'f32', `${tag}_seed.value`);
+        repeat(`${tag}_water`, 'water', `${tag}_fill.value`, long);
+        store(`${tag}_receiver`, 'receiver', 'i32', `${tag}_to.value`);
+        store(`${tag}_flow0`, 'flow', 'f32', 'net_runoff.value');
+        repeat(`${tag}_flow`, 'flow', `${tag}_sum.value`, long);
+    };
+    drain('net_a', 'relief');
+    if (o.erosion) {
+        graph.net_level = attributeInput('water', 'f32', 'cell').with({});
+        graph.net_profile = nodes.terrain.profile.with({
+            steepness: o.steepness,
+            concavity: o.concavity,
+            limit: 2 * o.talus,
+        });
+        graph.net_before = attributeInput('relief', 'f32', 'cell').with({});
+        graph.net_reached = attributeInput('bed', 'f32', 'cell').with({});
+        graph.net_lower = nodes.math.min;
+        graph.net_slide = nodes.terrain.talus.with({ talus: o.talus });
+        links.push(['net_before.value', 'net_lower.a'], ['net_reached.value', 'net_lower.b']);
+        store('net_bed0', 'bed', 'f32', 'net_level.value');
+        repeat('net_bed', 'bed', 'net_profile.value', long);
+        store('net_carved', 'bed', 'f32', 'net_lower.value');
+        repeat('net_talus', 'bed', 'net_slide.value', Math.max(64, n / 4));
+        drain('net_b', 'bed');
+    } else {
+        graph.net_same = attributeInput('relief', 'f32', 'cell').with({});
+        store('net_bed0', 'bed', 'f32', 'net_same.value');
+    }
+    graph.net_out = waterNetworkOutput;
+    links.push([last, 'net_out.cells']);
+    return new NodeGraph({ nodes: graph, links });
+}
+
+/**
+ * A rede de água de um relevo (spec 050, US2): o `WaterNetwork` com o grafo que a calcula, para pôr na cena —
+ * `app.world.insert(waterNetwork(relief, { rain: 1.2 }))`. O relevo e os rios que a leem: `terrain({ water: … })`.
+ */
+export function waterNetwork(relief: ReliefRule, options: WaterNetworkOptions = {}): WaterNetwork {
+    const network = new WaterNetwork(options);
+    network.add(new SetGraph({ graph: waterNetworkGraph(network, relief) }));
+    return network;
+}
+
+/** Os nós de regra que leem uma rede de água. */
+export interface WaterNetworkNodes {
+    /** `cut(position)`: o quanto a água escavou o relevo no ponto (m ≥ 0). */
+    readonly cut: NodeDefinition;
+    /**
+     * `channel(position, ground)`: o chão com o leito do rio escavado — (o chão, a marca: 1 no leito, de 1 a 0 pela
+     * margem, 0 no seco; o nível da água do rio, ou −3·10³⁸ longe dele).
+     */
+    readonly channel: NodeDefinition;
+    /** `standing(position)`: a água parada no ponto — (o nível, a profundidade no domínio grosso; 0 = não há), em x e y. */
+    readonly standing: NodeDefinition;
+}
+
+const readers = new WeakMap<WaterNetwork, WaterNetworkNodes>();
+let serial = 0;
+
+const readerCode = wgslModule({
+    name: 'node_water_network',
+    source: /* wgsl */ `
+fn node_water_network_cut(position: vec3f) -> f32 {
+    return water_network_cut(position.xz);
+}
+
+fn node_water_network_channel(position: vec3f, ground: f32) -> vec3f {
+    return water_network_channel(position.xz, ground);
+}
+
+fn node_water_network_standing(position: vec3f) -> vec3f {
+    return vec3f(water_network_standing(position.xz), 0.0);
+}
+`,
+    requires: [waterNetworkSample],
+});
+
+/**
+ * Os nós que leem a rede `network` numa regra (o relevo que a água escavou, o leito dos rios, os lagos). O grafo que
+ * os usa é refeito no quadro em que a rede termina de ser calculada.
+ */
+export function waterNetworkNodes(network: WaterNetwork): WaterNetworkNodes {
+    let known = readers.get(network);
+    if (known === undefined) {
+        const id = serial++;
+        known = Object.freeze({
+            cut: defineNode({
+                name: `water.network.cut.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_water_network_cut',
+                subject: network,
+            }),
+            channel: defineNode({
+                name: `water.network.channel.${id}`,
+                inputs: { position: 'vec3f', ground: 'f32' },
+                outputs: { value: 'vec3f' },
+                code: readerCode,
+                fn: 'node_water_network_channel',
+                subject: network,
+            }),
+            standing: defineNode({
+                name: `water.network.standing.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'vec3f' },
+                code: readerCode,
+                fn: 'node_water_network_standing',
+                subject: network,
+            }),
+        });
+        readers.set(network, known);
+    }
+    return known;
+}

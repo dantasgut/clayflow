@@ -669,8 +669,11 @@ export class FlowRuntime {
 
     /** A entrada entrou no conjunto: grupo de instâncias e posse da GPU declarados no slot. */
     private entered(decl: EntitiesSlot, entry: SetEntry, groups: EntityGroups | undefined): void {
+        // A posse vale para o recurso que a entidade tem: o tipo que não está em `all` pode faltar (spec 050: o grafo sem
+        // geometria de saída, o da rede de água).
         for (const [type, descId] of decl.owns ?? []) {
-            this.host.resources.acquireOwnership(decl, entry.get(type), descId);
+            const owned = entry.resources.find((x) => x instanceof type);
+            if (owned !== undefined) this.host.resources.acquireOwnership(decl, owned, descId);
         }
         groups?.add(entry);
     }
@@ -783,8 +786,11 @@ export class FlowRuntime {
         for (const [name, decl] of Object.entries(this.flow.slots)) {
             if (decl.kind !== 'entities') continue;
             for (const entry of this.entitySets.get(name)?.values() ?? []) {
-                for (const [type, descId] of decl.owns ?? [])
-                    this.host.resources.releaseOwnership(decl, entry.get(type), descId);
+                for (const [type, descId] of decl.owns ?? []) {
+                    const owned = entry.resources.find((x) => x instanceof type);
+                    if (owned !== undefined)
+                        this.host.resources.releaseOwnership(decl, owned, descId);
+                }
             }
             if (decl.record !== undefined) this.host.resources.releaseEntityRecords(decl.record);
         }

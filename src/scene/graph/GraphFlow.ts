@@ -289,6 +289,23 @@ function announceRanges(
     });
 }
 
+/**
+ * O que o grafo `r` consulta foi gravado neste quadro: ele roda de novo com os valores dos nós regravados — o campo em
+ * grade que só refaz o nível que mudou de lugar refaz todos (spec 050: o relevo que lê a rede de água).
+ */
+function refreshConsulting(r: Running, env: QueryEnvironment): void {
+    if (r.queries.length === 0 || !consultedChanged(r.queries, env)) return;
+    for (const instance of r.instances) instance.update();
+    r.stale = true;
+}
+
+/** Anuncia o que os nós de saída de `r` gravam fora do alvo do grafo, no quadro em que a gravação dele termina. */
+function announceOutputs(r: Running, c: Ctx): void {
+    const wrote = writes(r);
+    for (const instance of r.instances)
+        for (const out of instance.produces?.() ?? []) c.produced(out.resource, out.descId, wrote);
+}
+
 /** Os grafos cujo dono ou consultado teve a transformação escrita pela CPU rodam de novo (spec 049). */
 function markMoved(
     running: ReadonlyMap<EntityId, Running>,
@@ -528,7 +545,11 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                         for (const r of this.running.values()) {
                             if (r.plan.animated) r.stale = true;
                             // O que o grafo consulta foi gravado neste quadro: ele roda de novo, depois (spec 049).
+                            refreshConsulting(r, this.environment);
                             if (sceneChanged(r, this.camera, this.environment)) r.stale = true;
+                            // O que os nós de saída gravam fora do alvo (spec 050: a rede de água), no quadro em que
+                            // a gravação termina.
+                            announceOutputs(r, c);
                             // Quem lê a geometria escrita (a estrutura de raios, spec 033) a refaz nos quadros em que
                             // o grafo a escreve.
                             if (

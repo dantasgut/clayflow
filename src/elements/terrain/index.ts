@@ -3,6 +3,7 @@ export { TerrainCollider, terrainColliderOutput, type TerrainColliderOptions } f
 export {
     terrain,
     terrainGraph,
+    terrainRelief,
     terrainShape,
     type TerrainHeightRule,
     type TerrainLayer,

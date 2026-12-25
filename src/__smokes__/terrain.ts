@@ -7,6 +7,8 @@
 //   - raios (US1-5): com o sol baixo as montanhas fazem sombra (a imagem com a sombra tem muito mais pixels escuros no
 //     chão que a sem ela), a cor muda com a altura e a inclinação, e o terreno está na estrutura de raios: os raios de
 //     outro grafo acertam a malha desenhada, também no quadro em que a câmera anda.
+//   - rede (SC-004): a rede de água na GPU contra a referência em precisão dupla; o nível só desce ao longo dos rios; o
+//     fundo do rio principal na malha desenhada só desce e está escavado.
 //   - semente (SC-002): a mesma semente dá a mesma malha, bit a bit, em duas execuções e com o dono a 10⁶ m da origem
 //     (a câmera na mesma posição relativa); outra semente dá outra.
 import {
@@ -25,12 +27,21 @@ import {
     StandardMaterial,
     terrain,
     terrainMaterial,
+    terrainRelief,
     terrainShape,
     Transform,
+    waterNetwork,
     type GpuFrameTimedPayload,
     type RayQueryHit,
     type TerrainOptions,
 } from 'clayflow/web';
+import {
+    accumulate,
+    erodeRelief,
+    fillLevels,
+    FLOW_DIRECTIONS,
+    receiverCell,
+} from '../elements/terrain/reference/hydrology';
 import { capture, nextGpuFrame, readBuffer, settle } from './support/extensionScenes';
 import { writeFixture } from './support/fixtures';
 import { luminanceLinear, toPng } from './support/images';
@@ -586,7 +597,233 @@ async function caseRays(): Promise<void> {
     s.app.dispose();
 }
 
+/**
+ * A rede de água (spec 050, US2; SC-004): um relevo de 2,9 km com a rede calculada na GPU (96² células) contra a
+ * referência em precisão dupla com as mesmas contas, a partir do relevo lido de volta; a água que sai pelas saídas é a
+ * chuva de todo o domínio; ao longo dos receptores o nível só desce; e na malha desenhada o fundo do rio principal só
+ * desce (com a tolerância de uma célula) e fica abaixo do relevo sem a água.
+ */
+async function caseNetwork(): Promise<void> {
+    log('caso rede');
+    const N = 96;
+    const base: TerrainOptions = {
+        seed: 7,
+        cells: 64,
+        extent: 4000,
+        nearResolution: 0.5,
+        layers: [
+            { amplitude: 140, wavelength: 1500, octaves: 5 },
+            { amplitude: 1.5, wavelength: 40, octaves: 4 },
+        ],
+    };
+    const settings = {
+        resolution: N,
+        extent: 2850,
+        seaLevel: -25,
+        // Chuva de 40 m por ano: no domínio pequeno do teste os rios chegam a metros de largura.
+        rain: 40,
+        steepness: 0.01,
+        riverFlow: 0.5,
+        passesPerFrame: 128,
+    };
+    const network = waterNetwork(terrainRelief(base), settings);
+    const options: TerrainOptions = { ...base, water: network };
+    const s = await scene(options, [0, 400, 0], [0, 0, 0], {
+        populate: (app) => {
+            app.world.insert(network);
+        },
+    });
+    let frames = 0;
+    while (!network.ready && frames < 600) {
+        s.app.step(1 / 60);
+        frames++;
+        if (frames % 10 === 0) await nextGpuFrame(s.app);
+    }
+    log(
+        `  a rede ficou pronta em ${frames} quadros (${settings.passesPerFrame} passadas por quadro no máximo)`,
+    );
+    check(network.ready, 'rede: calculada em menos de 600 quadros');
+    await nextGpuFrame(s.app);
+    const raw = await readBuffer(
+        s.app,
+        s.app.resources.bufferOf(network, 'field')!,
+        'water_network',
+    );
+    const field = new Float32Array(raw.buffer, raw.byteOffset, 8 * N * N);
+    const at = (i: number, k: number): number => field[8 * i + k]!;
+    const cell = network.cell;
+    const ground = Float64Array.from({ length: N * N }, (_, i) => at(i, 4));
+    const grid = { width: N, height: N, cell, ground };
+    const law = { steepness: settings.steepness, concavity: 0.5, limit: 1.4 };
+    const reference = erodeRelief(grid, {
+        seaLevel: settings.seaLevel,
+        rain: network.rainRate,
+        minSlope: 1e-5,
+        law,
+        talus: 0.7,
+    });
+    log(
+        `  referência: passadas até nada mudar — ${reference.passes.join(', ')} (a GPU faz ${4 * N} por etapa)`,
+    );
+    check(
+        Math.max(...reference.passes) < 4 * N,
+        'rede: as passadas da GPU cobrem as que a referência precisou',
+    );
+    // O chão escavado contra a referência inteira. Onde o plano de um lago dá o mesmo declive para duas vizinhas, o
+    // receptor é decidido pelo arredondamento (f32 aqui, f64 lá): a árvore dos rios muda ali, e com ela a vazão e o
+    // perfil rio acima — a comparação inteira vale para a maior parte das células; as contas de cada etapa são
+    // conferidas a seguir com o que a GPU gravou.
+    const bed = Float64Array.from({ length: N * N }, (_, i) => at(i, 0));
+    const receivers = Int32Array.from({ length: N * N }, (_, i) => Math.round(at(i, 3)));
+    let [close, same, out, rises, carved, lakes, rivers, steep, loose, top] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    const refill = fillLevels(grid, bed, settings.seaLevel, 1e-5).level;
+    let [levelWorst, flowWorst] = [0, 0];
+    const runoff = new Float64Array(N * N).fill(network.rainRate * cell * cell);
+    const reflow = accumulate(grid, receivers, runoff).flow;
+    for (let i = 0; i < N * N; i++) {
+        if (Math.abs(at(i, 0) - reference.bed[i]!) < 0.05) close++;
+        if (receivers[i] === reference.receiver[i]) same++;
+        levelWorst = Math.max(levelWorst, Math.abs(at(i, 1) - refill[i]!));
+        flowWorst = Math.max(flowWorst, Math.abs(at(i, 2) - reflow[i]!) / reflow[i]!);
+        if (at(i, 0) > ground[i]! + 1e-4) loose++;
+        if (at(i, 0) < ground[i]! - 0.5) carved++;
+        if (at(i, 1) - at(i, 0) > 0.3 && at(i, 1) > settings.seaLevel + 1e-3) lakes++;
+        if (at(i, 2) >= settings.riverFlow) rivers++;
+        const [x, y] = [i % N, Math.floor(i / N)];
+        for (const [dx, dy] of FLOW_DIRECTIONS) {
+            const [nx, ny] = [x + dx, y + dy];
+            if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
+            if (at(i, 0) - at(ny * N + nx, 0) > 0.7 * cell * Math.hypot(dx, dy) + 1e-3) steep++;
+        }
+        const to = receivers[i]!;
+        if (to < 0) {
+            out += at(i, 2);
+            continue;
+        }
+        const next = receiverCell(grid, i, to);
+        if (at(next, 1) >= at(i, 1)) rises++;
+        if (at(i, 2) > at(top, 2)) top = i;
+    }
+    const rain = network.rainRate * cell * cell * N * N;
+    log(
+        `  contra a referência inteira: ${close} de ${N * N} células com o chão a menos de 5 cm, ${same} receptores iguais`,
+    );
+    log(
+        `  as etapas com o que a GPU gravou: o nível a ${levelWorst.toExponential(2)} m do enchimento do chão dela; a vazão a ${flowWorst.toExponential(2)} (relativo) da acumulada pelos receptores dela; ${loose} células acima do relevo, ${steep} encostas além do talude`,
+    );
+    log(
+        `  ${carved} células escavadas mais de 0,5 m, ${lakes} de lago, ${rivers} de rio; a água que sai ${out.toExponential(4)} m³/s (a chuva: ${rain.toExponential(4)}); o nível sobe em ${rises} células`,
+    );
+    check(
+        close > 0.5 * N * N,
+        `rede: o chão escavado é o da referência na maior parte do domínio (${close} de ${N * N})`,
+    );
+    check(levelWorst < 5e-3, 'rede: o nível da água é o do enchimento do chão escavado');
+    check(flowWorst < 1e-3, 'rede: a vazão é a acumulada ao longo dos receptores');
+    check(loose === 0 && steep === 0, 'rede: o chão escavado não passa do relevo nem do talude');
+    check(Math.abs(out - rain) / rain < 1e-3, 'rede: a água que sai é a chuva de todo o domínio');
+    check(rises === 0, 'rede: o nível da água só desce ao longo dos receptores (SC-004)');
+    check(carved > N * N * 0.03 && rivers > 30, 'rede: a água escavou vales e há rios');
+    // O rio principal: da célula de maior vazão fora das saídas, rio acima pelo doador de maior vazão.
+    const donor = (here: number): number => {
+        const [x, y] = [here % N, Math.floor(here / N)];
+        let best = -1;
+        FLOW_DIRECTIONS.forEach(([dx, dy], d) => {
+            const j = (y + dy) * N + x + dx;
+            if (x + dx < 1 || y + dy < 1 || x + dx >= N - 1 || y + dy >= N - 1) return;
+            if (receivers[j] !== (d + 4) % 8) return;
+            if (best < 0 || at(j, 2) > at(best, 2)) best = j;
+        });
+        return best;
+    };
+    // Rio acima até sair do lago ou do mar junto à foz, e mais quatro células de rio corrente.
+    const running = (i: number): boolean =>
+        at(i, 1) - at(i, 0) <= 0.3 && at(i, 1) > settings.seaLevel;
+    const path: number[] = [];
+    for (let here = top; here >= 0 && path.length < 5; here = donor(here)) {
+        if (at(here, 2) < settings.riverFlow) break;
+        if (!running(here) || !running(receiverCell(grid, here, receivers[here]!))) {
+            path.length = 0;
+            continue;
+        }
+        path.unshift(here);
+    }
+    check(
+        path.length === 5,
+        `rede: o rio principal tem trecho corrente para conferir (${path.length} células)`,
+    );
+    const center = (i: number): [number, number] => [
+        -0.5 * settings.extent + (i % N) * cell,
+        -0.5 * settings.extent + Math.floor(i / N) * cell,
+    ];
+    const [d0, c0, r0] = [path[1]!, path[2]!, path[3]!];
+    const middle = center(c0);
+    // A câmera sobre a célula do meio do trecho: os níveis finos da malha ficam sobre o rio.
+    s.eye.data.position = [middle[0], at(c0, 0) + 30, middle[1], 1];
+    for (let k = 0; k < 6; k++) {
+        s.app.step(1 / 60);
+        await nextGpuFrame(s.app);
+    }
+    const mesh = await meshOf(s, terrainShape(options));
+    // A curva do rio pela célula do meio: do meio do caminho da doadora ao meio do caminho do receptor.
+    const mid = (a: [number, number], b: [number, number]): [number, number] => [
+        0.5 * (a[0] + b[0]),
+        0.5 * (a[1] + b[1]),
+    ];
+    const [p0, p1, p2] = [mid(center(d0), center(c0)), center(c0), mid(center(c0), center(r0))];
+    const [l0, l1, l2] = [0.5 * (at(d0, 1) + at(c0, 1)), at(c0, 1), 0.5 * (at(c0, 1) + at(r0, 1))];
+    let [climb, above, deepest, before] = [0, 0, 0, Infinity];
+    const profile: string[] = [];
+    for (let k = 0; k <= 16; k++) {
+        const t = k / 16;
+        const q = (a: number, b: number, c: number): number =>
+            (1 - t) * ((1 - t) * a + t * b) + t * ((1 - t) * b + t * c);
+        const [x, z] = [q(p0[0], p1[0], p2[0]), q(p0[1], p1[1], p2[1])];
+        const h = meshHeight(mesh.vertices, mesh.indices, x, z);
+        const level = q(l0, l1, l2);
+        if (k % 4 === 0) profile.push(`${h.toFixed(2)} (${level.toFixed(2)})`);
+        climb = Math.max(climb, h - before);
+        before = Math.min(before, h);
+        if (h > level - 0.02) above++;
+        deepest = Math.max(deepest, level - h);
+    }
+    const flowHere = at(c0, 2);
+    log(
+        `  o rio na célula sob a câmera (${flowHere.toFixed(2)} m³/s: leito de ${(7 * Math.sqrt(flowHere)).toFixed(1)} m de largura e ${(0.6 * flowHere ** 0.36).toFixed(2)} m de fundo): o fundo na malha (o nível da água) ao longo da curva — ${profile.join(', ')}`,
+    );
+    log(
+        `  o fundo sobe no máximo ${climb.toExponential(2)} m ao longo da curva; ${above} de 17 pontos sem leito; a maior profundidade ${deepest.toFixed(2)} m`,
+    );
+    check(
+        climb < 0.03,
+        `rede: o fundo do rio na malha só desce (${climb.toExponential(2)} m; SC-004)`,
+    );
+    check(above === 0, 'rede: o leito está escavado abaixo do nível da água ao longo da curva');
+    check(
+        Math.abs(deepest - 0.6 * flowHere ** 0.36) < 0.1,
+        'rede: a profundidade do leito é a da vazão',
+    );
+    if (new URLSearchParams(location.search).get('shot') === '1') {
+        s.eye.data.position = [middle[0] - 60, at(c0, 0) + 45, middle[1] - 60, 1];
+        s.eye.data.rotation = Transform.lookRotation(
+            [middle[0] - 60, at(c0, 0) + 45, middle[1] - 60],
+            [middle[0], at(c0, 0), middle[1]],
+            [0, 1, 0],
+        );
+        for (let k = 0; k < 8; k++) {
+            s.app.step(1 / 60);
+            await nextGpuFrame(s.app);
+        }
+        s.app.step(1 / 60);
+        await writeFixture('zz-terrain-rede.png', await toPng(capture(s.app.canvas)));
+    }
+    s.app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    rede: caseNetwork,
     raios: caseRays,
     colisao: caseCollision,
     aneis: caseRings,

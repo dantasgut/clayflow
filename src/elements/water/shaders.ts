@@ -5,9 +5,11 @@ import { fftResources } from '../gpu/compute/shaders';
 import { constants } from '../gpu/shaders/math';
 import { timeResource } from '../scene/resources';
 import { Ocean } from './Ocean';
+import { WaterNetwork } from './WaterNetwork';
 import oceanSource from '../gpu/wgsl/water/ocean.wgsl?raw';
 import oceanSampleSource from '../gpu/wgsl/water/ocean_sample.wgsl?raw';
 import oceanSpectrumSource from '../gpu/wgsl/water/ocean_spectrum.wgsl?raw';
+import waterNetworkSampleSource from '../gpu/wgsl/water/water_network_sample.wgsl?raw';
 
 // Os módulos WGSL das águas (spec 050).
 
@@ -81,4 +83,34 @@ export const oceanSample = wgslModule({
     source: oceanSampleSource,
     requires: [oceanSpectrum, oceanParamsResource, oceanWavesResource],
     structs: [Ocean.schema],
+});
+
+/** Os parâmetros da rede de água (`WaterNetwork.params`). */
+export const waterNetworkParamsResource = wgslResource({
+    name: 'water_network',
+    binding: { uniform: true },
+    type: { schema: WaterNetwork.schema },
+    frequency: 'frame',
+    provider: { consumer: `${WaterNetwork.schema.name}.params` },
+});
+
+/** O campo da rede de água (`WaterNetwork.field`), leitura. */
+export const waterNetworkFieldResource = wgslResource({
+    name: 'water_network_field',
+    binding: { storage: 'read' },
+    type: { wgsl: 'vec4f', array: true },
+    frequency: 'frame',
+    provider: { consumer: `${WaterNetwork.schema.name}.field` },
+});
+
+/**
+ * A leitura da rede de água num ponto do plano (spec 050): o quanto a água escavou (`water_network_cut`), a água parada
+ * (`water_network_standing`), o rio mais perto como curva (`water_network_river`) e o chão com o leito escavado
+ * (`water_network_channel`).
+ */
+export const waterNetworkSample = wgslModule({
+    name: 'water_network_sample',
+    source: waterNetworkSampleSource,
+    requires: [waterNetworkParamsResource, waterNetworkFieldResource],
+    structs: [WaterNetwork.schema],
 });

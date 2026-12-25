@@ -17,6 +17,7 @@ import { CloudSchema } from './media/clouds/schemas';
 import { Refraction } from './lighting/refraction/Refraction';
 import { Camera } from './scene/Camera';
 import { Ocean } from './water/Ocean';
+import { WaterNetwork } from './water/WaterNetwork';
 import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
 import { EnergyMeter } from './physics/energy/EnergyMeter';
@@ -55,6 +56,9 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     // O mar por espectro (spec 050): os parâmetros e as ondas do quadro.
     new SingletonResolver(Ocean.schema, 'params', { name: 'Ocean.params' }),
     new SingletonResolver(Ocean.schema, 'waves', { name: 'Ocean.waves' }),
+    // A rede de água do relevo (spec 050): os parâmetros e o campo.
+    new SingletonResolver(WaterNetwork.schema, 'params', { name: 'WaterNetwork.params' }),
+    new SingletonResolver(WaterNetwork.schema, 'field', { name: 'WaterNetwork.field' }),
     // O céu físico (spec 033): parâmetros, tabelas e amostrador.
     ...(
         [

@@ -330,6 +330,8 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'GraphFlow → GraphQueryFlow: desc:Geometry.vertices',
             'GraphFlow → GraphQueryFlow: desc:Geometry.wireEdges',
             'GraphFlow → GraphQueryFlow: desc:VirtualTextures.requests',
+            // A rede de água do relevo (spec 050): o grafo dela a grava; o do relevo, que lê a vista, a lê depois.
+            'GraphFlow → GraphQueryFlow: desc:WaterNetwork.field',
             'GraphFlow → GraphQueryFlow: pool:Transform',
             'GraphFlow → GraphQueryFlow: pool:VertexAttributes',
             'GraphFlow → TransformFlow: pool:Transform',
