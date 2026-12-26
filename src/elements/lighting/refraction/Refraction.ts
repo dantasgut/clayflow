@@ -24,9 +24,15 @@ export const REFRACTION_DEFAULT_INTERFACES = 16;
 export const REFRACTION_MAX_INTERFACES = 32;
 /**
  * Estado do quadro (`frame`, rgba32uint, uma linha): os meios em que a câmera está (dois texels por meio, os
- * `REFRACTION_MAX_MEDIA` primeiros) e, no texel `REFRACTION_FRAME_COUNT`, a contagem da fila.
+ * `REFRACTION_MAX_MEDIA` primeiros) e, no texel `REFRACTION_FRAME_COUNT`, a contagem da fila (x), a dos representantes
+ * (y), se as folhas de água ampla saíram da fila (z) e quantos representantes delas há (w).
  */
 export const REFRACTION_FRAME_COUNT = sharedConstant('REFRACTION_FRAME_COUNT', 8, 'u32');
+/**
+ * O texel do estado do quadro com a marca de que o traçado gravou os meios da câmera (x = 1) e quantos são (y): a fila
+ * do quadro seguinte decide por ele se a folha de água ampla vai pela óptica de orçamento fixo (spec 050).
+ */
+export const REFRACTION_FRAME_CAMERA = sharedConstant('REFRACTION_FRAME_CAMERA', 9, 'u32');
 
 /**
  * Formato do pedido por pixel: x a distância da câmera à primeira superfície (bits de f32), y as marcas e, nos pedidos
@@ -47,6 +53,22 @@ export const REFRACTION_REQUEST_BACK_FACE = sharedConstant(
  * (`reflectance`) em vez de substituí-la.
  */
 export const REFRACTION_REQUEST_REFLECT = sharedConstant('REFRACTION_REQUEST_REFLECT', 4, 'u32');
+/**
+ * Marca do pedido da folha de água ampla vista de cima (spec 050): a primeira interface do pixel é a face da frente
+ * de uma malha cuja função `material` declara `straightLight` (o mar, o rio, o lago). Com a câmera fora de todo meio,
+ * o pixel não entra na fila de caminhos: a óptica de orçamento fixo o traça (`refraction_sheet.wgsl`) — uma interface,
+ * um raio refletido e um refratado.
+ */
+export const REFRACTION_REQUEST_SHEET = sharedConstant('REFRACTION_REQUEST_SHEET', 8, 'u32');
+
+/**
+ * A marca a mais do pedido de refração pela face da frente de uma malha com a função `material` `fn`: a da folha de
+ * água ampla (a função que declara `straightLight`), que o estágio da refração traça pela óptica de orçamento fixo; 0
+ * nas outras. O desenho a passa ao pipeline do pedido sem saber o que ela é.
+ */
+export function refractionFrontMark(fn: { readonly straightLight?: unknown }): number {
+    return fn.straightLight === undefined ? 0 : REFRACTION_REQUEST_SHEET.value;
+}
 /**
  * Formato do peso do reflexo traçado (`reflectance`): rgb o que os lobos lisos do fechamento devolvem a quem vê por
  * unidade de radiância que chega pela direção refletida, com a névoa até o ponto.
@@ -342,7 +364,7 @@ export class Refraction extends Entity<RefractionData> implements Resource {
                 allocation: 'onDemand',
                 textureShape: {
                     format: 'rgba32uint',
-                    width: 2 * REFRACTION_MAX_MEDIA.value + 1,
+                    width: 2 * REFRACTION_MAX_MEDIA.value + 2,
                     height: 1,
                     access: 'write-only',
                 },

@@ -94,6 +94,7 @@ import {
     Refraction,
     REFRACTION_REFLECTANCE_FORMAT,
     REFRACTION_REQUEST_FORMAT,
+    refractionFrontMark,
 } from '../../elements/lighting/refraction/Refraction';
 import { RayScene } from '../../elements/raytrace/RayScene';
 import { LOBES, TRANSMISSIVE_LOBES } from '../../elements/material/pbr/lobes';
@@ -875,6 +876,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                             new Map([[forwardMaterial, forwardMaterialAdapter(fn.module)]]),
                         ),
                         entryPoints: ['vs_main', 'fs_refraction_request'],
+                        // A marca que a função `material` pede na face da frente (a refração decide o que ela é).
+                        constants: {
+                            ...f.constants,
+                            REFRACTION_REQUEST_FRONT_MARK: refractionFrontMark(fn),
+                        },
                         cullMode: 'none',
                         colorTargets: [{ format: REFRACTION_REQUEST_FORMAT }],
                         depth: {

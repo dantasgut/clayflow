@@ -56,6 +56,46 @@ export const RefractionBlockSchema = new StructSchema('RefractionBlock', {
     change: FieldType.f32,
 });
 
+/**
+ * O registro de um bloco 2 × 2 na óptica da água ampla de orçamento fixo (spec 050; `refraction_sheet.wgsl`), entre as
+ * passadas dela: o pixel representante (`NONE`: bloco sem folha), as marcas e o estado do sorteio; o acerto do raio
+ * da câmera na folha; a luz já somada (a espuma, o brilho das fontes); o fim e o albedo do acerto; o raio
+ * refletido e o refratado (origem, direção, peso, comprimento até o acerto e o registro do objeto atingido); o ângulo
+ * sólido do lobo refletido; o ângulo do pixel; e o meio debaixo da folha — a extinção por metro, a luz das fontes que
+ * ele espalha para o raio refratado sem fundo e a taxa com que ela se junta ao longo do raio.
+ */
+export const RefractionSheetSchema = new StructSchema('RefractionSheet', {
+    pixel: FieldType.u32,
+    flags: FieldType.u32,
+    state: FieldType.u32,
+    hit_instance: FieldType.u32,
+    hit_position: FieldType.vec3f,
+    hit_t: FieldType.f32,
+    hit_normal: FieldType.vec3f,
+    hit_face: FieldType.f32,
+    radiance: FieldType.vec3f,
+    hit_renderable: FieldType.u32,
+    end: FieldType.vec4f,
+    albedo: FieldType.vec3f,
+    spread: FieldType.f32,
+    reflect_origin: FieldType.vec3f,
+    reflect_t: FieldType.f32,
+    reflect_dir: FieldType.vec3f,
+    lobe: FieldType.f32,
+    reflect_weight: FieldType.vec3f,
+    reflect_record: FieldType.u32,
+    transmit_origin: FieldType.vec3f,
+    transmit_t: FieldType.f32,
+    transmit_dir: FieldType.vec3f,
+    transmit_record: FieldType.u32,
+    transmit_weight: FieldType.vec3f,
+    scatter: FieldType.vec3f,
+    rate: FieldType.vec3f,
+    extinction: FieldType.vec3f,
+    /** A luz das fontes que a névoa espalha para o trecho refletido, já com o peso do lobo. */
+    fog: FieldType.vec3f,
+});
+
 export const RefractionChainSchema = new StructSchema('RefractionChainState', {
     pixel: FieldType.u32,
     alive: FieldType.u32,
@@ -154,4 +194,6 @@ export const RefractionDecisionSchema = new StructSchema('RefractionDecision', {
     rounds: FieldType.u32,
     blocks: FieldType.u32,
     full: FieldType.u32,
+    /** Os representantes de folha de água ampla do quadro (fora da fila: a óptica de orçamento fixo, spec 050). */
+    sheets: FieldType.u32,
 });

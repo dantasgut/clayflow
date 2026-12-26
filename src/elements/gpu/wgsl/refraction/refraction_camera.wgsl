@@ -6,7 +6,7 @@
 // câmera dentro de um volume (a água das partículas, T065e) também: pelo lado do acerto do volume na mesma direção.
 // O material dos acertos é avaliado fora do traçado (spec 039): `refraction_camera_hits_main` grava os acertos na onda e
 // `refraction_camera_main` lê os fechamentos dela.
-// Requer: NONE, REFRACTION_MAX_MEDIA, refraction, refraction_media, refraction_scene, ray_scene, ray_hit, ray_wave,
+// Requer: NONE, REFRACTION_MAX_MEDIA, REFRACTION_FRAME_CAMERA, refraction, refraction_media, refraction_scene, ray_scene, ray_hit, ray_wave,
 // refraction_frame_out.
 
 /** Acertos percorridos no máximo (a câmera dentro de muitas camadas para no teto). */
@@ -95,4 +95,7 @@ fn refraction_camera_main() {
         if (k < inside.count) { m = inside.media[k]; }
         refraction_store_medium(k, m);
     }
+    // A marca de gravado e os meios da câmera: a fila do quadro seguinte decide por eles se a folha de água ampla vai
+    // pela óptica de orçamento fixo (`refraction_queue_sheets`).
+    textureStore(refraction_frame_out, vec2u(REFRACTION_FRAME_CAMERA, 0u), vec4u(1u, inside.count, 0u, 0u));
 }

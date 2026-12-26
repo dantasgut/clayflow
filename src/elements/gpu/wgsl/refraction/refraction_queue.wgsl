@@ -9,12 +9,30 @@
 // para a frente e os outros do fim para trás (`REFRACTION_QUEUE_LEADS`, `REFRACTION_QUEUE_EXTRAS` da contagem) — se os
 // blocos despachados não cobrem a fila (a medida dela é de quadros atrás), ficam de fora os outros, nunca um
 // representante.
-// Requer: WORKGROUP_SIZE, REFRACTION_REQUEST_VALID, REFRACTION_REQUEST_REFLECT, refraction, REFRACTION_FRAME_COUNT, refraction_block, refraction_ends, refraction_request,
-// refraction_queue_out, refraction_queue_count, refraction_frame_out.
+// A folha de água ampla vista de cima (`REFRACTION_REQUEST_SHEET`, spec 050) não entra na fila: com a câmera fora de
+// todo meio (`refraction_queue_sheets`: a pilha de meios dela no estado do quadro anterior), a óptica de orçamento fixo
+// a traça por bloco (`refraction_sheet.wgsl`); os representantes dela são só contados (`REFRACTION_QUEUE_SHEETS`), e a
+// decisão e a contagem vão ao estado do quadro (z e w do texel da contagem).
+// Requer: WORKGROUP_SIZE, REFRACTION_REQUEST_VALID, REFRACTION_REQUEST_REFLECT, REFRACTION_REQUEST_SHEET, refraction,
+// REFRACTION_FRAME_COUNT, REFRACTION_FRAME_CAMERA, refraction_block, refraction_ends, refraction_request,
+// refraction_queue_out, refraction_queue_count, refraction_frame_out, refraction_frame (o estado do quadro anterior).
 
 /** As palavras da contagem (`SetCount`, as de folga) com os representantes e com os outros pixels da fila. */
 const REFRACTION_QUEUE_LEADS: u32 = 9u;
 const REFRACTION_QUEUE_EXTRAS: u32 = 10u;
+/** A palavra da contagem com os representantes de folha de água ampla do quadro (fora da fila). */
+const REFRACTION_QUEUE_SHEETS: u32 = 11u;
+
+/**
+ * As folhas de água ampla saem da fila neste quadro: a refração ligada e a câmera fora de todo meio — pelo que o
+ * traçado do quadro anterior gravou (`REFRACTION_FRAME_CAMERA`: x a marca de gravado, y os meios da câmera); sem
+ * gravação ainda, fora.
+ */
+fn refraction_queue_sheets() -> bool {
+    if (refraction.enabled == 0u) { return false; }
+    let camera = textureLoad(refraction_frame, vec2u(REFRACTION_FRAME_CAMERA, 0u), 0);
+    return camera.x == 0u || camera.y == 0u;
+}
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn refraction_queue_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -26,8 +44,13 @@ fn refraction_queue_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
     if (!refraction_block_traced(pixel, size)) { return; }
     let lead = refraction_block_lead(pixel, size);
     // Cada pedido com o caminho de luz dele ligado: a refração dos transmissivos, o reflexo dos opacos lisos.
-    let reflects = (textureLoad(refraction_request, pixel, 0).y & REFRACTION_REQUEST_REFLECT) != 0u;
+    let marks = textureLoad(refraction_request, pixel, 0).y;
+    let reflects = (marks & REFRACTION_REQUEST_REFLECT) != 0u;
     if (select(refraction.enabled, refraction.reflection, reflects) == 0u) { return; }
+    if ((marks & REFRACTION_REQUEST_SHEET) != 0u && refraction_queue_sheets()) {
+        if (lead) { atomicAdd(&refraction_queue_count[REFRACTION_QUEUE_SHEETS], 1u); }
+        return;
+    }
     // A página dos fins de caminho do ladrilho do pixel traçado (`refraction_ends.wgsl`).
     refraction_ends_claim(pixel, size);
     var k = 0u;
@@ -47,5 +70,6 @@ fn refraction_queue_count_main() {
     let leads = atomicLoad(&refraction_queue_count[REFRACTION_QUEUE_LEADS]);
     let total = leads + atomicLoad(&refraction_queue_count[REFRACTION_QUEUE_EXTRAS]);
     atomicStore(&refraction_queue_count[0], total);
-    textureStore(refraction_frame_out, vec2u(REFRACTION_FRAME_COUNT, 0u), vec4u(total, leads, 0u, 0u));
+    textureStore(refraction_frame_out, vec2u(REFRACTION_FRAME_COUNT, 0u), vec4u(total, leads,
+        select(0u, 1u, refraction_queue_sheets()), atomicLoad(&refraction_queue_count[REFRACTION_QUEUE_SHEETS])));
 }
