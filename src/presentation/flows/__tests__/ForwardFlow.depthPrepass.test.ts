@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BoxGeometry } from '../../../elements/geometry/BoxGeometry';
 import { PointCloudGeometry } from '../../../elements/geometry/PointCloudGeometry';
-import { DiffuseMaterial } from '../../../elements/material/DiffuseMaterial';
 import { PointSpriteMaterial } from '../../../elements/material/PointSpriteMaterial';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { Camera } from '../../../elements/scene/Camera';
@@ -49,7 +48,7 @@ describe('ForwardFlow — passe de profundidade (spec 033)', () => {
     });
 
     it('sprites: o recorte na profundidade primeiro, depois a cor com o teste igual, sem gravar', async () => {
-        for (const material of [new PointSpriteMaterial(), new DiffuseMaterial()]) {
+        for (const material of [new PointSpriteMaterial()]) {
             const s = await renderScene();
             registerStages(s.scene, { forward: 'scene', depthPrepass: true });
             const world = s.scene.world;
@@ -82,7 +81,7 @@ describe('ForwardFlow — passe de profundidade (spec 033)', () => {
         world.insert(new Camera().add(new Transform({ position: [0, 0, 5, 1] })));
         world.insert(
             new PointCloudGeometry({ maxPoints: 10 })
-                .add(new DiffuseMaterial())
+                .add(new PointSpriteMaterial())
                 .add(new Transform()),
         );
         s.step();

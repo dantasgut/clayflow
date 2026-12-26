@@ -218,10 +218,12 @@ fn caustics_hash_reach() -> vec3f {
  * quilômetros (a água doce de um relevo, o mar) levava a grade dos fótons para a caixa inteira dela (uma célula de
  * fóton por dezenas de metros, e a âncora do hash no centro dela, a centenas de metros da água à vista: nenhum
  * depósito tinha balde e o fundo debaixo de toda malha de água da cena ficava sem a luz das fontes). Com a metade do
- * alcance, a âncora fica onde está enquanto a vista anda a outra metade.
+ * alcance, a âncora fica onde está enquanto a vista anda a outra metade. Com `caustics.extra.y` (`Caustics.reach`, spec
+ * 050, T054), a janela é a pedida, se menor: os fótons só no fundo perto de quem olha.
  */
 fn caustics_window() -> f32 {
-    return 0.5 * caustics_hash_reach().x;
+    let full = 0.5 * caustics_hash_reach().x;
+    return select(full, min(full, caustics.extra.y), caustics.extra.y > 0.0);
 }
 
 /** Nós visitados no máximo por `caustics_instance_box` (além disso, os que faltam entram inteiros). */
@@ -1143,6 +1145,7 @@ fn caustics_photon_step(ph0: CausticsPhoton, c: Closure, p: vec3f, n: vec3f, out
         ph.land_n = n;
         // O último trecho: da interface de onde o fóton saiu ao pouso (o borrão do disco da luz cresce com ele).
         ph.land_t = distance(p, ph.origin);
+        ph.path = ph.sig;
         ph.sig = pcg_hash(ph.sig ^ inst ^ 0x5bd1e995u);
     }
     ph.channel = CAUSTICS_STOPPED;
@@ -1221,6 +1224,25 @@ fn caustics_neighbor(slot: u32, ph: CausticsPhoton) -> vec4f {
 }
 
 /**
+ * O fóton da vaga `slot`, vizinho de `ph` na grade, pousou pelo mesmo caminho (as mesmas interfaces e lobos) em outra
+ * superfície (outra instância, ou a mesma com a normal virada)? Então `ph` não é o lobo raro de uma roleta: a célula
+ * dele chegou inteira, só que a uma superfície menor que o espaçamento dos fótons (um seixo, a esfera de uma partícula
+ * de espuma, a quina de um bloco).
+ */
+fn caustics_alone(slot: u32, ph: CausticsPhoton) -> bool {
+    if (slot >= caustics_photon_slots()) { return false; }
+    let o = caustics_photons[slot];
+    return o.landed != 0u && o.path == ph.path
+        && (o.sig != ph.sig || dot(o.land_n, ph.land_n) < CAUSTICS_SAME_SURFACE);
+}
+
+/** O vetor `e`, perpendicular ao raio de direção `d`, levado ao longo do raio à superfície de normal `n`. */
+fn caustics_onto(e: vec3f, d: vec3f, n: vec3f) -> vec3f {
+    let facing = dot(d, n);
+    return e - d / select(facing, -1e-6, abs(facing) < 1e-6) * dot(e, n);
+}
+
+/**
  * O lado da pegada de `ph` num eixo da grade, pelos pousos dos vizinhos `prev` e `next` (a diferença central, ou a de um
  * lado); w = 0 sem nenhum.
  */
@@ -1260,11 +1282,27 @@ fn caustics_splat_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     var right = vec4f(0.0);
     var down = vec4f(0.0);
     var up = vec4f(0.0);
-    if (x > 0u) { left = caustics_neighbor(at + y * seg.w + x - 1u, ph); }
-    if (x + 1u < seg.w) { right = caustics_neighbor(at + y * seg.w + x + 1u, ph); }
+    // Em cada eixo, os vizinhos de mesmo caminho na mesma superfície (os lados da pegada) e se algum pousou, pelo mesmo
+    // caminho, em outra superfície (`caustics_alone`).
+    var alone1 = false;
+    var alone2 = false;
+    if (x > 0u) {
+        left = caustics_neighbor(at + y * seg.w + x - 1u, ph);
+        alone1 = caustics_alone(at + y * seg.w + x - 1u, ph);
+    }
+    if (x + 1u < seg.w) {
+        right = caustics_neighbor(at + y * seg.w + x + 1u, ph);
+        alone1 = alone1 || caustics_alone(at + y * seg.w + x + 1u, ph);
+    }
     // Na luz pontual, φ dá a volta.
-    if (y > 0u || point) { down = caustics_neighbor(at + ((y + seg.h - 1u) % seg.h) * seg.w + x, ph); }
-    if (y + 1u < seg.h || point) { up = caustics_neighbor(at + ((y + 1u) % seg.h) * seg.w + x, ph); }
+    if (y > 0u || point) {
+        down = caustics_neighbor(at + ((y + seg.h - 1u) % seg.h) * seg.w + x, ph);
+        alone2 = caustics_alone(at + ((y + seg.h - 1u) % seg.h) * seg.w + x, ph);
+    }
+    if (y + 1u < seg.h || point) {
+        up = caustics_neighbor(at + ((y + 1u) % seg.h) * seg.w + x, ph);
+        alone2 = alone2 || caustics_alone(at + ((y + 1u) % seg.h) * seg.w + x, ph);
+    }
     var e1 = caustics_side(ph, left, right);
     var e2 = caustics_side(ph, down, up);
     // O espaçamento da célula na fonte, levado ao pouso (na local, o ângulo dela pelo caminho todo), o dobro.
@@ -1275,13 +1313,29 @@ fn caustics_splat_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
         spacing *= ph.travel;
     }
     let t = caustics_basis(ph.land_n);
+    // O eixo sem vizinho na mesma superfície, mas com vizinho de mesmo caminho em outra: a célula chegou inteira a uma
+    // superfície menor que o espaçamento — o lado é o da célula na fonte, perpendicular ao raio e levado à superfície
+    // ao longo dele (a mesma pegada da retirada da luz em linha reta, `caustics_straight`: as duas parcelas ficam nas
+    // mesmas células, e quem lê uma lê a outra). Com o dobro no plano tangente, a reposição ficava em um quarto e
+    // espalhada para fora da pedra: os seixos e a espuma dentro da água liam a retirada quase sem ela.
+    let across = caustics_basis(ph.dir);
     if (e1.w == 0.0 && e2.w == 0.0) {
         e1 = vec4f(t[0] * 2.0 * spacing, 1.0);
         e2 = vec4f(t[1] * 2.0 * spacing, 1.0);
+        if (alone1 || alone2) {
+            e1 = vec4f(caustics_onto(across[0] * spacing, ph.dir, ph.land_n), 1.0);
+            e2 = vec4f(caustics_onto(across[1] * spacing, ph.dir, ph.land_n), 1.0);
+        }
     } else if (e1.w == 0.0) {
         e1 = vec4f(normalize(cross(ph.land_n, e2.xyz + t[0] * 1e-9)) * 2.0 * spacing, 1.0);
+        if (alone1) {
+            e1 = vec4f(caustics_onto(normalize(cross(ph.dir, e2.xyz + across[0] * 1e-9)) * spacing, ph.dir, ph.land_n), 1.0);
+        }
     } else if (e2.w == 0.0) {
         e2 = vec4f(normalize(cross(ph.land_n, e1.xyz + t[0] * 1e-9)) * 2.0 * spacing, 1.0);
+        if (alone2) {
+            e2 = vec4f(caustics_onto(normalize(cross(ph.dir, e1.xyz + across[0] * 1e-9)) * spacing, ph.dir, ph.land_n), 1.0);
+        }
     }
     // O borrão pelo tamanho da fonte: na direcional, o diâmetro angular do disco pelo último trecho; na local, o
     // diâmetro dela visto do começo do último trecho (o tamanho pela razão dos trechos).

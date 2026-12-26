@@ -3,7 +3,11 @@ import { wgslResource } from '../../scene/shaders/WgslResource';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
-import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
+import {
+    DiffuseDrawParamsSchema,
+    ForwardFrameParamsSchema,
+    ParticleDrawParamsSchema,
+} from './forwardSchemas';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
 import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
 import { ParticleMeshMaterialSchema } from './ParticleMeshMaterialSchema';
@@ -151,6 +155,15 @@ export const particleDrawResource = wgslResource({
     name: 'particle_draw',
     binding: { uniform: true },
     type: { schema: ParticleDrawParamsSchema },
+    frequency: 'draw',
+    provider: 'private',
+});
+
+/** Região do desenho por acúmulo das secundárias de uma entidade (`DiffuseDrawParams`), por offset dinâmico. */
+export const diffuseDrawResource = wgslResource({
+    name: 'diffuse_draw',
+    binding: { uniform: true },
+    type: { schema: DiffuseDrawParamsSchema },
     frequency: 'draw',
     provider: 'private',
 });

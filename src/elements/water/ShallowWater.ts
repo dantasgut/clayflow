@@ -27,6 +27,32 @@ export interface ShallowWaterOptions {
     readonly manning?: number;
     /** A profundidade (m) abaixo da qual a célula é seca. Padrão 10⁻⁴. */
     readonly dry?: number;
+    /**
+     * A borda aberta ao mar (spec 050, T063): nas células de nível imposto o nível leva as ondas do `Ocean` da cena
+     * naquele ponto — a onda entra pela borda com a velocidade que tem em água rasa, e a que volta da praia sai por
+     * ela. As águas rasas a fazem empinar, quebrar e correr pela praia. Precisa de um `Ocean` na cena. Padrão `false`.
+     */
+    readonly openSea?: boolean;
+    /**
+     * A menor onda do mar que entra pela borda aberta (m, a largura da amostra das ondas): as mais curtas ficam de
+     * fora (a grade não as representa e as águas rasas as levariam depressa demais). Padrão 4 células.
+     */
+    readonly seaFootprint?: number;
+    /**
+     * Uma ondulação regular que chega pela borda de nível imposto: a altura da crista ao cavado (m) e o período (s).
+     * Soma-se às ondas do mar quando há `openSea`. Padrão nenhuma.
+     */
+    readonly swell?: { readonly height: number; readonly period: number };
+    /**
+     * A dispersão e a quebra das ondas (o termo de Boussinesq de Madsen & Sørensen, B = 1/15, sobre o esquema das águas
+     * rasas): a onda anda com a celeridade da dispersão linear (até k d ≈ 3) e mantém a forma até quebrar — crista
+     * aguda, cavado plano — em vez de virar degrau cedo, como nas águas rasas puras. Onde a frente passa de 30° ou sobe
+     * mais depressa que 0,6 √(g h) a dispersão sai (a frente vira ressalto, a onda quebrada) e volta quando o Froude do
+     * ressalto cai abaixo de 1,3; a marca de quebra, o rolo da frente e a potência dissipada por célula ficam no
+     * descritor `surf`. A profundidade de repouso é a inicial (`depth`): serve à água que começa parada (a praia, o
+     * lago), não ao rio. Custa um sistema tridiagonal por linha e por coluna a cada passo. Padrão `false`.
+     */
+    readonly dispersion?: boolean;
 }
 
 /** Dado de um `ShallowWater` (layout de `ShallowWater.schema`). */
@@ -40,12 +66,26 @@ export interface ShallowWaterData {
     manning: number;
     dry: number;
     steps: number;
-    _pad0: number;
-    _pad1: number;
+    /** 1: as células de nível imposto levam as ondas do mar da cena. */
+    sea: number;
+    seaFootprint: number;
+    /** A ondulação regular da borda: (a amplitude em m, o período em s; 0 = nenhuma). */
+    swell: [number, number];
+    /** 1: com o termo dispersivo e a quebra (`dispersion`). */
+    dispersion: number;
 }
 
 const WordSchema = new StructSchema('ShallowWaterWord', { value: FieldType.vec4f });
 const WakeSchema = new StructSchema('ShallowWaterWake', { value: FieldType.vec4i });
+/**
+ * O registro da quebra de uma célula (`ShallowWater.surf`): `mark` = (o alcance da zona quebrada em m — a marca de
+ * quebra, > 0 dentro dela —, o degrau H2 − H1 da frente em m, a espessura do rolo sobre a superfície em m, a potência
+ * dissipada na célula em W); `lag` = (a variação da velocidade das faces da célula no último passo, em x e em z, —, —).
+ */
+const SurfSchema = new StructSchema('ShallowWaterSurf', {
+    mark: FieldType.vec4f,
+    lag: FieldType.vec4f,
+});
 
 /**
  * Um corpo de águas rasas (spec 050, US5): a água sobre um chão num domínio retangular em grade, simulada na GPU pelo
@@ -69,14 +109,19 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
             manning: FieldType.f32,
             dry: FieldType.f32,
             steps: FieldType.u32,
-            _pad0: FieldType.u32,
-            _pad1: FieldType.u32,
+            sea: FieldType.u32,
+            seaFootprint: FieldType.f32,
+            swell: FieldType.vec2f,
+            dispersion: FieldType.u32,
         },
         { addressSpace: 'uniform' },
     );
 
     /** O schema de um `vec4f` do estado e do chão. */
     static readonly wordSchema = WordSchema;
+
+    /** O schema do registro da quebra de uma célula (o descritor `surf`). */
+    static readonly surfSchema = SurfSchema;
 
     state: ResourceState = ResourceState.Uninitialized;
 
@@ -107,8 +152,16 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
             manning: Math.max(0, options.manning ?? 0.03),
             dry: positive('dry', options.dry ?? 1e-4),
             steps: Math.max(1, Math.trunc(options.stepsPerFrame ?? 2)),
-            _pad0: 0,
-            _pad1: 0,
+            sea: options.openSea === true ? 1 : 0,
+            seaFootprint: positive('seaFootprint', options.seaFootprint ?? 4 * cell),
+            swell:
+                options.swell === undefined
+                    ? [0, 0]
+                    : [
+                          0.5 * Math.max(0, options.swell.height),
+                          positive('swell.period', options.swell.period),
+                      ],
+            dispersion: options.dispersion === true ? 1 : 0,
         };
     }
 
@@ -145,6 +198,16 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
     /** Passos por quadro. */
     get stepsPerFrame(): number {
         return this.rawData.steps;
+    }
+
+    /** A borda de nível imposto leva as ondas do mar da cena (`openSea`). */
+    get openSea(): boolean {
+        return this.rawData.sea !== 0;
+    }
+
+    /** Com o termo dispersivo e a quebra das ondas (`dispersion`). */
+    get dispersive(): boolean {
+        return this.rawData.dispersion !== 0;
     }
 
     /**
@@ -200,6 +263,15 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
                 schema: WordSchema,
                 upload: 'never',
                 count: this.cells,
+            },
+            // O registro da quebra (`dispersion`): por célula, a marca de quebra, o degrau da frente, o rolo e a
+            // potência dissipada, e a variação da velocidade do último passo. Sem a dispersão, uma célula só.
+            {
+                id: 'surf',
+                role: 'storage-rw',
+                schema: SurfSchema,
+                upload: 'never',
+                count: this.dispersive ? this.cells : 1,
             },
         ];
     }

@@ -36,6 +36,9 @@
 //     espaçamento de 5 cm) num corpo de PBF de 1000 partículas com reserva de 400 — em 2 s nascem 40 na reserva (as
 //     emitidas pelo relógio), todas vivas como água, nenhuma estacionada, nenhuma acima da torneira (a do último passo
 //     está nela: entra no solver no quadro seguinte) e todas dentro do domínio;
+//   - acumulo (spec 050): o desenho das secundárias por acúmulo — a cobertura de uma partícula sozinha a 1 m, a de um
+//     aglomerado denso e a luminância dele contra uma parede branca difusa sob a mesma luz; o custo dos dois passes
+//     com 0, 10 mil e 100 mil partículas; o borrifo que toca um sólido acaba;
 //   - secundarias (T030): uma represa de PBF que cai e respinga, com as secundárias — sem função, há secundárias vivas;
 //     com uma `UpdateFunction` nas secundárias que mata as de idade acima de 0, nenhuma viva;
 //   - limites (T032): um sistema vazio (sem fonte) e um de uma partícula só, que cai — o vazio sem nada emitido, a
@@ -103,6 +106,7 @@ import {
     RigidBody,
     FluidBody,
     DiffuseParticles,
+    DiffuseMaterial,
     ParticlePhysics,
     PointEmitterShape,
     SphereEmitterShape,
@@ -120,6 +124,7 @@ import {
     UpdateFunction,
 } from 'clayflow/web';
 import { capture } from './support/extensionScenes';
+import { luminance, srgbDecode } from '../elements/math/reference/color';
 import { ringRate, ringRun, type RingState } from '../elements/particles/reference/ring';
 
 function log(msg: string): void {
@@ -640,6 +645,303 @@ const cases: Record<string, () => Promise<void>> = {
         check(
             killed.emitted > 0 && killed.alive === 0,
             `secundarias: a função não matou (${killed.alive})`,
+        );
+    },
+    async acumulo() {
+        const SIZE = 256;
+        // A parede branca difusa a 3 m, de frente para a câmera (na origem, olhando para −z), sob uma luz de frente.
+        // As secundárias são os vértices de uma malha (posição; uv = tipo e fração de vida) com o `DiffuseMaterial`.
+        const stage = async (
+            points: readonly (readonly [number, number, number, number])[],
+            look: ConstructorParameters<typeof DiffuseMaterial>[0],
+            size: readonly [number, number] = [SIZE, SIZE],
+            profiling = false,
+        ) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = size[0];
+            canvas.height = size[1];
+            document.body.appendChild(canvas);
+            const app = await Application.create({
+                canvas,
+                scene: createScene(),
+                autoResize: false,
+                captureErrors: true,
+                antialias: 'off',
+                ...(profiling ? { profiling: 'passes' as const } : {}),
+            });
+            app.events.on('engineError', (e) =>
+                failures.push(`engineError: ${e.stage}: ${e.message}`),
+            );
+            app.world.remove(app.defaults.ambient);
+            app.defaults.renderer.output.data.operator = 'linear';
+            app.world.insert(
+                new Camera({
+                    fov: Math.PI / 3,
+                    aspect: size[0] / size[1],
+                    aspectMode: 'fixed',
+                    near: 0.05,
+                    far: 50,
+                }).add(new Transform()),
+            );
+            app.world.insert(new DirectionalLight({ direction: [0, 0, -1, 0], intensity: 1.5 }));
+            app.world.insert(
+                new BoxGeometry()
+                    .add(new StandardMaterial({ albedo: [1, 1, 1, 1], roughness: 1, metallic: 0 }))
+                    .add(new Transform({ position: [0, 0, -3.5, 1], scale: [20, 20, 1] })),
+            );
+            if (points.length > 0) {
+                const n = Math.max(points.length, 3);
+                const positions = new Float32Array(n * 3).fill(1e9);
+                const normals = new Float32Array(n * 3);
+                const uvs = new Float32Array(n * 2);
+                points.forEach((q, i) => {
+                    positions.set([q[0], q[1], q[2]], i * 3);
+                    uvs.set([q[3], 1], i * 2);
+                });
+                for (let i = 0; i < n; i++) normals[i * 3 + 1] = 1;
+                app.world.insert(
+                    new MeshGeometry({ positions, normals, uvs, indices: [0, 1, 2] })
+                        .add(new DiffuseMaterial(look))
+                        .add(new Transform()),
+                );
+            }
+            await app.whenReady({ timeoutMs: 120_000 });
+            return app;
+        };
+        const shot = async (app: Application): Promise<ImageData> => {
+            for (let k = 0; k < 8; k++) {
+                app.step(DT);
+                await new Promise((r) => setTimeout(r, 4));
+            }
+            app.step(DT);
+            return capture(app.canvas as HTMLCanvasElement);
+        };
+        // A luminância linear do pixel (a saída com o operador linear, em sRGB).
+        const lum = (image: ImageData, x: number, y: number): number => {
+            const o = (y * image.width + x) * 4;
+            return luminance([
+                srgbDecode(image.data[o]! / 255),
+                srgbDecode(image.data[o + 1]! / 255),
+                srgbDecode(image.data[o + 2]! / 255),
+            ]);
+        };
+        // O pixel de um ponto da vista a 1 m (fov 60°).
+        const pixelOf = (x: number, y: number): [number, number] => {
+            const k = SIZE / 2 / Math.tan(Math.PI / 6);
+            return [Math.round(SIZE / 2 + x * k), Math.round(SIZE / 2 - y * k)];
+        };
+        // Uma espuma sozinha em (−0,3; 0,25), um borrifo sozinho em (0; 0,25) e um aglomerado de 500 num disco de 6 cm
+        // em (0,25; −0,1), todos a 1 m.
+        let seed = 12345;
+        const rnd = (): number => {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 4294967296;
+        };
+        const points: [number, number, number, number][] = [
+            [-0.3, 0.25, -1, 1],
+            [0, 0.25, -1, 0],
+        ];
+        for (let i = 0; i < 500; i++) {
+            const r = 0.06 * Math.sqrt(rnd());
+            const a = 2 * Math.PI * rnd();
+            points.push([0.25 + r * Math.cos(a), -0.1 + r * Math.sin(a), -1, 1]);
+        }
+        const radii = { foamRadius: 0.03, sprayRadius: 0.015, bubbleRadius: 0.02 };
+        // 1) A cobertura: as manchas pretas sobre a parede iluminada — o pixel é a parede vezes (1 − cobertura).
+        const black = [0, 0, 0, 1];
+        const dark = await stage(points, {
+            ...radii,
+            foamColor: black,
+            sprayColor: black,
+            bubbleColor: black,
+        });
+        const cover = await shot(dark);
+        dark.dispose();
+        const wall = lum(cover, 8, SIZE - 8);
+        const coverAt = (x: number, y: number, reach: number): number => {
+            const [cx, cy] = pixelOf(x, y);
+            let least = Infinity;
+            for (let dy = -reach; dy <= reach; dy++)
+                for (let dx = -reach; dx <= reach; dx++)
+                    least = Math.min(least, lum(cover, cx + dx, cy + dy));
+            return 1 - least / wall;
+        };
+        const lone = coverAt(-0.3, 0.25, 3);
+        const drop = coverAt(0, 0.25, 3);
+        const [mx, my] = pixelOf(0.25, -0.1);
+        // O miolo do aglomerado (3 cm de raio: 6 pixels): a menor cobertura ali.
+        let dense = Infinity;
+        for (let dy = -4; dy <= 4; dy++)
+            for (let dx = -4; dx <= 4; dx++)
+                dense = Math.min(dense, 1 - lum(cover, mx + dx, my + dy) / wall);
+        log(
+            `acumulo: parede ${wall.toFixed(3)}; cobertura da espuma sozinha a 1 m ${lone.toFixed(3)} `
+                + `(1 − exp(−0,12) = ${(1 - Math.exp(-0.12)).toFixed(3)}), do borrifo sozinho ${drop.toFixed(3)} `
+                + `(${(1 - Math.exp(-0.05)).toFixed(3)}), do miolo do aglomerado ${dense.toFixed(3)}`,
+        );
+        check(wall > 0.2 && wall < 0.9, `acumulo: a parede fora da faixa de medida (${wall})`);
+        check(lone > 0.05 && lone < 0.15, `acumulo: a espuma sozinha cobre ${lone}`);
+        check(drop > 0.015 && drop < lone, `acumulo: o borrifo sozinho cobre ${drop}`);
+        check(dense > 0.9, `acumulo: o aglomerado denso cobre só ${dense}`);
+        // 2) A luz: as manchas brancas — o miolo do aglomerado com a luminância da parede branca difusa.
+        const white = [1, 1, 1, 1];
+        const lit = await stage(points, {
+            ...radii,
+            foamColor: white,
+            sprayColor: white,
+            bubbleColor: white,
+        });
+        const light = await shot(lit);
+        lit.dispose();
+        const wallLit = lum(light, 8, SIZE - 8);
+        let core = 0;
+        let low = Infinity;
+        let high = 0;
+        for (let dy = -4; dy <= 4; dy++)
+            for (let dx = -4; dx <= 4; dx++) {
+                const v = lum(light, mx + dx, my + dy);
+                core += v / 81;
+                low = Math.min(low, v);
+                high = Math.max(high, v);
+            }
+        // Nenhum pixel da imagem abaixo de zero ou sem valor: com as manchas brancas sobre a parede branca, nenhum
+        // pixel fica mais escuro que 60 % da parede (o canto ralo do aglomerado tem metade da luz de trás) nem acima.
+        let darkest = Infinity;
+        let brightest = 0;
+        for (let y = 0; y < SIZE; y++)
+            for (let x = 0; x < SIZE; x++) {
+                const v = lum(light, x, y);
+                darkest = Math.min(darkest, v);
+                brightest = Math.max(brightest, v);
+            }
+        log(
+            `acumulo: luminância do miolo ${core.toFixed(3)} (de ${low.toFixed(3)} a ${high.toFixed(3)}) contra a `
+                + `parede ${wallLit.toFixed(3)} (razão ${(core / wallLit).toFixed(3)}); a imagem de `
+                + `${darkest.toFixed(3)} a ${brightest.toFixed(3)}`,
+        );
+        check(
+            core / wallLit > 0.9 && core / wallLit < 1.1,
+            `acumulo: o aglomerado com ${core / wallLit} da luminância da parede branca`,
+        );
+        check(
+            darkest > 0.6 * wallLit && brightest < 1.1 * wallLit,
+            `acumulo: pixel fora da faixa (${darkest} a ${brightest}; a parede ${wallLit})`,
+        );
+        // 3) O custo dos dois passes a 1280 × 720: 0, 10 mil e 100 mil partículas numa faixa de 4 × 2 × 1 m a 4 m.
+        const cost: string[] = [];
+        for (const count of [0, 10_000, 100_000]) {
+            const cloud: [number, number, number, number][] = [];
+            for (let i = 0; i < count; i++)
+                cloud.push([4 * rnd() - 2, 2 * rnd() - 1, -3.5 - rnd(), i % 3]);
+            const app = await stage(cloud, { ...radii }, [1280, 720], true);
+            const timings: { passesMs: Readonly<Record<string, number>>; spanMs: number }[] = [];
+            const off = app.events.on('gpuFrameTimed', (e) => timings.push(e));
+            for (let k = 0; k < 90; k++) {
+                app.step(DT);
+                await new Promise((r) => setTimeout(r, 4));
+            }
+            for (let k = 0; k < 20; k++) {
+                app.step(0);
+                await new Promise((r) => setTimeout(r, 16));
+            }
+            off();
+            app.dispose();
+            const steady = timings.slice(-60);
+            const middle = (v: number[]): number => v.sort((a, b) => a - b)[v.length >> 1] ?? 0;
+            const of = (label: string): number =>
+                middle(
+                    steady.map((t) =>
+                        Object.entries(t.passesMs)
+                            .filter(([key]) => key.endsWith(label))
+                            .reduce((sum, [, ms]) => sum + ms, 0),
+                    ),
+                );
+            const sum = of('DiffuseDrawFlow.accumulate');
+            const composite = of('DiffuseDrawFlow.composite');
+            const span = middle(steady.map((t) => t.spanMs));
+            cost.push(
+                `${count}: soma ${sum.toFixed(3)} ms, composição ${composite.toFixed(3)} ms, quadro ${span.toFixed(2)} ms`,
+            );
+            check(timings.length > 0, `acumulo: sem medida de tempo com ${count} partículas`);
+            check(sum + composite < 8, `acumulo: ${count} partículas custam ${sum + composite} ms`);
+        }
+        log(`acumulo: custo a 1280 × 720 — ${cost.join('; ')}`);
+        // 4) O borrifo que toca um sólido acaba: uma represa que desaba sobre um plano; 0,5 s depois de parar de gerar
+        // (a origem vazia), nenhum borrifo vivo parado.
+        const app = await createApp(9.81);
+        app.world.insert(
+            new ParticlePhysics({
+                particleSpacing: 0.05,
+                domainMin: [-1, -0.5, -1],
+                domainMax: [1, 2, 1],
+            }),
+        );
+        app.world.insert(new PlaneCollider());
+        const dam: number[] = [];
+        for (let x = 0; x < 12; x++)
+            for (let y = 0; y < 12; y++)
+                for (let z = 0; z < 12; z++)
+                    dam.push(-0.9 + x * 0.05, 0.5 + y * 0.05, -0.9 + z * 0.05);
+        const water = new FluidBody({ solver: 'PBF', position: dam });
+        app.world.insert(water);
+        // O borrifo quase não envelhece (vive 30 s: só o contato o tira) e a represa gera muito.
+        const spray = new DiffuseParticles({
+            source: water,
+            maxParticles: 8192,
+            sprayAging: 0.05,
+            trappedAir: [1, 6],
+            kinetic: [0.5, 4],
+            trappedAirRate: 300,
+            waveCrestRate: 300,
+        });
+        app.world.insert(spray);
+        await app.whenReady({ timeoutMs: 120_000 });
+        let born = 0;
+        let resting = 0;
+        let flying = 0;
+        let most = 0;
+        for (let k = 0; k < 150; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+            if (k % 30 !== 29) continue;
+            const body = (await app.resources.read(spray.system, 'body')) as {
+                pos: number[];
+                vel: number[];
+            };
+            const life = (await app.resources.read(spray.system, 'life')) as {
+                flags: number[];
+                age: number[];
+            };
+            const ring = (await app.resources.read(spray.system, 'ring')) as Record<
+                string,
+                number[]
+            >;
+            born = ring.emitted![0]!;
+            resting = 0;
+            flying = 0;
+            life.flags.forEach((f, i) => {
+                if ((f & PARTICLE_LIFE_FLAG.alive) === 0) return;
+                const kind = Math.round(body.pos[i * 4 + 3]!);
+                if (kind !== 0) return;
+                const speed = Math.hypot(
+                    body.vel[i * 4]!,
+                    body.vel[i * 4 + 1]!,
+                    body.vel[i * 4 + 2]!,
+                );
+                // Parado há mais de 0,5 s: vivo, com mais de 0,5 s de idade e sem velocidade.
+                if (speed < 0.05 && life.age[i]! > 0.5) resting++;
+                else flying++;
+            });
+            most = Math.max(most, flying);
+            check(resting === 0, `acumulo: ${resting} borrifos parados no passo ${k + 1}`);
+        }
+        app.dispose();
+        log(
+            `acumulo: borrifo — ${born} secundárias geradas; até ${most} borrifos no ar numa leitura; no fim ${flying} no ar e ${resting} parados`,
+        );
+        check(
+            born > 0 && most > 0,
+            `acumulo: a represa não gerou borrifo (${born} geradas, ${most} no ar)`,
         );
     },
     async torneira() {

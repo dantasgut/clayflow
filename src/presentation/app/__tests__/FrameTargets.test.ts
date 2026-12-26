@@ -49,6 +49,19 @@ describe('FrameTargets', () => {
                 allocation: 'onDemand',
                 textureShape: { format: 'rgba16float', sizeFromCanvas: true },
             },
+            // O acúmulo das partículas secundárias (spec 050), sob demanda.
+            {
+                id: 'diffuseAccum',
+                role: 'texture',
+                allocation: 'onDemand',
+                textureShape: { format: 'rgba16float', sizeFromCanvas: true },
+            },
+            {
+                id: 'diffuseMoment',
+                role: 'texture',
+                allocation: 'onDemand',
+                textureShape: { format: 'rgba16float', sizeFromCanvas: true },
+            },
             {
                 id: 'depth',
                 role: 'texture',
@@ -63,6 +76,10 @@ describe('FrameTargets', () => {
         ).toEqual([
             ['color', undefined],
             ['overflow', undefined],
+            ['diffuseAccum', 4],
+            ['diffuseMoment', 4],
+            ['diffuseAccumResolved', undefined],
+            ['diffuseMomentResolved', undefined],
             ['depth', 4],
             ['samples', 4],
         ]);

@@ -59,6 +59,10 @@ export const SCENE_COLOR_FORMAT: GPUTextureFormat = 'rgba16float';
  */
 export const LIGHT_FORMAT: GPUTextureFormat = 'rgba16float';
 
+/** Formatos dos alvos do acúmulo das partículas secundárias (spec 050): a cor e a espessura óptica; o momento da distância (r) e a frente (a). */
+export const DIFFUSE_ACCUM_FORMAT: GPUTextureFormat = 'rgba16float';
+export const DIFFUSE_MOMENT_FORMAT: GPUTextureFormat = 'rgba16float';
+
 /**
  * Unidade do alvo da radiância acima do teto da cor (`overflow`, spec 041): ele guarda o excesso dividido por ela (o disco
  * do sol, ~10⁹ nits, cabe no meio-float de 16 bits, máx. 65504).
@@ -160,6 +164,30 @@ export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
                 allocation: 'onDemand',
                 textureShape: { format: SCENE_COLOR_FORMAT, sizeFromCanvas: true },
             },
+            // O acúmulo das partículas secundárias dos fluidos (spec 050): a cor vezes a espessura óptica e a espessura
+            // somadas pelas manchas, e a distância vezes a espessura; com as amostras da cena (o teste de profundidade
+            // é contra a dela) e, com MSAA, os resolvidos que a composição lê. Alocados quando há secundárias na cena.
+            ...(
+                [
+                    ['diffuseAccum', DIFFUSE_ACCUM_FORMAT, samples],
+                    ['diffuseMoment', DIFFUSE_MOMENT_FORMAT, samples],
+                    ...(samples > 1
+                        ? ([
+                              ['diffuseAccumResolved', DIFFUSE_ACCUM_FORMAT, 1],
+                              ['diffuseMomentResolved', DIFFUSE_MOMENT_FORMAT, 1],
+                          ] as const)
+                        : []),
+                ] as const
+            ).map(([id, format, count]) => ({
+                id,
+                role: 'texture' as const,
+                allocation: 'onDemand' as const,
+                textureShape: {
+                    format,
+                    sizeFromCanvas: true,
+                    ...(count > 1 ? { sampleCount: count } : {}),
+                },
+            })),
             {
                 id: 'depth',
                 role: 'texture',

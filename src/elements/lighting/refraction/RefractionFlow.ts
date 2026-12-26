@@ -226,7 +226,7 @@ const STAMP_WORDS = 4;
 const ROUND_MARGIN = 2;
 /** Palavras do cabeçalho da cadeia (`REFRACTION_CHAIN_HEADER`). */
 const CHAIN_HEADER = 8;
-/** Pixels do bloco antes de a fila ser lida (depois, o bloco segue a fila medida). */
+/** Pixels do bloco na conta do que uma ligação de storage comporta quando o adaptador não diz o limite dela. */
 const CHAIN_PIXELS_FIRST = 1 << 16;
 /**
  * O teto de memória do traçado: em quantos blocos de pixels a tela inteira refratando é traçada (um representante por
@@ -1182,12 +1182,15 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             limits.maxStorageBufferBindingSize
             ?? CHAIN_PIXELS_FIRST * CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride;
         // Os pixels de um bloco: sem pixel na fila até agora, um (as ligações existem; nenhum kernel da cadeia); com
-        // algum, o primeiro tamanho ou a potência de 2 acima da fila medida com folga, o maior.
+        // algum, a potência de 2 acima da fila medida com folga, no mínimo o menor bloco — a cadeia só passa a ser usada
+        // com uma fila já medida, e segue o tamanho dela. Com o primeiro tamanho fixo em 65 536 pixels, uma cena de
+        // água ampla com uma dúzia de pixels na fila (uma face de trás na borda de uma malha) guardava 0,6 GB de vagas
+        // e de onda para eles (spec 050).
         const m = this.measured;
         this.chainUsed ||= m !== undefined && m.queue > 0;
         const wanted = this.chainUsed
             ? Math.max(
-                  CHAIN_PIXELS_FIRST,
+                  CHAIN_PIXELS_FLOOR,
                   2 ** Math.ceil(Math.log2(Math.max(1, Math.ceil(1.25 * (m?.queue ?? 0))))),
               )
             : 1;

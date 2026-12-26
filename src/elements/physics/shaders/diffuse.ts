@@ -11,6 +11,7 @@ import { wgslResource, type WgslResourceType } from '../../../scene/shaders/Wgsl
 import { poolLive } from '../../gpu/compute/shaders';
 import { basis, contactResponse, constants, positionBlock, random } from '../../gpu/shaders/math';
 import { neighborResources, nsTableCell } from '../../gpu/shaders/neighborSearch';
+import diffuseBaseSource from '../../gpu/wgsl/diffuse/diffuse_base.wgsl?raw';
 import diffuseCommonSource from '../../gpu/wgsl/diffuse/diffuse_common.wgsl?raw';
 import diffuseSpawnSource from '../../gpu/wgsl/diffuse/diffuse_spawn.wgsl?raw';
 import diffuseUpdateSource from '../../gpu/wgsl/diffuse/diffuse_update.wgsl?raw';
@@ -72,11 +73,18 @@ export const diffuseResources = Object.freeze({
 });
 const R = diffuseResources;
 
-/** Leitura do fluido no pool, peso radial, aleatórios determinísticos e potencial normalizado. */
+/** O que vale para toda origem das secundárias: os tipos, os aleatórios determinísticos e o relógio da geração. */
+export const diffuseBase = wgslModule({
+    name: 'diffuse_base',
+    source: diffuseBaseSource,
+    requires: [random, timeResource],
+});
+
+/** Leitura do fluido no pool e peso radial. */
 export const diffuseCommon = wgslModule({
     name: 'diffuse_common',
     source: diffuseCommonSource,
-    requires: [random, timeResource, NONE.module, R.params, R.fluid],
+    requires: [diffuseBase, NONE.module, R.params, R.fluid],
     structs: [DiffuseParamsSchema],
 });
 

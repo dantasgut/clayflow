@@ -29,7 +29,7 @@ fn fs_subsurface_irradiance(in: VsOut, @builtin(front_facing) front: bool) -> Su
     // O difuso branco com a normal dos lobos de base: a resposta dele às luzes é a irradiância sobre π.
     var probe = closure_diffuse(vec3f(1.0), 0.0);
     probe.normal = c.normal;
-    let arriving = scene_direct_lighting(probe, in.world_position, surface.n, v);
+    let arriving = max(scene_direct_lighting(probe, in.world_position, surface.n, v), vec3f(0.0));
     let through = scene_transmitted_lighting(c, in.world_position, surface.n, v);
     let exit = closure_subsurface_exit(c, surface.n, v);
     let ahead = dot(in.world_position - cam.position.xyz, -normalize(cam.inverseView[2].xyz));

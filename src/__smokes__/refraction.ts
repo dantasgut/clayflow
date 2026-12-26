@@ -37,6 +37,10 @@
 //     o próprio motor com a água de malha no nível médio que os raios veem (o caminho conferido contra a referência nas
 //     outras cenas; a referência da CPU não tem a superfície do campo) — ≤ 3 % na região da esfera (a água ainda não
 //     pede refração por si: a da câmera é a T065f).
+//   - fieldStones (spec 050): pedras pequenas dentro da água de partículas, sob o sol com sombra e as cáusticas — 25
+//     cubos de 5 cm (menores que o espaçamento dos fótons) e uma laje do mesmo cinza com o topo à mesma altura: o topo
+//     dos cubos a ≤ 3 % do da laje, nenhum pixel sem valor ou de luz negativa, e os cubos como cópias de uma peça de um
+//     Grafo de Geometria iguais aos de uma entidade por cubo (≤ 3 % por ladrilho).
 //   - gi: a cena `sphere` sem a iluminação global, com ela desligada e com ela ligada: as médias por região iguais a
 //     ≤ 0,5 % (SC-002; albedo 0, nenhuma luz indireta a descontar) (US1-6).
 //   - water-fresnel (SC-017, ≤ 2 p.p.): a água lisa num cômodo todo emissor de radiância 1 sobre o chão preto — cada
@@ -91,7 +95,15 @@ import {
     RectLight,
     SpotLight,
     FluidBody,
+    GraphGeometry,
+    GraphInstances,
+    InstanceRange,
+    instanceOnPoints,
+    instancesOutput,
+    meshToPoints,
+    NodeGraph,
     ParticlePhysics,
+    SetGraph,
     SphereGeometry,
     StandardMaterial,
     Transform,
@@ -180,6 +192,11 @@ interface Solid {
      * fluidos) no lugar da caixa, que é a da referência; o espaçamento delas.
      */
     readonly particles?: { readonly positions: readonly number[]; readonly spacing: number };
+    /**
+     * Uma das caixas iguais de uma grade (`RefractionScene.copies`): com `instanced` na cena, todas entram como cópias
+     * de uma peça só (as instâncias de um Grafo de Geometria, spec 049), no lugar de uma entidade por caixa.
+     */
+    readonly copy?: boolean;
 }
 
 interface RefractionScene {
@@ -236,6 +253,14 @@ interface RefractionScene {
     readonly compare?: readonly number[];
     /** Quadros de duração 0 (a física parada: as partículas da água não se movem). */
     readonly still?: boolean;
+    /**
+     * A grade das caixas iguais marcadas com `copy` (o lado em caixas, a largura e o centro da grade) e, com
+     * `instanced`, elas como cópias de uma peça só.
+     */
+    readonly copies?: { readonly side: number; readonly span: number; readonly center: Vec3 };
+    readonly instanced?: boolean;
+    /** Fótons das cáusticas por quadro (padrão: o do renderizador). */
+    readonly photons?: number;
 }
 
 /**
@@ -799,6 +824,73 @@ const FIELD_SCENES: readonly RefractionScene[] = [
     },
 ];
 
+/**
+ * Pedras copiadas dentro da água de partículas (spec 050): 25 cubos de 5 cm numa grade de 5 × 5 e uma laje de 50 cm, do
+ * mesmo cinza difuso e com o topo à mesma altura, no fundo da lâmina de água do campo, sob um sol quase a pino; os
+ * fótons das cáusticas a 6,6 cm uns dos outros (4096 sobre a água de 4,2 m): cada cubo recebe um fóton, quando recebe —
+ * os vizinhos dele na grade pousam em outra pedra ou no chão. `fieldStones` desenha a cena com uma entidade por cubo e
+ * de novo com os cubos como cópias de uma peça só de um Grafo de Geometria (`instanceOnPoints` + `instancesOutput`).
+ */
+const STONE_GRID = { side: 5, span: 0.8, center: [-0.45, 0.2, 0] as Vec3 };
+const STONE_HALF = 0.025;
+const STONE_SLAB = { center: [0.55, 0.2, 0] as Vec3, half: 0.25 };
+const STONE_ALBEDO: Vec3 = [0.6, 0.6, 0.6];
+const stoneCenter = (k: number): Vec3 => {
+    const at = (i: number): number =>
+        -STONE_GRID.span / 2 + (STONE_GRID.span * i) / (STONE_GRID.side - 1);
+    return [
+        STONE_GRID.center[0] + at(k % STONE_GRID.side),
+        STONE_GRID.center[1],
+        STONE_GRID.center[2] + at(Math.floor(k / STONE_GRID.side)),
+    ];
+};
+const FIELD_STONES: RefractionScene = {
+    name: 'fieldStones',
+    solids: [
+        // O cômodo sem o teto: o sol entra por cima.
+        ...room(0.1).filter((x) => x.id !== 2),
+        FIELD_WATER,
+        ...Array.from({ length: STONE_GRID.side ** 2 }, (_, k): Solid => {
+            const [x, y, z] = stoneCenter(k);
+            return {
+                id: 30 + k,
+                shape: {
+                    kind: 'box',
+                    min: [x - STONE_HALF, y - STONE_HALF, z - STONE_HALF],
+                    max: [x + STONE_HALF, y + STONE_HALF, z + STONE_HALF],
+                },
+                albedo: STONE_ALBEDO,
+                copy: true,
+            };
+        }),
+        {
+            id: 29,
+            shape: {
+                kind: 'box',
+                min: [
+                    STONE_SLAB.center[0] - STONE_SLAB.half,
+                    STONE_SLAB.center[1] - STONE_HALF,
+                    STONE_SLAB.center[2] - STONE_SLAB.half,
+                ],
+                max: [
+                    STONE_SLAB.center[0] + STONE_SLAB.half,
+                    STONE_SLAB.center[1] + STONE_HALF,
+                    STONE_SLAB.center[2] + STONE_SLAB.half,
+                ],
+            },
+            albedo: STONE_ALBEDO,
+        },
+    ],
+    camera: { position: [0, 1.9, 1.3], target: [0, 0.2, 0], fovY: 0.75 },
+    // O sol com sombra, inclinado para a câmera: as faces dos cubos viradas para ela ficam sem a luz dele (a sombra
+    // da parede do fundo não chega às pedras).
+    suns: [{ direction: [0.1, -1, 0.35], illuminance: 30 }],
+    shadows: true,
+    still: true,
+    copies: STONE_GRID,
+    photons: 4096,
+};
+
 // ── O motor ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const AXES = ['x', 'y', 'z'] as const;
@@ -1032,6 +1124,7 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
             );
             continue;
         }
+        if (s.copy === true && scene.instanced === true) continue;
         const sh = s.shape;
         let entity;
         if (sh.kind === 'box') {
@@ -1062,11 +1155,47 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
                 .add(materialOf(s)),
         );
     }
+    const mould = scene.solids.find((x) => x.copy === true);
+    if (scene.instanced === true && scene.copies !== undefined && mould?.shape.kind === 'box') {
+        // As caixas como cópias de uma peça: os pontos da grade (os vértices dela) no dono do grafo, à altura do centro.
+        const { side, span, center } = scene.copies;
+        const owner = new Transform({ position: [...center, 1] });
+        const piece = new InstanceRange({ capacity: side * side, owner });
+        app.world.insert(
+            new SetGraph({
+                graph: new NodeGraph({
+                    nodes: {
+                        g: nodes.set.grid.with({ resolution: [side, side], size: [span, span] }),
+                        pts: meshToPoints('vertices'),
+                        rocks: instanceOnPoints(),
+                        out: instancesOutput(1),
+                    },
+                    links: [
+                        ['g.mesh', 'pts.mesh'],
+                        ['pts.points', 'rocks.points'],
+                        ['rocks.instances', 'out.instances'],
+                    ],
+                }),
+            })
+                .add(new GraphGeometry({ vertexCapacity: 1, indexCapacity: 3 }))
+                .add(new GraphInstances([piece]))
+                .add(owner),
+        );
+        const sh = mould.shape;
+        app.world.insert(
+            new BoxGeometry({ size: [0, 1, 2].map((k) => sh.max[k]! - sh.min[k]!) })
+                .add(new StandardMaterial({ albedo: [1, 1, 1, 1], roughness: 1 }))
+                .add(materialOf(mould))
+                .add(new Transform())
+                .add(piece),
+        );
+    }
     // O espelho pede a estrutura de raios para o reflexo traçado; ela só entra sozinha com a luz rebatida, um
     // transmissivo ou uma luz de área com sombra.
     if (scene.solids.some((x) => x.mirror !== undefined) && (scene.areas ?? []).length === 0)
         app.world.insert(new RayScene());
     if (scene.directOnly === true) app.defaults.renderer.caustics.enabled = false;
+    if (scene.photons !== undefined) app.defaults.renderer.caustics.photons = scene.photons;
     const castShadow = scene.shadows === true;
     for (const p of scene.points ?? [])
         app.world.insert(
@@ -1223,6 +1352,24 @@ async function renderEngine(
             app.step(1 / 60);
             await new Promise((r) => setTimeout(r, 50));
         }
+    }
+    if (scene.photons !== undefined) {
+        // As cáusticas entram quando os kernels delas ficam prontos (o passe aparece nos tempos do quadro); depois,
+        // os quadros em que a média móvel do hash assenta.
+        const photons = { traced: false };
+        const seen = app.events.on('gpuFrameTimed', (e: GpuFrameTimedPayload) => {
+            if (Object.keys(e.passesMs).some((k) => k.includes('CausticsFlow')))
+                photons.traced = true;
+        });
+        const limit = performance.now() + 120_000;
+        while (!photons.traced) {
+            if (performance.now() > limit)
+                throw new Error('as cáusticas não ficaram prontas em 120 s');
+            app.step(0);
+            await new Promise((r) => setTimeout(r, 50));
+        }
+        seen();
+        for (let k = 0; k < 60; k++) app.step(0);
     }
     let sceneCopyFrames = 0;
     const off = app.events.on('gpuFrameTimed', (e: GpuFrameTimedPayload) => {
@@ -1807,6 +1954,88 @@ async function compareScene(
         `${scene.name}: ${engine.sceneCopyFrames} quadros com o passe de cópia da tela`,
     );
     return { ref, regions, engine };
+}
+
+/**
+ * `fieldStones`: as pedras pequenas dentro da água de partículas. (1) O topo dos cubos, menores que o espaçamento dos
+ * fótons, recebe a mesma luz que o topo da laje ao lado (a água é plana: a luz que a atravessa é uniforme) — a média
+ * dos topos dos cubos a ≤ 3 % da do topo da laje; sem a pegada do fóton sozinho na superfície (`caustics_alone`) os
+ * cubos liam a retirada da luz em linha reta com um quarto da reposição. (2) Nenhum pixel sem valor, na imagem e no
+ * sinal traçado (a soma da direta com as cáusticas tem o piso em zero: `ray_direct_with_caustics`). (3) Os cubos como
+ * cópias de uma peça contra uma entidade por cubo: por ladrilho de 40 px, ≤ 3 %.
+ */
+async function caseFieldStones(): Promise<void> {
+    const engine = await renderEngine(FIELD_STONES);
+    const level = (await meshWater(engine.app, FIELD_STONES)).solids.find((x) => x.id === 20)!
+        .shape as { max: Vec3 };
+    // O que cada pixel vê no topo das pedras: o raio da câmera até a água plana, refratado, até a altura dos topos.
+    const top = STONE_GRID.center[1] + STONE_HALF;
+    const eye = FIELD_STONES.camera.position;
+    const small: number[] = [];
+    const slab: number[] = [];
+    for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+            const d = cameraRay(FIELD_STONES, x, y);
+            if (d[1] >= 0) continue;
+            const t = (level.max[1] - eye[1]) / d[1];
+            // A refração na água plana (normal +y): a parte horizontal encolhe pelo índice.
+            const h: Vec3 = [d[0] / 1.33, 0, d[2] / 1.33];
+            const down = -Math.sqrt(1 - h[0] * h[0] - h[2] * h[2]);
+            const u = (top - level.max[1]) / down;
+            const [px, pz] = [eye[0] + d[0] * t + h[0] * u, eye[2] + d[2] * t + h[2] * u];
+            const inside = (c: Vec3, half: number): boolean =>
+                Math.abs(px - c[0]) < 0.5 * half && Math.abs(pz - c[2]) < 0.5 * half;
+            if (inside(STONE_SLAB.center, STONE_SLAB.half)) slab.push(y * W + x);
+            for (let k = 0; k < STONE_GRID.side ** 2; k++)
+                if (inside(stoneCenter(k), STONE_HALF)) small.push(y * W + x);
+        }
+    const copies = await renderEngine({ ...FIELD_STONES, instanced: true });
+    await dump('fieldStones', engine.rgb, copies.rgb);
+    for (const [name, image] of [
+        ['uma entidade por cubo', engine],
+        ['cópias', copies],
+    ] as const) {
+        const [a, b] = [meanOf(image.rgb, small), meanOf(image.rgb, slab)].map(luminanceLinear);
+        const ratio = a! / b!;
+        let broken = 0;
+        let negative = 0;
+        for (let i = 0; i < W * H; i++) {
+            const rgb = [0, 1, 2].map((k) => image.rgb[i * 3 + k]!);
+            if (!Number.isFinite(image.traced[i]!) || !rgb.every(Number.isFinite)) broken++;
+            else if (image.traced[i]! < 0 || rgb.some((v) => v < 0)) negative++;
+        }
+        log(
+            `fieldStones, ${name}: o topo dos cubos ${a!.toFixed(4)} (${small.length} px) e o da laje ${b!.toFixed(4)} (${slab.length} px), razão ${ratio.toFixed(3)} (limite 0,97 a 1,03); ${broken} pixels sem valor e ${negative} negativos`,
+        );
+        check(negative === 0, `fieldStones, ${name}: ${negative} pixels de luz negativa`);
+        check(
+            small.length >= 100 && slab.length >= 400,
+            `fieldStones: ${small.length} pixels dos cubos e ${slab.length} da laje (poucos para a medida)`,
+        );
+        check(
+            Math.abs(ratio - 1) <= 0.03,
+            `fieldStones, ${name}: o topo dos cubos a ${pct(Math.abs(ratio - 1))} do da laje > 3,00 %`,
+        );
+        check(broken === 0, `fieldStones, ${name}: ${broken} pixels sem valor`);
+    }
+    // A tela em ladrilhos de 40 px (as pedras estão atrás da água: a referência não dá a região delas).
+    const tiles = new Map<number, number[]>();
+    for (let i = 0; i < W * H; i++) {
+        const tile = Math.floor((i % W) / 40) + 8 * Math.floor(Math.floor(i / W) / 40);
+        let list = tiles.get(tile);
+        if (list === undefined) tiles.set(tile, (list = []));
+        list.push(i);
+    }
+    const { worst, where } = regionErrors(copies.rgb, engine.rgb, tiles);
+    log(
+        `fieldStones: os cubos como cópias contra uma entidade por cubo — pior erro por ladrilho ${pct(worst)} (${where}; limite 3,00 %)`,
+    );
+    check(
+        worst <= 0.03,
+        `fieldStones: os cubos copiados diferem das entidades em ${pct(worst)} (${where}) > 3,00 %`,
+    );
+    copies.close();
+    engine.close();
 }
 
 /**
@@ -3206,6 +3435,10 @@ async function main(): Promise<void> {
         section(scene.name);
         const { engine } = await compareScene(scene);
         engine.close();
+    }
+    if (only === null || only === 'fieldStones') {
+        section('fieldStones');
+        await caseFieldStones();
     }
     for (const scene of [
         SOURCE_SEEN,

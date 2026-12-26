@@ -70,6 +70,7 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(ShallowWater.schema, 'wake', { name: 'ShallowWater.wake' }),
     new SingletonResolver(ShallowWater.schema, 'held', { name: 'ShallowWater.held' }),
     new SingletonResolver(ShallowWater.schema, 'foam', { name: 'ShallowWater.foam' }),
+    new SingletonResolver(ShallowWater.schema, 'surf', { name: 'ShallowWater.surf' }),
     // A água de partículas acionada (spec 050, US4): o acoplamento e as paredes da região das partículas.
     ...(['params', 'region', 'cells', 'free', 'counters'] as const).map(
         (id) => new SingletonResolver(WaterCoupling.schema, id, { name: `WaterCoupling.${id}` }),

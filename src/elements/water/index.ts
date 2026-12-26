@@ -62,4 +62,4 @@ export {
     type WaterQueryOptions,
 } from './WaterQuery';
 export { WaterQueryFlow, type WaterQuerySlots } from './WaterQueryFlow';
-export { riverReach, type RiverReach } from './reach';
+export { riverReach, surfZone, type RiverReach, type SurfZoneOptions } from './reach';

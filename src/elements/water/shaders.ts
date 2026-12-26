@@ -1,11 +1,15 @@
+import { bindPoints, type BindablePoint } from '../../scene/shaders/bindPoints';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { fftResources } from '../gpu/compute/shaders';
 import { constants, contactReaction, positionBlock } from '../gpu/shaders/math';
-import { timeResource } from '../scene/resources';
+import { frameReferenceResource, timeResource } from '../scene/resources';
 import { particleLifeSchema } from '../particles/ParticleLife';
 import { PARTICLE_ALIVE, PARTICLE_RETIRED } from '../particles/shaders';
+import { DiffuseParamsSchema, DiffuseParticleSchema } from '../particles/DiffuseSchemas';
+import { ParticleRingSchema } from '../particles/EmitterSchemas';
+import { diffuseBase, diffuseResources } from '../physics/shaders/diffuse';
 import { PBFSchema } from '../physics/bodies/schemas/PBFSchema';
 import { ParticleRegion } from '../physics/ParticleRegion';
 import { ParticleWallsSchema } from '../physics/schemas/particleWalls';
@@ -20,7 +24,10 @@ import oceanSource from '../gpu/wgsl/water/ocean.wgsl?raw';
 import oceanSampleSource from '../gpu/wgsl/water/ocean_sample.wgsl?raw';
 import oceanSpectrumSource from '../gpu/wgsl/water/ocean_spectrum.wgsl?raw';
 import shallowWaterSource from '../gpu/wgsl/water/shallow_water.wgsl?raw';
+import shallowWaterDispersionSource from '../gpu/wgsl/water/shallow_water_dispersion.wgsl?raw';
 import shallowWaterSampleSource from '../gpu/wgsl/water/shallow_water_sample.wgsl?raw';
+import diffuseWaterSpawnSource from '../gpu/wgsl/diffuse/diffuse_water_spawn.wgsl?raw';
+import diffuseWaterUpdateSource from '../gpu/wgsl/diffuse/diffuse_water_update.wgsl?raw';
 import waterBodySource from '../gpu/wgsl/water/water_body.wgsl?raw';
 import couplingSource from '../gpu/wgsl/water/water_coupling.wgsl?raw';
 import couplingClearSource from '../gpu/wgsl/water/water_coupling_clear.wgsl?raw';
@@ -191,6 +198,63 @@ export const shallowResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
+    /** A dispersão: as marcas do passo (três `vec4f` por célula: a quebra; o repouso da célula calma; o das faces dispersivas). */
+    marks: wgslResource({
+        name: 'shallow_marks',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A dispersão: os coeficientes reduzidos do sistema tridiagonal (dois por face). */
+    tri: wgslResource({
+        name: 'shallow_tri',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'f32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A dispersão: a variação da velocidade das faces no passo (em x e em z, por célula). */
+    delta: wgslResource({
+        name: 'shallow_delta',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'f32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** O registro da quebra (`ShallowWater.surf`), em escrita. */
+    surf: wgslResource({
+        name: 'shallow_surf',
+        binding: { storage: 'read_write' },
+        type: { schema: ShallowWater.surfSchema, array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+/**
+ * As ondas do mar na borda aberta das águas rasas (spec 050, T063): `shallow_sea_wave(xz, footprint)`, a altura da onda
+ * acima do nível no ponto. Pronto: nenhuma (a cena sem mar).
+ */
+export const shallowSeaPoint: BindablePoint = Object.freeze({
+    name: 'shallow_sea_wave',
+    ready: wgslModule({
+        name: 'shallow_sea_wave_ready',
+        source: '// Sem mar na borda das águas rasas (spec 050).\nfn shallow_sea_wave(xz: vec2f, footprint: f32) -> f32 {\n    return 0.0;\n}',
+    }),
+});
+
+/** As ondas do `Ocean` da cena na borda aberta das águas rasas: a altura no ponto do mundo (um passo de volta pelo deslocamento horizontal). */
+export const shallowSeaOcean = wgslModule({
+    name: 'shallow_sea_wave_ocean',
+    source: /* wgsl */ `
+// As ondas do mar da cena no ponto \`xz\`, sem as menores que \`footprint\`: a altura acima do nível.
+fn shallow_sea_wave(xz: vec2f, footprint: f32) -> f32 {
+    let first = ocean_displacement(xz, footprint);
+    return ocean_displacement(xz - first.xz, footprint).y;
+}
+`,
+    requires: [oceanSample],
 });
 
 /** Os programas das águas rasas: a semente, o transporte da velocidade, a profundidade e a superfície. */
@@ -206,8 +270,39 @@ export const shallowKernel = wgslModule({
         shallowResources.wake,
         shallowResources.held,
         shallowResources.foam,
+        timeResource,
+        constants,
+        shallowSeaPoint.ready,
     ],
     structs: [ShallowWater.schema],
+});
+
+/** Os programas das águas rasas com a borda aberta ao mar da cena (`ShallowWater.openSea`). */
+export const shallowKernelOpenSea = bindPoints(
+    shallowKernel,
+    new Map([[shallowSeaPoint, shallowSeaOcean]]),
+);
+
+/**
+ * Os programas da dispersão e da quebra das águas rasas (`ShallowWater.dispersion`): as marcas, o sistema tridiagonal
+ * por linha e por coluna, o estado novo e o registro da quebra.
+ */
+export const shallowDispersionKernel = wgslModule({
+    name: 'shallow_water_dispersion_kernel',
+    source: shallowWaterDispersionSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        shallowResources.params,
+        shallowResources.input,
+        shallowResources.output,
+        shallowResources.ground,
+        shallowResources.held,
+        shallowResources.marks,
+        shallowResources.tri,
+        shallowResources.delta,
+        shallowResources.surf,
+    ],
+    structs: [ShallowWater.schema, ShallowWater.surfSchema],
 });
 
 /** Os parâmetros das águas rasas da cena (`ShallowWater.params`). */
@@ -317,9 +412,11 @@ export const shallowWaterFoamResource = wgslResource({
 });
 
 /**
- * A contribuição das águas rasas ao molhado da cena (`scene_wetness`: a película em metros e a saturação): o ponto
- * debaixo da água está saturado; acima da linha dela, a saturação cai até zero numa faixa de 8 cm mais a altura a que a
- * correnteza sobe na margem (v² / 2g). Sem película própria (a água em cima é a da malha). Longe da água, nada.
+ * A contribuição das águas rasas ao molhado da cena (`scene_wetness`: a película em metros e a saturação): o chão
+ * debaixo da lâmina fina (até uns 2 cm: a que a malha da água não desenha) está saturado e com película; acima da
+ * linha da água, a saturação cai até zero numa faixa de 8 cm mais a altura a que a correnteza sobe na margem (v² / 2g);
+ * o chão que a água molhou e deixou (a areia por onde a lâmina passou) segue saturado e seca devagar, com a película
+ * nos primeiros segundos. Debaixo de mais água, nada (esse chão se vê pela folha da água). Longe da água, nada.
  */
 export const shallowWaterWetness = wgslModule({
     name: 'shallow_water_wetness',
@@ -333,26 +430,126 @@ fn shallow_wetness_cell(c: vec2i) -> vec2f {
     return shallow_water_foam[u32(c.y) * shallow_water.width + u32(c.x)].zw;
 }
 
+// A espessura (m) da película que a água deixa no chão ao recuar, e o molhado (0 a 1) acima do qual ela ainda está
+// lá (o molhado cai a 1/e em 25 s: a película dura uns 4 s).
+const SHALLOW_WET_FILM: f32 = 1.0e-4;
+const SHALLOW_WET_SHEEN: f32 = 0.85;
+
+// O molhado que a água deixou no chão da célula \`c\` (0 a 1; zero fora do domínio).
+fn shallow_wetness_soaked(c: vec2i) -> f32 {
+    if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) { return 0.0; }
+    return shallow_water_foam[u32(c.y) * shallow_water.width + u32(c.x)].y;
+}
+
 fn scene_wetness(p: vec3f, n: vec3f, footprint: f32) -> vec2f {
-    let g = (p.xz - shallow_water.origin) / shallow_water.cell;
+    // O ponto chega no referencial do quadro (a câmera ativa); o corpo de águas rasas está no mundo.
+    let frame = frame_reference[0];
+    let world = p + relative_point(frame.block.xyz, frame.origin.xyz, vec3i(0), vec3f(0.0));
+    let g = (world.xz - shallow_water.origin) / shallow_water.cell;
     let base = vec2i(floor(g));
-    // A linha da água das células molhadas em volta (a mais alta delas e a correnteza dela).
+    // A linha da água das células molhadas em volta (a mais alta delas e a correnteza dela), e o quanto do ponto fica
+    // entre células molhadas (0 a 1, interpolado).
+    let f = g - vec2f(base);
     var level = -3.0e38;
     var speed = 0.0;
+    var among = 0.0;
     for (var k = 0; k < 4; k++) {
         let s = shallow_wetness_cell(base + vec2i(k & 1, k >> 1));
+        if (s.x > -1.0e38) {
+            among += select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, (k >> 1) == 1);
+        }
         if (s.x > level) {
             level = s.x;
             speed = s.y;
         }
     }
-    if (level < -1.0e38) { return vec2f(0.0); }
+    // O chão que a água molhou e deixou (a areia por onde a lâmina passou): interpolado das quatro células.
+    let soaked = mix(mix(shallow_wetness_soaked(base), shallow_wetness_soaked(base + vec2i(1, 0)), f.x),
+        mix(shallow_wetness_soaked(base + vec2i(0, 1)), shallow_wetness_soaked(base + vec2i(1, 1)), f.x), f.y);
+    // A película que a lâmina deixa ao recuar (o brilho da areia lavada) escorre em poucos segundos; a água nos poros
+    // (a areia escura) fica.
+    let film = SHALLOW_WET_FILM * smoothstep(SHALLOW_WET_SHEEN, 1.0, soaked);
+    if (level < -1.0e38) { return vec2f(film, soaked); }
+    // Debaixo de mais de uns centímetros de água o molhado não se aplica aqui: esse chão é visto através da folha da
+    // água, pelos raios, que não o escurecem (o desenho direto dele ficaria diferente do que se vê pela água), e a
+    // superfície livre é a da folha, lá em cima. Vale para a lâmina fina, que a malha da água não desenha, e para a
+    // faixa acima da linha da água.
+    let shown = 1.0 - smoothstep(0.02, 0.04, level - world.y);
     let run = speed / (2.0 * shallow_water.gravity);
-    return vec2f(0.0, 1.0 - smoothstep(0.0, 0.08 + run, p.y - level));
+    // A faixa acima da linha da água some para o lado das células secas (sem o degrau das células na borda dela).
+    let line = (1.0 - smoothstep(0.0, 0.08 + run, world.y - level)) * smoothstep(0.0, 0.5, among);
+    return vec2f(film, max(soaked, line)) * shown;
 }
 `,
-    requires: [shallowWaterParamsResource, shallowWaterFoamResource],
+    requires: [
+        shallowWaterParamsResource,
+        shallowWaterFoamResource,
+        positionBlock,
+        frameReferenceResource,
+    ],
     structs: [ShallowWater.schema],
+});
+
+/** O registro da quebra das águas rasas (`ShallowWater.surf`), leitura: a marca de quebra, o degrau, o rolo, a potência. */
+export const shallowWaterSurfResource = wgslResource({
+    name: 'shallow_water_surf',
+    binding: { storage: 'read' },
+    type: { schema: ShallowWater.surfSchema, array: true },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.surf` },
+});
+
+/**
+ * As partículas secundárias com a água ampla como origem (spec 050, T078; `DiffuseParticles` com um `ShallowWater`): a
+ * geração a partir da potência dissipada na quebra — a contagem por célula, a criação no anel e a cabeça dele.
+ */
+export const diffuseWaterSpawn = wgslModule({
+    name: 'diffuse_water_spawn',
+    source: diffuseWaterSpawnSource,
+    requires: [
+        diffuseBase,
+        WORKGROUP_SIZE.module,
+        shallowWaterSample,
+        shallowWaterSurfResource,
+        diffuseResources.params,
+        diffuseResources.counts,
+        diffuseResources.offsets,
+        diffuseResources.particles,
+        diffuseResources.life,
+        diffuseResources.rings,
+        PARTICLE_ALIVE.module,
+    ],
+    structs: [
+        ShallowWater.schema,
+        ShallowWater.surfSchema,
+        DiffuseParamsSchema,
+        DiffuseParticleSchema,
+        particleLifeSchema(DiffuseParticleSchema),
+        ParticleRingSchema,
+    ],
+});
+
+/** Um passo das secundárias da água ampla: a classificação pela superfície das águas rasas e a dinâmica de cada tipo. */
+export const diffuseWaterUpdate = wgslModule({
+    name: 'diffuse_water_update',
+    source: diffuseWaterUpdateSource,
+    requires: [
+        diffuseBase,
+        WORKGROUP_SIZE.module,
+        shallowWaterSample,
+        shallowWaterSurfResource,
+        diffuseResources.params,
+        diffuseResources.particles,
+        diffuseResources.life,
+        PARTICLE_ALIVE.module,
+    ],
+    structs: [
+        ShallowWater.schema,
+        ShallowWater.surfSchema,
+        DiffuseParamsSchema,
+        DiffuseParticleSchema,
+        particleLifeSchema(DiffuseParticleSchema),
+    ],
 });
 
 /** As células seguradas pela água de partículas (`ShallowWater.held`), leitura. */

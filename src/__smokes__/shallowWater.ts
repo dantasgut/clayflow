@@ -6,13 +6,23 @@
 //     10⁻⁴ m/s e a massa se conserva a 10⁻⁴.
 //   - rio (SC-008): um canal com fonte na cabeceira e nível imposto na foz — em regime, a mesma vazão em três seções,
 //     a profundidade do escoamento uniforme, e a malha da superfície com a água do próprio quadro.
+//   - costa (T063, T095): uma praia de declive 1:20 com uma ondulação regular entrando pela borda do largo, com a
+//     dispersão e a quebra (`dispersion`) — a água parada não se move; a onda baixa empina como na teoria linear; a
+//     alta chega com a crista aguda e o cavado plano, quebra com a altura da ordem da profundidade (H/h de 0,6 a 1,2),
+//     a marca de quebra só aparece da arrebentação para dentro, a lâmina sobe até o alcance de Hunt e o volume médio
+//     não deriva.
+//   - ondas: a onda regular de k h = 1 num canal de fundo plano, com a dispersão — anda com a celeridade da dispersão
+//     linear (não a das águas rasas) e segue sem virar degrau por 10 comprimentos de onda; sem a dispersão, o mesmo
+//     canal a leva depressa demais e a empina.
 import {
     Application,
     Camera,
     createScene,
+    DiffuseParticles,
     graphArgument,
     GraphGeometry,
     nodes,
+    PARTICLE_LIFE_FLAG,
     shallowWater,
     shallowWaterSurface,
     StandardMaterial,
@@ -572,7 +582,8 @@ async function caseRiver(drop = 0): Promise<void> {
         const i = Math.round(vx / CELL + 0.5 * (NX - 1));
         const j = Math.round(vz / CELL + 0.5 * (NZ - 1));
         const h = now[4 * (j * NX + i)]!;
-        if (h <= 1e-4) continue;
+        // A folha da malha desce até 2,5 cm onde a água tem menos de 10 cm (a lâmina fina aparece como chão molhado).
+        if (h <= 0.1) continue;
         wet++;
         worst = Math.max(worst, Math.abs(vy - (bedAt(x(i), z(j)) + h)));
     }
@@ -611,7 +622,671 @@ async function caseCost(): Promise<void> {
     }
 }
 
+/** O número de onda (rad/m) da onda de período `period` (s) em `depth` metros de água: ω² = g k tanh(k h). */
+function waveNumber(period: number, depth: number): number {
+    const omega = (2 * Math.PI) / period;
+    let k = omega / Math.sqrt(GRAVITY * depth);
+    for (let n = 0; n < 60; n++) k = (omega * omega) / (GRAVITY * Math.tanh(k * depth));
+    return k;
+}
+
+/** A velocidade de grupo (m/s) da onda de período `period` em `depth` metros de água. */
+function groupSpeed(period: number, depth: number): number {
+    const k = waveNumber(period, depth);
+    const c = (2 * Math.PI) / period / k;
+    return 0.5 * c * (1 + (2 * k * depth) / Math.sinh(2 * k * depth));
+}
+
+/** A regra do chão de um canal com as duas primeiras colunas de nível imposto (0): a borda do largo. */
+function openChannel(
+    x0: number,
+    cell: number,
+    bedNodes: Record<string, unknown>,
+    bedLinks: (readonly [string, string])[],
+    bedOutput: string,
+): ShallowWaterRules {
+    const value = (id: string, v: number): Record<string, unknown> => ({
+        [id]: nodes.math.value.with({ value: v }),
+    });
+    const bed = {
+        nodes: {
+            bed_at: graphArgument('position'),
+            bed_xyz: nodes.math.split3,
+            ...bedNodes,
+            ...value('bed_zero', 0),
+            // A água em repouso: do nível 0 ao chão.
+            ...value('bed_minus', -1),
+            bed_under: nodes.math.mul,
+            bed_depth: nodes.math.max,
+            // O nível imposto (0) nas duas primeiras colunas.
+            ...value('bed_edge', x0 + 1.5 * cell),
+            bed_before: nodes.math.sub,
+            ...value('bed_sharp', 1e6),
+            bed_ramp: nodes.math.mul,
+            bed_open: nodes.math.clamp,
+            ...value('bed_none', -3e38),
+            bed_level: nodes.math.mix,
+        },
+        links: [
+            ['bed_at.value', 'bed_xyz.v'],
+            ...bedLinks,
+            [bedOutput, 'bed_under.a'],
+            ['bed_minus.value', 'bed_under.b'],
+            ['bed_under.value', 'bed_depth.a'],
+            ['bed_zero.value', 'bed_depth.b'],
+            ['bed_edge.value', 'bed_before.a'],
+            ['bed_xyz.x', 'bed_before.b'],
+            ['bed_before.value', 'bed_ramp.a'],
+            ['bed_sharp.value', 'bed_ramp.b'],
+            ['bed_ramp.value', 'bed_open.x'],
+            ['bed_none.value', 'bed_level.a'],
+            ['bed_zero.value', 'bed_level.b'],
+            ['bed_open.value', 'bed_level.t'],
+        ],
+        output: bedOutput,
+    } as ShallowWaterRules['bed'];
+    return {
+        bed,
+        depth: { nodes: {}, links: [], output: 'bed_depth.value' },
+        level: { nodes: {}, links: [], output: 'bed_level.value' },
+    };
+}
+
+/** Os instantes ou posições em que a série `v` cruza `level` subindo (interpolados), nas abscissas `x`. */
+function upcrossings(x: ArrayLike<number>, v: ArrayLike<number>, level: number): number[] {
+    const out: number[] = [];
+    for (let k = 1; k < v.length; k++) {
+        const [a, b] = [v[k - 1]! - level, v[k]! - level];
+        if (a < 0 && b >= 0) out.push(x[k - 1]! + ((x[k]! - x[k - 1]!) * -a) / (b - a));
+    }
+    return out;
+}
+
+/**
+ * As ondas (spec 050, a dispersão): um canal de 250 m com 2 m de fundo plano e uma ondulação regular de k h = 1
+ * (o comprimento de onda de 12,57 m, o período de 3,25 s) entrando pela borda. Com a dispersão o comprimento de onda
+ * medido é o da dispersão linear (as águas rasas puras dariam 14,4 m) e a onda chega a 10 comprimentos de onda sem
+ * virar degrau; sem ela, o mesmo canal a leva com √(g h) e a empina.
+ */
+async function caseWaves(): Promise<void> {
+    log('caso ondas');
+    const [NX, NZ, CELL, STEP, DEEP] = [1000, 8, 0.25, 1 / 120, 2];
+    const x0 = -0.5 * (NX - 1) * CELL;
+    const K = 1 / DEEP;
+    const period = (2 * Math.PI) / Math.sqrt(GRAVITY * K * Math.tanh(K * DEEP));
+    const length = (2 * Math.PI) / K;
+    const [H, SECONDS] = [0.1, 72];
+    const row = Math.floor(NZ / 2);
+    const measure = async (
+        dispersion: boolean,
+    ): Promise<{
+        wavelength: number;
+        heights: number[];
+        steepest: number;
+        cross: number;
+        ms: number;
+    }> => {
+        const water = shallowWater(
+            {
+                resolution: [NX, NZ],
+                cell: CELL,
+                step: STEP,
+                stepsPerFrame: 2,
+                manning: 0,
+                swell: { height: H, period },
+                dispersion,
+            },
+            openChannel(
+                x0,
+                CELL,
+                { ...{ bed_out: nodes.math.value.with({ value: -DEEP }) } },
+                [],
+                'bed_out.value',
+            ),
+        );
+        const app = await scene(water, undefined, true);
+        const timings: GpuFrameTimedPayload[] = [];
+        const off = app.events.on('gpuFrameTimed', (e) => timings.push(e));
+        // Até o regime chegar a 12 comprimentos de onda; depois, um período amostrado a 15 Hz.
+        await advance(app, water, Math.round((SECONDS - period) / STEP / 2) * 2);
+        off();
+        const gauges = [2, 6, 10].map((n) => Math.round((n * length) / CELL));
+        const [low, high] = [gauges.map(() => Infinity), gauges.map(() => -Infinity)];
+        let last = await stateOf(app, water);
+        const frames = Math.ceil(period * 60);
+        for (let k = 0; k < frames; k++) {
+            app.step(1 / 60);
+            if (k % 4 !== 3 && k !== frames - 1) continue;
+            await nextGpuFrame(app);
+            last = await stateOf(app, water);
+            gauges.forEach((g, q) => {
+                const eta = last[4 * (row * NX + g)]! - DEEP;
+                low[q] = Math.min(low[q]!, eta);
+                high[q] = Math.max(high[q]!, eta);
+            });
+        }
+        // O perfil do fim entre 2 e 10 comprimentos de onda: o comprimento de onda pelos cruzamentos do nível, a
+        // maior inclinação, e a maior velocidade através do canal (a onda é plana).
+        const [from, to] = [gauges[0]!, gauges[2]!];
+        const xs = Array.from({ length: to - from + 1 }, (_, k) => (from + k) * CELL);
+        const eta = xs.map((_, k) => last[4 * (row * NX + from + k)]! - DEEP);
+        const ups = upcrossings(xs, eta, 0);
+        const wavelength = (ups[ups.length - 1]! - ups[0]!) / Math.max(1, ups.length - 1);
+        let [steepest, cross] = [0, 0];
+        for (let k = 1; k < eta.length; k++)
+            steepest = Math.max(steepest, Math.abs(eta[k]! - eta[k - 1]!) / CELL);
+        for (let i = 0; i < NX * NZ; i++) cross = Math.max(cross, Math.abs(last[4 * i + 2]!));
+        const tail = timings.slice(-40);
+        const ms =
+            tail.reduce((a, t) => a + (t.flowsMs.ShallowWaterFlow ?? 0), 0)
+            / Math.max(1, tail.length);
+        app.dispose();
+        return {
+            wavelength,
+            heights: gauges.map((_, q) => high[q]! - low[q]!),
+            steepest,
+            cross,
+            ms,
+        };
+    };
+    const shallow = Math.sqrt(GRAVITY * DEEP) * period;
+    const plain = await measure(false);
+    log(
+        `  sem a dispersão: o comprimento de onda ${plain.wavelength.toFixed(2)} m (as águas rasas: ${shallow.toFixed(2)} m); a altura ${plain.heights.map((h) => (100 * h).toFixed(1)).join(', ')} cm a 2, 6 e 10 comprimentos de onda; a maior inclinação ${plain.steepest.toFixed(3)}; ${plain.ms.toFixed(2)} ms de GPU por quadro de 2 passos`,
+    );
+    const waves = await measure(true);
+    log(
+        `  com a dispersão: o comprimento de onda ${waves.wavelength.toFixed(2)} m (a dispersão linear: ${length.toFixed(2)} m); a altura ${waves.heights.map((h) => (100 * h).toFixed(1)).join(', ')} cm; a maior inclinação ${waves.steepest.toFixed(3)} (a da senoide: ${(0.5 * waves.heights[0]! * K).toFixed(3)}); a velocidade através do canal ${waves.cross.toExponential(1)} m/s; ${waves.ms.toFixed(2)} ms de GPU por quadro de 2 passos`,
+    );
+    check(
+        Math.abs(plain.wavelength - shallow) / shallow < 0.03,
+        `ondas: sem a dispersão a onda anda com √(g h) (${plain.wavelength.toFixed(2)} m de ${shallow.toFixed(2)})`,
+    );
+    check(
+        Math.abs(waves.wavelength - length) / length < 0.03,
+        `ondas: com a dispersão a onda de k h = 1 anda com a celeridade da dispersão linear (o comprimento de onda ${waves.wavelength.toFixed(2)} m de ${length.toFixed(2)}; ${(waves.wavelength / period).toFixed(3)} m/s de ${(length / period).toFixed(3)})`,
+    );
+    check(
+        waves.heights[2]! > 0.85 * waves.heights[0]!
+            && waves.heights[2]! < 1.15 * waves.heights[0]!,
+        `ondas: a onda mantém a altura por 10 comprimentos de onda (${(100 * waves.heights[2]!).toFixed(1)} cm de ${(100 * waves.heights[0]!).toFixed(1)})`,
+    );
+    check(
+        waves.steepest < 2 * 0.5 * waves.heights[0]! * K,
+        `ondas: a onda não vira degrau em 10 comprimentos de onda (a maior inclinação ${waves.steepest.toFixed(3)})`,
+    );
+    check(
+        plain.steepest > 3 * waves.steepest,
+        `ondas: sem a dispersão a mesma onda empina (${plain.steepest.toFixed(3)} contra ${waves.steepest.toFixed(3)})`,
+    );
+    check(waves.cross < 1e-4, 'ondas: a onda plana não ganha velocidade através do canal');
+}
+
+/**
+ * A costa (spec 050, T063 e T095): um canal de 88 m com 20 m de fundo plano a 2 m e uma praia de declive 1:20, a borda
+ * do largo com o nível imposto e uma ondulação regular entrando por ela; com a dispersão e a quebra (`dispersion`), como
+ * a zona de arrebentação (`surfZone`).
+ *   - em repouso (sem onda), a água parada na praia não se move e a massa se conserva;
+ *   - a onda baixa (4 cm, 6 s) empina como na teoria linear: a altura cresce com a raiz da razão das velocidades de
+ *     grupo do fundo de 2 m aos de 1 m e 0,5 m (medida na terceira onda do trem; o reflexo da praia faz a razão
+ *     variar uns 3 % conforme a onda medida);
+ *   - a onda de 0,4 m e 6 s (o número de Iribarren 0,62: quebra mergulhante, perto da derramante) chega à quebra com a
+ *     crista aguda e o cavado plano, quebra com H/h entre 0,6 e 1,2, a marca de quebra só aparece da arrebentação para
+ *     dentro, a lâmina sobe até o alcance de Hunt, a borda deixa sair a onda refletida (o volume médio não deriva).
+ */
+async function caseCoast(): Promise<void> {
+    log('caso costa');
+    const [NX, NZ, CELL, STEP] = [352, 8, 0.25, 1 / 120];
+    const [DEEP, FLAT, SLOPE] = [2, 20, 1 / 20];
+    const x0 = -0.5 * (NX - 1) * CELL;
+    /** A distância (m) da coluna `i` à borda do largo, e o chão ali. */
+    const along = (i: number): number => i * CELL;
+    const bedAt = (d: number): number => -DEEP + SLOPE * Math.max(0, d - FLAT);
+    const value = (id: string, v: number): Record<string, unknown> => ({
+        [id]: nodes.math.value.with({ value: v }),
+    });
+    const rules = openChannel(
+        x0,
+        CELL,
+        {
+            ...value('bed_start', x0 + FLAT),
+            bed_past: nodes.math.sub,
+            ...value('bed_flat', 0),
+            bed_up: nodes.math.max,
+            ...value('bed_slope', SLOPE),
+            bed_rise: nodes.math.mul,
+            ...value('bed_deep', -DEEP),
+            bed_out: nodes.math.add,
+        },
+        [
+            ['bed_xyz.x', 'bed_past.a'],
+            ['bed_start.value', 'bed_past.b'],
+            ['bed_past.value', 'bed_up.a'],
+            ['bed_flat.value', 'bed_up.b'],
+            ['bed_up.value', 'bed_rise.a'],
+            ['bed_slope.value', 'bed_rise.b'],
+            ['bed_rise.value', 'bed_out.a'],
+            ['bed_deep.value', 'bed_out.b'],
+        ],
+        'bed_out.value',
+    );
+    const row = Math.floor(NZ / 2);
+    /** A superfície (m) ao longo da linha do meio; NaN no seco. */
+    const profile = (s: Float32Array): Float64Array =>
+        Float64Array.from({ length: NX }, (_, i) => {
+            const h = s[4 * (row * NX + i)]!;
+            return h > 1e-3 ? bedAt(along(i)) + h : Number.NaN;
+        });
+    const volume = (s: Float32Array): number => {
+        let sum = 0;
+        for (let i = 0; i < NX * NZ; i++) sum += s[4 * i]!;
+        return sum * CELL * CELL;
+    };
+    const column = (d: number): number => Math.round(d / CELL);
+    // `--query "case=costa&part=espuma"` roda só a parte da espuma de partículas.
+    const foamOnly = new URLSearchParams(location.search).get('part') === 'espuma';
+
+    // Em repouso: 60 s sem onda.
+    if (!foamOnly) {
+        const water = shallowWater(
+            { resolution: [NX, NZ], cell: CELL, step: STEP, stepsPerFrame: 40, dispersion: true },
+            rules,
+        );
+        const app = await scene(water);
+        await advance(app, water, 40);
+        const first = await stateOf(app, water);
+        await advance(app, water, 7200);
+        const last = await stateOf(app, water);
+        let [fastest, thin] = [0, 0];
+        for (let i = 0; i < NX * NZ; i++) {
+            fastest = Math.max(fastest, Math.abs(last[4 * i + 1]!), Math.abs(last[4 * i + 2]!));
+            if (last[4 * i]! > 1e-4 && last[4 * i]! < 0.02) thin++;
+        }
+        const [v0, v1] = [volume(first), volume(last)];
+        log(
+            `  em repouso, ${water.stepped} passos (60 s): a maior velocidade ${fastest.toExponential(2)} m/s; ${thin} células com lâmina de menos de 2 cm; o volume ${v1.toFixed(4)} m³ (no começo ${v0.toFixed(4)})`,
+        );
+        check(
+            fastest < 1e-4,
+            `costa: a água parada na praia não se move (${fastest.toExponential(2)} m/s; T095)`,
+        );
+        check(thin > 0, 'costa: há lâmina fina na praia em repouso');
+        check(Math.abs(v1 - v0) / v0 < 1e-5, 'costa: em repouso a massa se conserva');
+        app.dispose();
+    }
+
+    /**
+     * Roda `seconds` com a ondulação dada e devolve a série (o tempo, a superfície da linha do meio, o volume), o tempo
+     * (s) de marca de quebra por coluna e a potência dissipada média por coluna (W por metro de crista) desde `since`.
+     */
+    const run = async (
+        height: number,
+        period: number,
+        seconds: number,
+        since = 0,
+    ): Promise<{
+        t: number[];
+        eta: Float64Array[];
+        volumes: number[];
+        marked: Float64Array;
+        power: Float64Array;
+        roller: number;
+    }> => {
+        const water = shallowWater(
+            {
+                resolution: [NX, NZ],
+                cell: CELL,
+                step: STEP,
+                stepsPerFrame: 2,
+                swell: { height, period },
+                dispersion: true,
+            },
+            rules,
+        );
+        const app = await scene(water);
+        const [t, eta, volumes]: [number[], Float64Array[], number[]] = [[], [], []];
+        const [marked, power] = [new Float64Array(NX), new Float64Array(NX)];
+        let [roller, samples] = [0, 0];
+        const frames = Math.round(seconds * 60);
+        for (let k = 0; k < frames; k++) {
+            app.step(1 / 60);
+            // A série a 30 Hz.
+            if (k % 2 === 1) {
+                await nextGpuFrame(app);
+                const last = await stateOf(app, water);
+                t.push(water.stepped * STEP);
+                eta.push(profile(last));
+                volumes.push(volume(last));
+                if (water.stepped * STEP < since) continue;
+                const raw = await readBuffer(
+                    app,
+                    app.resources.bufferOf(water, 'surf')!,
+                    'shallow_surf',
+                );
+                const surf = new Float32Array(raw.buffer, raw.byteOffset, 8 * NX * NZ);
+                samples++;
+                for (let i = 0; i < NX; i++) {
+                    const o = 8 * (row * NX + i);
+                    if (surf[o]! > 0) marked[i] = marked[i]! + 1 / 30;
+                    power[i] = power[i]! + surf[o + 3]! / CELL;
+                    roller = Math.max(roller, surf[o + 2]!);
+                }
+            }
+        }
+        for (let i = 0; i < NX; i++) power[i] = power[i]! / Math.max(1, samples);
+        app.dispose();
+        return { t, eta, volumes, marked, power, roller };
+    };
+    /** A altura da onda (da crista ao cavado) na coluna `i` entre os tempos `from` e `to`, o nível médio e a assimetria. */
+    const heightAt = (
+        series: { t: number[]; eta: Float64Array[] },
+        i: number,
+        from: number,
+        to: number,
+    ): { height: number; mean: number; skew: number; crest: number; trough: number } => {
+        let [low, high, sum, count] = [Infinity, -Infinity, 0, 0];
+        const at = (k: number): number => {
+            // No seco a superfície é o chão.
+            const raw = series.eta[k]![i]!;
+            return Number.isNaN(raw) ? bedAt(along(i)) : raw;
+        };
+        series.t.forEach((time, k) => {
+            if (time < from || time > to) return;
+            const v = at(k);
+            low = Math.min(low, v);
+            high = Math.max(high, v);
+            sum += v;
+            count++;
+        });
+        const mean = sum / Math.max(1, count);
+        let [m2, m3] = [0, 0];
+        series.t.forEach((time, k) => {
+            if (time < from || time > to) return;
+            const v = at(k) - mean;
+            m2 += v * v;
+            m3 += v * v * v;
+        });
+        const skew = m2 > 0 ? m3 / count / (m2 / count) ** 1.5 : 0;
+        return { height: high - low, mean, skew, crest: high - mean, trough: mean - low };
+    };
+
+    // A onda baixa: o empolamento da teoria linear.
+    if (!foamOnly) {
+        const [H, T] = [0.04, 6];
+        const series = await run(H, T, 36);
+        // A chegada do trem de ondas: com a velocidade de grupo de cada fundo.
+        const arrival = (d: number): number => {
+            let time = 0;
+            for (let x = 0; x < d; x += CELL) time += CELL / groupSpeed(T, -bedAt(x));
+            return time;
+        };
+        const gauges = [10, 40, 50].map((d) => {
+            // A terceira onda do trem (as primeiras chegam mais baixas: a frente de um trem dispersivo).
+            const from = arrival(d) + 2 * T;
+            return { d, depth: -bedAt(d), ...heightAt(series, column(d), from, from + T) };
+        });
+        const ratios = gauges.map((g) => g.height / gauges[0]!.height);
+        const linear = gauges.map((g) =>
+            Math.sqrt(groupSpeed(T, gauges[0]!.depth) / groupSpeed(T, g.depth)),
+        );
+        const green = gauges.map((g) => (gauges[0]!.depth / g.depth) ** 0.25);
+        log(
+            `  a onda de ${H} m e ${T} s: a altura ${gauges.map((g) => `${(100 * g.height).toFixed(2)} cm a ${g.depth.toFixed(2)} m de fundo`).join(', ')}; o crescimento ${ratios
+                .slice(1)
+                .map((r) => r.toFixed(3))
+                .join(' e ')} (a teoria linear: ${linear
+                .slice(1)
+                .map((r) => r.toFixed(3))
+                .join(' e ')}; a lei de Green: ${green
+                .slice(1)
+                .map((r) => r.toFixed(3))
+                .join(' e ')})`,
+        );
+        check(
+            Math.abs(gauges[0]!.height - H) / H < 0.08,
+            `costa: a borda gera a onda pedida (${(100 * gauges[0]!.height).toFixed(2)} cm de ${100 * H})`,
+        );
+        for (const k of [1, 2])
+            check(
+                Math.abs(ratios[k]! - linear[k]!) / linear[k]! < 0.06,
+                `costa: a onda empina como na teoria linear a ${gauges[k]!.depth.toFixed(2)} m (${ratios[k]!.toFixed(3)} de ${linear[k]!.toFixed(3)})`,
+            );
+    }
+
+    // A onda que quebra: a forma antes da quebra, o ponto de quebra, o espraiamento.
+    if (!foamOnly) {
+        const [H, T, SECONDS] = [0.4, 6, 66];
+        const [from, to] = [SECONDS - 4 * T, SECONDS];
+        const series = await run(H, T, SECONDS, from);
+        // A altura e a profundidade média ao longo do canal, nos quatro últimos períodos.
+        const stations = Array.from({ length: NX }, (_, i) => {
+            const m = heightAt(series, i, from, to);
+            return { d: along(i), ...m, depth: m.mean - bedAt(along(i)) };
+        });
+        const at = (d: number): (typeof stations)[number] => stations[column(d)]!;
+        // O ponto de quebra: a primeira coluna (do largo para a praia) em que a frente dissipa.
+        let first = NX - 1;
+        for (let i = NX - 1; i >= 0; i--) if (series.power[i]! > 0) first = i;
+        const breaking = stations[first]!;
+        const before = stations[Math.max(0, first - Math.round(2 / CELL))]!;
+        const ratio = breaking.height / breaking.depth;
+        // A linha da água: a última coluna com mais de 1 mm, a cada amostra.
+        const shorelines: number[] = [];
+        series.t.forEach((time, k) => {
+            if (time < from) return;
+            let wet = 0;
+            for (let i = 0; i < NX; i++) if (!Number.isNaN(series.eta[k]![i]!)) wet = i;
+            shorelines.push(along(wet));
+        });
+        const still = FLAT + DEEP / SLOPE;
+        const [up, down] = [Math.max(...shorelines), Math.min(...shorelines)];
+        const mean = (a: number, b: number): number => {
+            let [sum, count] = [0, 0];
+            series.t.forEach((time, k) => {
+                if (time < a || time > b) return;
+                sum += series.volumes[k]!;
+                count++;
+            });
+            return sum / Math.max(1, count);
+        };
+        const [early, late] = [mean(SECONDS - 6 * T, SECONDS - 3 * T), mean(SECONDS - 3 * T, to)];
+        // O alcance de Hunt: R = tan β √(H0 L0), com a altura e o comprimento de onda de águas profundas.
+        const deepLength = (GRAVITY * T * T) / (2 * Math.PI);
+        const deepHeight = at(5).height * Math.sqrt((2 * groupSpeed(T, DEEP)) / (deepLength / T));
+        const hunt = SLOPE * Math.sqrt(deepHeight * deepLength);
+        const iribarren = SLOPE / Math.sqrt(deepHeight / deepLength);
+        const rise = SLOPE * (up - still);
+        // A energia que as frentes dissipam contra a que a onda traz (ρ g H² / 8 vezes a velocidade de grupo).
+        let spent = 0;
+        for (let i = 0; i < NX; i++) spent += series.power[i]! * CELL;
+        const flux = (1000 * GRAVITY * at(5).height ** 2 * groupSpeed(T, DEEP)) / 8;
+        let offshore = 0;
+        for (let i = 0; i < column(FLAT); i++) offshore += series.marked[i]!;
+        log(
+            `  a onda de ${H} m e ${T} s: ${[5, 25, 35, 40, 45, 50, 55].map((d) => `a ${d} m H ${at(d).height.toFixed(2)} m, fundo ${at(d).depth.toFixed(2)} m, crista/cavado ${(at(d).crest / at(d).trough).toFixed(2)}, assimetria ${at(d).skew.toFixed(2)}`).join('; ')}`,
+        );
+        log(
+            `  a quebra a ${breaking.d.toFixed(2)} m da borda: a altura ${breaking.height.toFixed(2)} m com ${breaking.depth.toFixed(2)} m de fundo (H/h = ${ratio.toFixed(2)}); 2 m antes a crista ${before.crest.toFixed(2)} m e o cavado ${before.trough.toFixed(2)} m (assimetria ${before.skew.toFixed(2)}); o número de Iribarren ${iribarren.toFixed(2)} (${iribarren < 0.5 ? 'derramante' : iribarren < 3.3 ? 'mergulhante' : 'ascendente'}); o rolo da frente até ${series.roller.toFixed(2)} m`,
+        );
+        log(
+            `  a linha da água vai de ${(down - still).toFixed(2)} a ${(up - still).toFixed(2)} m da de repouso (sobe ${rise.toFixed(3)} m; Hunt: ${hunt.toFixed(3)} m com H0 = ${deepHeight.toFixed(3)} m e L0 = ${deepLength.toFixed(1)} m); o volume médio ${early.toFixed(2)} e ${late.toFixed(2)} m³; as frentes dissipam ${(spent / 1000).toFixed(2)} kW por metro de crista (a onda traz ${(flux / 1000).toFixed(2)}); a marca de quebra no fundo plano por ${offshore.toFixed(2)} s`,
+        );
+        check(
+            at(40).height > 1.1 * at(5).height,
+            `costa: a onda empina antes de quebrar (${at(40).height.toFixed(2)} m de ${at(5).height.toFixed(2)})`,
+        );
+        check(
+            before.skew > 0.5 && before.crest > 1.5 * before.trough,
+            `costa: antes da quebra a crista é aguda e o cavado plano (a crista ${before.crest.toFixed(2)} m, o cavado ${before.trough.toFixed(2)} m, a assimetria ${before.skew.toFixed(2)})`,
+        );
+        check(
+            ratio >= 0.6 && ratio <= 1.2,
+            `costa: a onda quebra com a altura da ordem da profundidade (H/h = ${ratio.toFixed(2)}, de 0,6 a 1,2)`,
+        );
+        check(
+            offshore === 0 && first > column(FLAT + 10),
+            `costa: a marca de quebra só aparece na arrebentação (a primeira a ${breaking.d.toFixed(1)} m da borda)`,
+        );
+        check(
+            at(55).height < 0.7 * breaking.height,
+            `costa: a arrebentação gasta a onda (${at(55).height.toFixed(2)} m a ${at(55).depth.toFixed(2)} m de fundo)`,
+        );
+        check(
+            spent > 0.3 * flux && spent < 2 * flux,
+            `costa: as frentes dissipam a energia que a onda traz (${(spent / 1000).toFixed(2)} de ${(flux / 1000).toFixed(2)} kW/m)`,
+        );
+        check(
+            series.roller > 0.05 && series.roller < 1.2 * breaking.height,
+            `costa: a frente quebrada leva o rolo (${series.roller.toFixed(2)} m)`,
+        );
+        check(
+            Math.abs(rise - hunt) / hunt < 0.3,
+            `costa: a lâmina sobe até o alcance de Hunt (${rise.toFixed(3)} m de ${hunt.toFixed(3)})`,
+        );
+        check(
+            up - down > 0.5,
+            `costa: a lâmina sobe e recua na praia (${(up - down).toFixed(2)} m de vaivém)`,
+        );
+        check(
+            Math.abs(late - early) / early < 0.01,
+            `costa: o volume médio não deriva (${((100 * (late - early)) / early).toFixed(3)} %)`,
+        );
+    }
+
+    // A espuma de partículas (T078): as secundárias com as águas rasas como origem. Com a taxa normal: nascem só da
+    // quebra, como bolhas que sobem e viram espuma, com o borrifo da crista; a espuma fica atrás da frente e some na
+    // vida dela. Com a taxa cem vezes maior e um quarto do teto: o limite dos nascimentos (o teto sobre a maior vida,
+    // 6 s) segura a contagem sem substituir partícula viva.
+    for (const [rate, label, CAPACITY] of [
+        [0.5, 'normal', 8192],
+        [50, 'cem vezes maior', 2048],
+    ] as const) {
+        const [H, T, SECONDS] = [0.4, 6, 42];
+        const water = shallowWater(
+            {
+                resolution: [NX, NZ],
+                cell: CELL,
+                step: STEP,
+                stepsPerFrame: 2,
+                swell: { height: H, period: T },
+                dispersion: true,
+            },
+            rules,
+        );
+        const foam = new DiffuseParticles({
+            source: water,
+            maxParticles: CAPACITY,
+            breaking: { rate },
+        });
+        const app = await scene(water, (a) => a.world.insert(foam));
+        const kinds = [0, 0, 0];
+        let [early, peak, offshore, behind, surface, oldest, late, floating, samples] = [
+            0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let [shortest, longest] = [Infinity, 0];
+        const frames = Math.round(SECONDS * 60);
+        for (let k = 0; k < frames; k++) {
+            app.step(1 / 60);
+            if (k % 30 !== 29) continue;
+            await nextGpuFrame(app);
+            const time = water.stepped * STEP;
+            const body = (await app.resources.read(foam.system, 'body')) as { pos: number[] };
+            const life = (await app.resources.read(foam.system, 'life')) as {
+                flags: number[];
+                age: number[];
+                duration: number[];
+            };
+            const state = await stateOf(app, water);
+            const raw = await readBuffer(
+                app,
+                app.resources.bufferOf(water, 'surf')!,
+                'shallow_surf',
+            );
+            const surf = new Float32Array(raw.buffer, raw.byteOffset, 8 * NX * NZ);
+            let alive = 0;
+            for (let n = 0; n < CAPACITY; n++) {
+                if ((life.flags[n]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+                alive++;
+                const [x, y, z, kind] = [
+                    body.pos[4 * n]!,
+                    body.pos[4 * n + 1]!,
+                    body.pos[4 * n + 2]!,
+                    body.pos[4 * n + 3]!,
+                ];
+                kinds[kind] = kinds[kind]! + 1;
+                const i = Math.min(NX - 1, Math.max(0, Math.round((x - x0) / CELL)));
+                const j = Math.min(
+                    NZ - 1,
+                    Math.max(0, Math.round((z + 0.5 * (NZ - 1) * CELL) / CELL)),
+                );
+                const cell = j * NX + i;
+                if (along(i) < 30) offshore++;
+                oldest = Math.max(oldest, life.age[n]!);
+                shortest = Math.min(shortest, life.duration[n]!);
+                longest = Math.max(longest, life.duration[n]!);
+                if (life.age[n]! > life.duration[n]!) late++;
+                if (kind !== 1) continue;
+                surface++;
+                // A espuma fora da zona quebrada (a marca de quebra da célula dela): a que a frente deixou para trás.
+                if (surf[8 * cell]! <= 0) behind++;
+                // A espuma fica na superfície (com o rolo), ou no chão que a água deixou.
+                const level = bedAt(along(i)) + state[4 * cell]! + surf[8 * cell + 2]!;
+                if (Math.abs(y - level) > 0.15) floating++;
+            }
+            samples++;
+            // A primeira onda leva uns 13 s até o ponto de quebra (43 m).
+            if (time < 8) early += alive;
+            peak = Math.max(peak, alive);
+        }
+        const ring = (await app.resources.read(foam.system, 'ring')) as Record<string, number[]>;
+        const [emitted, replaced] = [ring.emitted![0]!, ring.replaced![0]!];
+        app.dispose();
+        log(
+            `  a espuma de partículas com a taxa ${label} (${rate} por joule, teto ${CAPACITY}): ${emitted} nascidas em ${SECONDS} s (${(emitted / SECONDS).toFixed(0)} por segundo; o teto ${(CAPACITY / 6).toFixed(0)}), ${replaced} substituídas vivas, no máximo ${peak} vivas; somadas as ${samples} amostras: ${kinds[0]} de borrifo, ${kinds[1]} de espuma, ${kinds[2]} de bolha; ${early} vivas antes de a primeira onda quebrar; ${offshore} a menos de 30 m da borda; da espuma, ${behind} de ${surface} fora da zona quebrada e ${floating} fora da superfície; a mais velha ${oldest.toFixed(2)} s; as vidas de ${shortest.toFixed(2)} a ${longest.toFixed(2)} s`,
+        );
+        check(
+            early === 0,
+            `costa: a espuma só nasce depois da quebra (${early} antes; taxa ${label})`,
+        );
+        check(
+            offshore === 0,
+            `costa: nenhuma partícula de espuma ao largo da arrebentação (${offshore}; taxa ${label})`,
+        );
+        check(
+            replaced === 0 && peak <= CAPACITY,
+            `costa: a contagem fica no teto sem substituir partícula viva (${peak} de ${CAPACITY}, ${replaced} substituídas; taxa ${label})`,
+        );
+        check(
+            emitted / SECONDS <= CAPACITY / 6 + 1,
+            `costa: os nascimentos não passam do teto (${(emitted / SECONDS).toFixed(0)} por segundo; taxa ${label})`,
+        );
+        check(
+            oldest < 6.01
+                && late === 0
+                && shortest >= 1.4 * 0.75 - 1e-3
+                && longest <= 4.8 * 1.25 + 1e-3,
+            `costa: a espuma some no tempo dela (a mais velha ${oldest.toFixed(2)} s; as vidas de ${shortest.toFixed(2)} a ${longest.toFixed(2)} s; taxa ${label})`,
+        );
+        if (rate > 1) continue;
+        check(peak > 200, `costa: a quebra gera a espuma de partículas (${peak} vivas)`);
+        check(
+            kinds[0]! > 0 && kinds[1]! > 0 && kinds[2]! > 0,
+            `costa: há borrifo, espuma e bolha (${kinds.join(', ')})`,
+        );
+        check(
+            behind > 0.3 * surface,
+            `costa: a espuma fica atrás da frente (${behind} de ${surface} fora da zona quebrada)`,
+        );
+        check(
+            floating < 0.02 * surface,
+            `costa: a espuma fica na superfície da água (${floating} de ${surface} fora dela)`,
+        );
+    }
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    costa: caseCoast,
+    ondas: caseWaves,
     custo: caseCost,
     rio: () => caseRiver(),
     queda: () => caseRiver(5),

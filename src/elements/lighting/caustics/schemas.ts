@@ -18,7 +18,7 @@ export const CAUSTICS_TARGET_WORDS = 1040 + 12 * 576;
 
 /**
  * Parâmetros das cáusticas (uniform, spec 034 T067c): `counts` = (slots usados do pool `Light`, baldes do hash, fótons
- * do quadro, quadro); `extra` = (lado da célula do hash em m, tempo simulado, 0, 0).
+ * do quadro, quadro); `extra` = (lado da célula do hash em m, a meia largura da janela dos fótons em m ou 0, 0, 0).
  */
 export const CausticsSchema = new StructSchema(
     'Caustics',
@@ -64,6 +64,8 @@ export const CausticsPhotonSchema = new StructSchema('CausticsPhoton', {
     specular: FieldType.u32,
     travel: FieldType.f32,
     landed: FieldType.u32,
+    /** A assinatura do caminho até o pouso, sem a superfície em que pousou (`caustics_alone`). */
+    path: FieldType.u32,
     land: FieldType.vec3f,
     land_t: FieldType.f32,
     land_n: FieldType.vec3f,

@@ -2,6 +2,8 @@ export { ForwardFlow } from './ForwardFlow';
 export type { ForwardFlowOptions, ForwardOutput, ForwardSlots } from './ForwardFlow';
 export { ParticleFlow } from './ParticleFlow';
 export type { ParticleSlots } from './ParticleFlow';
+export { DiffuseCompositeFlow, DiffuseDrawFlow } from './DiffuseDrawFlow';
+export type { DiffuseCompositeSlots, DiffuseDrawSlots } from './DiffuseDrawFlow';
 export { ShadowFlow } from './ShadowFlow';
 export type { ShadowFlowOptions, ShadowSlots } from './ShadowFlow';
 export { PostFlow } from './PostFlow';

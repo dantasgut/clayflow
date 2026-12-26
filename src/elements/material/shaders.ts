@@ -18,6 +18,7 @@ import {
     previousWorldsResource,
 } from '../scene/resources';
 import {
+    diffuseDrawResource,
     diffuseMaterialsResource,
     drawVisibleResource,
     forwardFrameResource,
@@ -44,8 +45,6 @@ import {
     camera,
     color,
     constants,
-    hashAddress,
-    random,
     viewSpace,
     octahedral,
     positionBlock,
@@ -64,6 +63,7 @@ import particleMeshSource from '../gpu/wgsl/particle_mesh.wgsl?raw';
 import particleTrailSource from '../gpu/wgsl/particle_trail.wgsl?raw';
 import pointSpriteSource from '../gpu/wgsl/point_sprite.wgsl?raw';
 import diffuseSpriteSource from '../gpu/wgsl/diffuse/diffuse_sprite.wgsl?raw';
+import diffuseAccumConstantsSource from '../gpu/wgsl/diffuse/diffuse_accum_constants.wgsl?raw';
 import wireSource from '../gpu/wgsl/wire.wgsl?raw';
 import forwardRefractionRequestSource from '../gpu/wgsl/forward_refraction_request.wgsl?raw';
 import forwardReflectionRequestSource from '../gpu/wgsl/forward_reflection_request.wgsl?raw';
@@ -79,7 +79,11 @@ import forwardBackgroundSource from '../gpu/wgsl/forward_background.wgsl?raw';
 import { Camera } from '../scene/Camera';
 import { Transform } from '../scene/Transform';
 import { RenderableSchema } from '../scene/Renderable';
-import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
+import {
+    DiffuseDrawParamsSchema,
+    ForwardFrameParamsSchema,
+    ParticleDrawParamsSchema,
+} from './forwardSchemas';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { VertexAttributesSchema } from '../geometry/VertexAttributesSchema';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
@@ -479,36 +483,35 @@ export const pointSprite = wgslModule({
     ],
 });
 
-/** Partículas secundárias de um fluido (spec 010): gotículas, espuma e bolhas sobre a nuvem de pontos. */
+/** A escala e o teto da distância no alvo do momento da distância das secundárias (o acúmulo e a composição). */
+export const diffuseAccumConstants = wgslModule({
+    name: 'diffuse_accum_constants',
+    source: diffuseAccumConstantsSource,
+});
+
+/**
+ * Partículas secundárias de um fluido (spec 010) por acúmulo (spec 050): a mancha de cada ponto da nuvem soma espessura
+ * óptica nos alvos do estágio que as desenha (`vs_accum`, `fs_accum`); a luz é da composição, uma vez por pixel.
+ */
 export const diffuseSprite = wgslModule({
     name: 'diffuse_sprite',
     source: diffuseSpriteSource,
     requires: [
         positionBlock,
+        viewSpace,
+        diffuseAccumConstants,
         activeCameraResource,
-        random,
-        hashAddress,
-        camera,
-        materialPointTypes,
-        closure,
-        sceneLightingReady,
-        sceneFogReady,
         camerasResource,
         worldsResource,
-        renderablesResource,
-        drawVisibleResource,
         diffuseMaterialsResource,
-        forwardFrameResource,
+        diffuseDrawResource,
         pointVerticesResource,
-        previousWorldsResource,
-        pointPreviousVerticesResource,
     ],
     structs: [
         Camera.matricesSchema,
         Transform.worldSchema,
-        RenderableSchema,
         DiffuseMaterialSchema,
-        ForwardFrameParamsSchema,
+        DiffuseDrawParamsSchema,
     ],
 });
 

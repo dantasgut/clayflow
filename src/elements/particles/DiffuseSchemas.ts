@@ -71,6 +71,18 @@ export const DiffuseParamsSchema = new StructSchema(
         anchor: FieldType.vec4i,
         /** O slot do registro da `UpdateFunction` das secundárias no pool da forma dela (spec 047, T030; 0 sem ela). */
         record_slot: FieldType.u32,
+        /**
+         * A água ampla como origem (spec 050, T078): as partículas por joule dissipado na quebra, a fração que nasce
+         * como borrifo, a menor e a maior vida (s), a velocidade de subida das bolhas (m/s), a potência dissipada numa
+         * célula (W) que dá a maior vida, e a meia espessura (m) da faixa da superfície em que a partícula é espuma.
+         */
+        water_rate: FieldType.f32,
+        water_spray: FieldType.f32,
+        life_min: FieldType.f32,
+        life_max: FieldType.f32,
+        water_rise: FieldType.f32,
+        water_power: FieldType.f32,
+        water_band: FieldType.f32,
     },
     { addressSpace: 'uniform' },
 );

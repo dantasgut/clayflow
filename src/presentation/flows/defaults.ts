@@ -19,6 +19,7 @@ import { Subsurface } from '../../elements/lighting/subsurface/Subsurface';
 import type { Resource } from '../../scene/contracts/Resource';
 import { ForwardFlow } from './ForwardFlow';
 import { ParticleFlow } from './ParticleFlow';
+import { DiffuseCompositeFlow, DiffuseDrawFlow } from './DiffuseDrawFlow';
 import { SoftSurfaceFlow } from '../../elements/physics/flows/SoftSurfaceFlow';
 import { ShadowFlow } from './ShadowFlow';
 import { PostFlow } from './PostFlow';
@@ -642,6 +643,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
                       use.descriptor(ShallowWater.schema, 'wake', { after: ['ShallowWaterFlow'] }),
                       use.descriptor(ShallowWater.schema, 'held', { after: ['ShallowWaterFlow'] }),
                       use.descriptor(ShallowWater.schema, 'foam', { after: ['ShallowWaterFlow'] }),
+                      use.descriptor(ShallowWater.schema, 'surf', { after: ['ShallowWaterFlow'] }),
                   ]),
             // O estágio de consulta escreve a geometria dos grafos dele depois do `GraphFlow` (o dono do dado).
             ...(writesAfter === undefined
@@ -850,6 +852,18 @@ function createPresentationDefaults(flows: FlowRegistry): {
         phase: 'forward',
         perView: true,
     });
+    // As partículas secundárias dos fluidos (a espuma, as bolhas, o borrifo) por acúmulo: a soma das manchas contra
+    // a profundidade dos opacos e a composição, iluminada uma vez por pixel, sobre a cena composta.
+    const diffuseDrawRegistration = flows.register((ctx) => new DiffuseDrawFlow(ctx), {
+        type: 'diffuseDraw',
+        phase: 'forward',
+        perView: true,
+    });
+    const diffuseCompositeRegistration = flows.register((ctx) => new DiffuseCompositeFlow(ctx), {
+        type: 'diffuseComposite',
+        phase: 'forward',
+        perView: true,
+    });
     // O alcance da câmera (spec 041, R21): a decisão da GPU sobre a atmosfera nos froxels do quadro seguinte.
     const froxelReachRegistration = flows.register((ctx) => new FroxelReachFlow(ctx), {
         type: 'froxelReach',
@@ -1006,6 +1020,8 @@ function createPresentationDefaults(flows: FlowRegistry): {
             cloudRegistration,
             skyCompositeRegistration,
             skyOverflowRegistration,
+            diffuseDrawRegistration,
+            diffuseCompositeRegistration,
             skyReactiveRegistration,
             froxelReachRegistration,
             postRegistration,
