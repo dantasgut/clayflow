@@ -13,8 +13,8 @@ fn sv_stored_depth(m: ShadowMatrix, k: u32, q: vec2f) -> vec2f {
     if (!sv_readable(m, k, e, g)) { return vec2f(0.0); }
     let t = sv_texel(m, k);
     let tx = vec2u(clamp(vec2i(floor(1.0 + (q - sv_page_corner(m, k, g)) / t)), vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
-    let d = bitcast<f32>(light_view_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
-    return vec2f((d - 0.5) * 2.0 * m.depthRange + sv_z0(m, e.w), 1.0);
+    let d = sv_depth_read(light_view_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
+    return vec2f(sv_depth_metres(m, d, sv_z0(m, e.w)), 1.0);
 }
 
 // A espessura (x, em m; < 0: o mapa não cobre o ponto) e o cosseno da luz na superfície de entrada (y) para o ponto

@@ -11,6 +11,8 @@
 //     fundo do rio principal na malha desenhada só desce e está escavado.
 //   - fundo: com a água doce da rede na cena, o fundo de um trecho de águas rasas visto pela água recebe a luz do sol
 //     (os fótons das cáusticas miram a água perto da vista, não a caixa de 4 km da malha), parada e com a câmera andando.
+//   - chao: de 6 m de altura, com o plano distante a 40 km, o chão sem nada por cima não faz sombra em si mesmo (a
+//     profundidade do mapa de sombra conta da referência da página), com a câmera parada e andando.
 //   - semente (SC-002): a mesma semente dá a mesma malha, bit a bit, em duas execuções e com o dono a 10⁶ m da origem
 //     (a câmera na mesma posição relativa); outra semente dá outra.
 import {
@@ -1223,9 +1225,6 @@ async function caseBed(): Promise<void> {
         .find((r): r is DirectionalLight => r instanceof DirectionalLight)!;
     const sunIntensity = sun.data.intensity;
     renderer.output.data.operator = 'linear';
-    // Sem os mapas de sombra do sol nesta medida: o leito é plano e nada o tapa, e as páginas de sombra sobre o
-    // relevo junto ao rio têm hoje blocos escuros que entrariam na referência (o leito sem a água).
-    sun.data.castShadow = 0;
     const hasCaustics = s.app.world.entityIdOfResource(caustics) !== undefined;
     check(hasCaustics, 'fundo: a cena tem as cáusticas (a malha de água as traz)');
     const [W, Hh] = [s.app.canvas.width, s.app.canvas.height];
@@ -1410,7 +1409,96 @@ async function caseBed(): Promise<void> {
     s.app.dispose();
 }
 
+/**
+ * A sombra do sol no chão de perto, com o plano distante da câmera a 40 km: a profundidade guardada no mapa de sombra
+ * conta da referência da página, e o passo do `f32` perto do chão é de micrômetros. Com a profundidade somada de ½ da
+ * faixa (± o plano distante) o passo era de 2,4 a 4,8 mm — mais que o viés dos níveis finos do mapa (o texel do primeiro
+ * tem 0,5 mm) —, e o chão plano e sem nada por cima fazia sombra em si mesmo, em blocos, num retângulo alinhado com a
+ * luz em volta da câmera (8,6 % da imagem abaixo de metade da mediana com a câmera parada; a mediana 6 % abaixo da
+ * imagem sem a sombra). De 6 m de altura, olhando para baixo: a fração dos pixels com menos de metade da luminância
+ * mediana e a mediana contra a da imagem sem a sombra, com a câmera parada e andando 8 m. `shot=1` grava as imagens.
+ */
+async function caseGroundShadow(): Promise<void> {
+    log('caso chao');
+    const shot = new URLSearchParams(location.search).get('shot') === '1';
+    const options: TerrainOptions = {
+        seed: 7,
+        cells: 64,
+        extent: 4000,
+        nearResolution: 0.5,
+        layers: [
+            { amplitude: 140, wavelength: 1500, octaves: 5 },
+            { amplitude: 1.5, wavelength: 40, octaves: 4 },
+        ],
+    };
+    const s = await scene(options, [0, 400, 0]);
+    const sun = [...s.app.world.allRecords()]
+        .flatMap((record) => record.resources)
+        .find((r): r is DirectionalLight => r instanceof DirectionalLight)!;
+    const H = 6;
+    const mesh = await meshOf(s, terrainShape(options));
+    const ground = meshHeight(mesh.vertices, mesh.indices, 0, 0);
+    // A câmera a `H` do chão sobre (x, 0), olhando para baixo.
+    const place = (x: number): void => {
+        s.eye.data.position = [x, ground + H, 0, 1];
+        s.eye.data.rotation = Transform.lookRotation([x, ground + H, 0], [x, ground, 0], [0, 0, -1]);
+    };
+    /** A fração dos pixels abaixo de metade da luminância mediana, e a mediana. */
+    const dark = (img: ImageData): { fraction: number; median: number } => {
+        const l: number[] = [];
+        for (let k = 0; k < img.data.length; k += 4)
+            l.push(luminanceLinear([0, 1, 2].map((q) => (img.data[k + q]! / 255) ** 2.2)));
+        const median = [...l].sort((a, b) => a - b)[l.length >> 1]!;
+        return { fraction: l.filter((v) => v < 0.5 * median).length / l.length, median };
+    };
+    const still = async (name: string): Promise<{ fraction: number; median: number }> => {
+        for (let k = 0; k < 60; k++) {
+            s.app.step(1 / 60);
+            await nextGpuFrame(s.app);
+        }
+        // A captura no mesmo turno do quadro (a tela é limpa depois de apresentada).
+        s.app.step(1 / 60);
+        const img = capture(s.app.canvas);
+        if (shot) await writeFixture(`zz-terrain-chao-${name}.png`, await toPng(img));
+        return dark(img);
+    };
+    place(0);
+    const shaded = await still('sombra');
+    sun.data.castShadow = 0;
+    const plain = await still('sem');
+    sun.data.castShadow = 1;
+    await still('volta');
+    let [worst, lowest] = [0, Infinity];
+    for (let k = 1; k <= 40; k++) {
+        place(0.2 * k);
+        await nextGpuFrame(s.app);
+        s.app.step(1 / 60);
+        const now = dark(capture(s.app.canvas));
+        worst = Math.max(worst, now.fraction);
+        lowest = Math.min(lowest, now.median);
+    }
+    const after = await still('depois');
+    log(
+        `  o chão a ${H} m da câmera (a ${ground.toFixed(2)} m): pixels abaixo de metade da mediana, com a sombra ${(100 * shaded.fraction).toFixed(2)} % (mediana ${shaded.median.toFixed(4)}), sem ela ${(100 * plain.fraction).toFixed(2)} % (mediana ${plain.median.toFixed(4)}); andando 8 m, ${(100 * worst).toFixed(2)} % no pior quadro (a menor mediana ${lowest.toFixed(4)}); parada depois de andar ${(100 * after.fraction).toFixed(2)} % (mediana ${after.median.toFixed(4)})`,
+    );
+    check(plain.fraction < 0.005, 'chao: sem a sombra o chão não tem manchas escuras (a medida vale)');
+    check(
+        shaded.fraction < 0.005 && after.fraction < 0.005,
+        `chao: com a câmera parada o chão sem nada por cima não faz sombra em si mesmo (${(100 * shaded.fraction).toFixed(2)} % e ${(100 * after.fraction).toFixed(2)} % de pixels escuros)`,
+    );
+    check(
+        worst < 0.005,
+        `chao: nem com a câmera andando (${(100 * worst).toFixed(2)} % no pior quadro)`,
+    );
+    check(
+        Math.min(shaded.median, after.median, lowest) > 0.98 * plain.median,
+        `chao: o chão ao sol tem a luminância da imagem sem a sombra (${shaded.median.toFixed(4)}, ${after.median.toFixed(4)} e ${lowest.toFixed(4)} contra ${plain.median.toFixed(4)})`,
+    );
+    s.app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    chao: caseGroundShadow,
     rede: caseNetwork,
     fundo: caseBed,
     entrada: caseEntry,

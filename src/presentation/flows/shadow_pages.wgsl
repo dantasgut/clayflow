@@ -782,7 +782,7 @@ fn sp_allocate_main(@builtin(local_invocation_index) lid: u32) {
 
 // ---- 6b. o fundo das páginas sujas ----
 
-/** Um grupo por posição da lista das sujas: a página física inteira (com a borda) com o fundo (1). */
+/** Um grupo por posição da lista das sujas: a página física inteira (com a borda) com o fundo (`SV_DEPTH_EMPTY`). */
 @compute @workgroup_size(256)
 fn sp_fill_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
     let d = wid.x;
@@ -790,7 +790,7 @@ fn sp_fill_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_ind
     let phys = atomicLoad(&sp_scratch[sp.dirtyBase + d * 4u]) & SP_DIRTY_PHYS_MASK;
     let first = sp_atlas_word(phys, vec2u(0u));
     for (var t = lid; t < SV_STRIDE * SV_STRIDE; t += 256u) {
-        sp_atlas[first + t] = 0x3f800000u;
+        sp_atlas[first + t] = SV_DEPTH_EMPTY;
     }
 }
 
