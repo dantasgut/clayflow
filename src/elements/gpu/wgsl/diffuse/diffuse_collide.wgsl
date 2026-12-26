@@ -20,11 +20,12 @@ fn diffuse_collide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
         var x = d.pos.xyz;
         var v = d.vel.xyz;
         let before = x;
+        let coming = v;
         // Colisão contínua desde o começo do passo (a atualização andou `v · dt`; a varredura comum, spec 046).
         x = collision_sweep(x - v * time.stepDt, x, 0.0);
         contact_push_out(&x, &v, 0.0, 0.0);
-        if (any(x != before) && d.pos.w == 0.0) {
-            // Spray que bateu num sólido: absorvido.
+        if ((any(x != before) || any(v != coming)) && d.pos.w == 0.0) {
+            // Spray que bateu num sólido (o contato o deslocou ou o freou): absorvido — não quica nem fica parado.
             diffuse_life[slot].flags = 0u;
             alive = false;
         } else {

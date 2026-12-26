@@ -361,3 +361,60 @@ Aberto, em ordem: a caixa de partículas igual à água ampla ao lado (em andame
 contorno da água doce da rede ao longe; a água vista por baixo; a costa com quebra de onda e espuma; o grão e o
 desfoque do mar; o que fica debaixo da água nos reflexos; o custo (a óptica da água e as cáusticas); as secundárias
 (o borrifo que cai sem parar onde não há chão colisor; a coluna vista no aplicativo com `spray`).
+
+## 2026-12-26 — a arrebentação refeita pela mecânica de ondas (sem registro ainda)
+
+Depois da reprovação da primeira arrebentação ("isso não é onda, é degrau"; a espuma como padrão no material).
+
+Feito:
+
+- A renda por pixel saiu do `seaWater({ surf })` (fica a interface com a normal da malha).
+- A dispersão nas águas rasas (`ShallowWater.dispersion`, ligada na `surfZone`): o termo de Madsen & Sørensen (B = 1/15)
+  sobre o esquema que existia, um sistema tridiagonal por linha e por coluna a cada passo (Thomas, uma invocação por
+  linha), com a quebra híbrida (30° ou 0,6 √(g h), Froude do ressalto ≥ 1,3) e o registro da quebra por célula (`surf`:
+  a marca, o degrau, o rolo, a potência dissipada). Medido (smoke `shallowWater`, casos `ondas` e `costa`): a onda de
+  k h = 1 com 12,57 m de comprimento (a dispersão linear: 12,57; sem a dispersão 14,38), sem virar degrau em 10
+  comprimentos de onda; o empolamento a 1,6 % e 2,1 % da teoria linear; a quebra com H/h = 0,73 (assimetria 1,76,
+  crista/cavado 3,5); o alcance 0,238 m contra 0,233 m de Hunt.
+- O rolo da frente quebrada na malha da superfície (30° caindo a 10°; comprimento 2,96 degraus).
+- As secundárias com a água ampla como origem (T078, `DiffuseParticles({ source: águas rasas })`): nascem da potência
+  dissipada na quebra como bolha e borrifo, a bolha sobe e vira espuma; o teto dos nascimentos sem substituir viva.
+  Medido no caso `costa`.
+- O desenho das secundárias por cobertura acumulada (descarte pontilhado por quadro), raios de milímetros com piso em
+  pixels; o borrifo acaba no contato.
+
+Aberto:
+
+- **O desenho iluminado das secundárias trava a GPU na cena `costa`** (o quadro não termina). Isolado: com a cor
+  chapada ou só a névoa, não trava; com a iluminação da cena (mesmo sem raios, sem sombra do sol e sem cáusticas),
+  trava; na `cachoeira` não trava. A cena `costa` está sem a espuma por isso.
+- A onda que dobra (T073): não feita.
+- A conferência por número do desenho das secundárias (partícula isolada, aglomerado) num smoke: não feita.
+
+## 2026-12-26 (noite) — o desenho das secundárias por acúmulo (sem registro ainda)
+
+Depois da reprovação do pontilhado ("uma nuvem rala de pontos") e do travamento da GPU na `costa`.
+
+Feito:
+
+- **O desenho por acúmulo** (Ihmsen et al. 2012): cada secundária vale por um punhado de bolhas e desenha uma mancha
+  suave que soma espessura óptica (`DiffuseDrawFlow`, mistura aditiva, teste contra a profundidade dos opacos, antes
+  de a refração ser composta); a composição (`DiffuseCompositeFlow`) faz a cobertura 1 − exp(−τ) e ilumina UMA vez por
+  pixel, com o ponto na frente da mancha mais próxima. Os alvos são dos `FrameTargets` (`diffuseAccum`,
+  `diffuseMoment`, sob demanda). O sombreado por partícula (`fs_main`, `fs_depth`, `fs_motion`) saiu.
+- `DiffuseMaterial`: raio da mancha e espessura óptica por tipo (`…Radius`, `…Thickness`); sai do desenho principal.
+- Medido (smoke `particleEffects`, caso `acumulo`): a espuma sozinha a 1 m cobre 0,118; o aglomerado denso 0,966, com
+  0,999 da luminância de uma parede branca difusa; a soma e a composição a 1280 × 720: 0,65 + 1,05 ms com 10 mil e
+  1,1 + 0,9 ms com 100 mil; nenhum borrifo parado no plano (até 504 no ar).
+- Cenas: a `costa` com a espuma (1 048 576 de teto, uma partícula por joule, mancha de 30 cm); a `cachoeira` com a
+  mancha do tamanho do espaçamento. Vistas: o branco nas frentes quebradas e a queda branca contínua.
+
+Aberto:
+
+- **Um travamento da GPU na `costa`** (uma vez, 2026-12-26 20:08), com uma mudança que levava o ponto iluminado um raio
+  de mancha ao longo da normal (para a camada de espuma não fazer sombra em si mesma). A mudança foi desfeita; o
+  estado que ficou é o que rodou cinco vezes na `costa` sem travar. A causa não foi medida. A leitura aponta o raio da
+  luz pela água (`light_transmission` da estrutura de raios, só na `costa`), uma vez por pixel coberto.
+- A espuma deitada na água fica cinza onde as esferas de sombra das próprias secundárias a cobrem (o sol baixo).
+- As secundárias dentro da água aparecem sem a perda da travessia da água; não gravam movimento.
+- O smoke `lighting` (a sombra por tipo mudou de raio e de cobertura) não rodou depois da mudança.

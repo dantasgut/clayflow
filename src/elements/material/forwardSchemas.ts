@@ -52,3 +52,17 @@ export const ParticleDrawParamsSchema = new StructSchema(
     },
     { addressSpace: 'uniform' },
 );
+
+/**
+ * Desenho das partículas secundárias de um fluido por acúmulo (spec 050; uma região por entidade, com offset dinâmico):
+ * o slot da matriz de mundo e o do material da entidade, e o tamanho do alvo em pixels (o piso do raio da mancha).
+ */
+export const DiffuseDrawParamsSchema = new StructSchema(
+    'DiffuseDrawParams',
+    {
+        transformSlot: FieldType.u32,
+        materialSlot: FieldType.u32,
+        viewport: FieldType.vec2f,
+    },
+    { addressSpace: 'uniform' },
+);

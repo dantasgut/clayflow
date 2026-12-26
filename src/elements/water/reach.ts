@@ -99,10 +99,11 @@ export interface SurfZoneOptions extends ShallowWaterOptions {
  * A zona de arrebentação de uma praia como águas rasas (spec 050, T063): o domínio de um `ShallowWater` posto sobre o
  * relevo `relief` onde ele cruza o nível do mar — o chão de cada célula é a altura do terreno ali, a água começa no
  * nível do mar, em repouso, e as células da borda do domínio que ficam debaixo do mar são a borda aberta: por elas
- * entram as ondas do `Ocean` da cena (`openSea`) e sai a onda que a praia devolve. As águas rasas fazem a onda empinar,
- * quebrar e correr pela areia; a espuma nasce na frente que quebra e na da lâmina. O domínio vai do fundo de umas duas
- * alturas de onda (onde a onda está para quebrar: mais ao largo as águas rasas a quebrariam cedo demais) até a areia
- * que a lâmina não alcança. O mar da cena é desenhado até a borda dele (`ocean({ shallows })`).
+ * entram as ondas do `Ocean` da cena (`openSea`) e sai a onda que a praia devolve. Com a dispersão (`dispersion`, ligada
+ * aqui) a onda chega com a celeridade e a forma certas — a crista aguda, o cavado plano —, empina, quebra onde a altura
+ * chega à ordem da profundidade (a frente vira ressalto, com o rolo) e corre pela areia. A espuma são partículas
+ * (`DiffuseParticles` com o corpo em `source`). O domínio vai de um fundo de algumas alturas de onda até a areia que a lâmina não alcança. O mar da
+ * cena é desenhado até a borda dele (`ocean({ shallows })`).
  */
 export function surfZone(relief: TerrainOptions, options: SurfZoneOptions): RiverReach {
     const rule: ReliefRule = terrainRelief(relief);
@@ -145,7 +146,7 @@ export function surfZone(relief: TerrainOptions, options: SurfZoneOptions): Rive
         depth: { nodes: {}, links: [], output: 'surf_depth.value' },
         level: { nodes: {}, links: [], output: 'surf_level.value' },
     };
-    const water = shallowWater({ openSea: true, ...options }, rules);
+    const water = shallowWater({ openSea: true, dispersion: true, ...options }, rules);
     const [nx, nz] = water.resolution;
     const half: [number, number] = [0.5 * (nx - 1) * water.cell, 0.5 * (nz - 1) * water.cell];
     const c = water.center;

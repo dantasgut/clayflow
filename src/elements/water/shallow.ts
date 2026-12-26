@@ -18,7 +18,12 @@ import { SetNodeKernels } from '../nodes/set/SetNodeKernels';
 import type { ReliefRule } from './network';
 import { ShallowWater, type ShallowWaterOptions } from './ShallowWater';
 import { WaterWetness } from './WaterWetness';
-import { shallowWaterFoamResource, shallowWaterHeldResource, shallowWaterSample } from './shaders';
+import {
+    shallowWaterFoamResource,
+    shallowWaterHeldResource,
+    shallowWaterSample,
+    shallowWaterSurfResource,
+} from './shaders';
 
 // As águas rasas montadas pelo caminho de autoria (spec 050, US5): o grafo que grava o chão, a fonte, o nível imposto e
 // a profundidade inicial do `ShallowWater` (regras por célula), os nós que leem a água, e a malha da superfície.
@@ -263,7 +268,22 @@ fn node_shallow_water_around(c: vec2i) -> vec3f {
     return vec3f(sum / max(wet, 1.0), wet, depth / max(wet, 1.0));
 }
 
-// A altura da superfície das águas rasas no ponto. Na célula seca ao lado da água a folha segue plana, no nível das
+// A espessura (m) do rolo da frente quebrada sobre a superfície no ponto (\`ShallowWater.dispersion\`: a frente de um
+// ressalto leva um rolo de ar e água, de face a ~30° no alto caindo a ~10° no pé), interpolada das quatro células em
+// volta; zero sem a dispersão.
+fn node_shallow_water_roller(xz: vec2f) -> f32 {
+    if (shallow_water.dispersion == 0u) { return 0.0; }
+    let g = (xz - shallow_water.origin) / shallow_water.cell;
+    let base = vec2i(floor(g));
+    let f = g - vec2f(base);
+    let a = shallow_water_surf[shallow_water_index(base)].mark.z;
+    let b = shallow_water_surf[shallow_water_index(base + vec2i(1, 0))].mark.z;
+    let c = shallow_water_surf[shallow_water_index(base + vec2i(0, 1))].mark.z;
+    let d = shallow_water_surf[shallow_water_index(base + vec2i(1, 1))].mark.z;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// A altura da superfície das águas rasas no ponto (com o rolo da frente quebrada). Na célula seca ao lado da água a folha segue plana, no nível das
 // vizinhas molhadas: é o terreno (mais fino que a célula) que a corta na linha da água. Com o vértice seco posto
 // debaixo do chão da célula, a folha mergulhava na margem pelo desenho das células e a borda saía em degraus.
 fn node_shallow_water_surface(position: vec3f) -> f32 {
@@ -278,7 +298,7 @@ fn node_shallow_water_surface(position: vec3f) -> f32 {
         }
     }
     let water = shallow_water_at(position.xz);
-    return water.x - node_shallow_water_sink(water.y);
+    return water.x + node_shallow_water_roller(position.xz) - node_shallow_water_sink(water.y);
 }
 
 // 1 onde a célula do ponto está seca e não tem vizinha molhada (o vértice sai da malha), 0 no resto.
@@ -354,7 +374,13 @@ fn node_shallow_water_foam(position: vec3f) -> f32 {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 `,
-    requires: [shallowWaterSample, shallowWaterHeldResource, shallowWaterFoamResource],
+    requires: [
+        shallowWaterSample,
+        shallowWaterHeldResource,
+        shallowWaterFoamResource,
+        shallowWaterSurfResource,
+    ],
+    structs: [ShallowWater.surfSchema],
 });
 
 /**

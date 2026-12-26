@@ -22,7 +22,12 @@ import type { EntityId } from '../../scene/world/EntityId';
 import { wordBuffer } from '../gpu/compute/schemas';
 import { ShallowWater } from './ShallowWater';
 import { Ocean } from './Ocean';
-import { shallowKernel, shallowKernelOpenSea, shallowResources as R } from './shaders';
+import {
+    shallowDispersionKernel,
+    shallowKernel,
+    shallowKernelOpenSea,
+    shallowResources as R,
+} from './shaders';
 
 /** Slots do `ShallowWaterFlow`. */
 export interface ShallowWaterSlots extends SlotMap {
@@ -55,6 +60,30 @@ interface Kernels {
     /** A espuma do quadro: levada, apagada e criada; e a troca. */
     readonly foam: string;
     readonly foamSwap: string;
+    /** A dispersão e a quebra (`ShallowWater.dispersion`): as marcas, as linhas, as colunas, o fim e a semente. */
+    readonly disperse: DisperseKernels | undefined;
+}
+
+/** Os programas da dispersão de um corpo. */
+interface DisperseKernels {
+    readonly mark: string;
+    readonly faces: string;
+    /** Os coeficientes (por célula) e a solução (por linha) das faces oeste; os das faces sul (por coluna). */
+    readonly rowsOf: string;
+    readonly rows: string;
+    readonly columnsOf: string;
+    readonly columns: string;
+    readonly finish: string;
+    readonly seed: string;
+}
+
+/** Os intermediários da dispersão de um corpo. */
+interface DisperseBuffers {
+    /** O estado explícito do passo (a saída do programa da superfície). */
+    readonly raised: StorageBufferSpec;
+    readonly marks: StorageBufferSpec;
+    readonly tri: StorageBufferSpec;
+    readonly delta: StorageBufferSpec;
 }
 
 /** O corpo de uma entidade: os estados intermediários, os programas e a semente já aplicada. */
@@ -64,6 +93,8 @@ interface Body {
     /** O estado com a velocidade transportada, e o com a profundidade nova. */
     readonly moved: StorageBufferSpec;
     readonly filled: StorageBufferSpec;
+    /** Os intermediários da dispersão (`ShallowWater.dispersion`). */
+    readonly disperse: DisperseBuffers | undefined;
     kernels: Kernels | undefined;
     /** Os buffers do corpo ligados aos programas. */
     bound: readonly [StorageBufferSpec, StorageBufferSpec] | undefined;
@@ -80,10 +111,12 @@ function workBuffer(work: WorkContext, id: string): StorageBufferSpec {
 
 /** Os programas do corpo estão compilados? */
 function bodyReady(work: WorkContext, body: Body): body is Body & { kernels: Kernels } {
-    return (
-        body.kernels !== undefined
-        && Object.values(body.kernels).every((k) => work.work.pipelines.compute(k) !== undefined)
-    );
+    if (body.kernels === undefined) return false;
+    const { disperse, ...rest } = body.kernels;
+    return [
+        ...Object.values(rest),
+        ...(disperse === undefined ? [] : Object.values(disperse)),
+    ].every((k) => work.work.pipelines.compute(k) !== undefined);
 }
 
 /** Grava os passos do quadro de um corpo: a semente quando o chão foi gravado de novo, e os passos. */
@@ -92,16 +125,19 @@ function recordBody(frame: Frame, work: WorkContext, body: Body, rounds: number)
     // Sem o chão gravado ainda, não há o que simular.
     if (body.water.seeded === 0) return;
     const count = body.water.cells;
-    const run = (kernel: string): void => {
+    const run = (kernel: string, invocations = count): void => {
         frame.compute('ShallowWaterFlow', (pass) => {
             work.work.pipelines.use(pass.bind, kernel);
-            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+            pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
         });
     };
+    const disperse = body.kernels.disperse;
+    const [width, height] = body.water.resolution;
     if (body.seeded !== body.water.seeded) {
         body.seeded = body.water.seeded;
         body.water.stepped = 0;
         run(body.kernels.seed);
+        if (disperse !== undefined) run(disperse.seed);
     }
     // A água anda com o relógio da cena: os passos do corpo por passo da física, vezes os passos da física do quadro
     // (o quadro lento dá vários de uma vez; parada a cena, nenhum). Com os passos fixos por quadro a água andava
@@ -117,6 +153,16 @@ function recordBody(frame: Frame, work: WorkContext, body: Body, rounds: number)
             run(body.kernels.advect);
             run(body.kernels.depth);
             run(body.kernels.surface);
+            if (disperse === undefined) continue;
+            // A dispersão: as marcas de quebra, uma invocação por linha e uma por coluna (o sistema tridiagonal de
+            // cada uma), e o estado novo.
+            run(disperse.mark);
+            run(disperse.faces);
+            run(disperse.rowsOf);
+            run(disperse.rows, height);
+            run(disperse.columnsOf);
+            run(disperse.columns, width);
+            run(disperse.finish);
         }
         // A espuma, uma vez por passo da física, com a água do fim dos passos dele.
         run(body.kernels.foam);
@@ -198,6 +244,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                     [ShallowWater, 'state'],
                     [ShallowWater, 'wake'],
                     [ShallowWater, 'foam'],
+                    [ShallowWater, 'surf'],
                 ],
             }),
             work: slot.work(() => work),
@@ -258,12 +305,14 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             const wake = this.resources.bufferOf(water, 'wake');
             const held = this.resources.bufferOf(water, 'held');
             const foam = this.resources.bufferOf(water, 'foam');
+            const surf = this.resources.bufferOf(water, 'surf');
             if (
                 state?.subkind !== 'storage'
                 || ground?.subkind !== 'storage'
                 || wake?.subkind !== 'storage'
                 || held?.subkind !== 'storage'
                 || foam?.subkind !== 'storage'
+                || surf?.subkind !== 'storage'
                 || params === undefined
             ) {
                 // Os buffers ainda por alocar: tenta de novo no próximo quadro.
@@ -271,7 +320,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                 continue;
             }
             if (body.bound?.[0] === state && body.bound[1] === ground) continue;
-            this.bind(body, params as BindingSource, state, ground, wake, held, foam);
+            this.bind(body, params as BindingSource, state, ground, wake, held, foam, surf);
         }
         for (const [id, body] of this.bodies) {
             if (present.has(id)) continue;
@@ -286,6 +335,14 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         const descriptors: GPUDescriptor[] = [
             wordBuffer(name('moved'), water.cells * 16),
             wordBuffer(name('filled'), water.cells * 16),
+            ...(water.dispersive
+                ? [
+                      wordBuffer(name('raised'), water.cells * 16),
+                      wordBuffer(name('marks'), water.cells * 48),
+                      wordBuffer(name('tri'), water.cells * 16),
+                      wordBuffer(name('delta'), water.cells * 8),
+                  ]
+                : []),
         ];
         const part: WorkPart = { descriptors: () => descriptors };
         this.work.work.use(part);
@@ -295,6 +352,14 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             part,
             moved: workBuffer(this.work, name('moved')),
             filled: workBuffer(this.work, name('filled')),
+            disperse: water.dispersive
+                ? {
+                      raised: workBuffer(this.work, name('raised')),
+                      marks: workBuffer(this.work, name('marks')),
+                      tri: workBuffer(this.work, name('tri')),
+                      delta: workBuffer(this.work, name('delta')),
+                  }
+                : undefined,
             kernels: undefined,
             bound: undefined,
             seeded: 0,
@@ -310,8 +375,30 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         wake: StorageBufferSpec,
         held: StorageBufferSpec,
         foam: StorageBufferSpec,
+        surf: StorageBufferSpec,
     ): void {
         this.release(body);
+        const extra = body.disperse;
+        // Com a dispersão, o programa da superfície grava num intermediário (o estado explícito do passo); os da
+        // dispersão o leem com o estado do começo do passo e gravam o estado novo.
+        const disperse = (entryPoint: string): string =>
+            this.work.work.pipelines.kernel({
+                discriminator: `${entryPoint}:${String(body.moved.discriminator)}`,
+                shader: shallowDispersionKernel,
+                entryPoint,
+                bindings: new Map<WgslResource, BindingSource>([
+                    [R.params, params],
+                    [R.input, extra!.raised],
+                    [R.output, state],
+                    [R.ground, ground],
+                    [R.held, held],
+                    [R.marks, extra!.marks],
+                    [R.tri, extra!.tri],
+                    [R.delta, extra!.delta],
+                    [R.surf, surf],
+                ]),
+                preferAsync: true,
+            });
         const kernel = (
             entryPoint: string,
             from: StorageBufferSpec,
@@ -338,12 +425,25 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
             seed: kernel('shallow_seed_main', body.moved, state),
             advect: kernel('shallow_advect_main', state, body.moved),
             depth: kernel('shallow_depth_main', body.moved, body.filled),
-            surface: kernel('shallow_surface_main', body.filled, state),
+            surface: kernel('shallow_surface_main', body.filled, extra?.raised ?? state),
             push: kernel('shallow_wake_main', state, body.moved),
             lift: kernel('shallow_wake_lift_main', body.moved, state),
             adopt: kernel('shallow_wake_adopt_main', body.moved, state),
             foam: kernel('shallow_foam_main', state, body.moved),
             foamSwap: kernel('shallow_foam_swap_main', state, body.moved),
+            disperse:
+                extra === undefined
+                    ? undefined
+                    : {
+                          mark: disperse('shallow_mark_main'),
+                          faces: disperse('shallow_disperse_faces_main'),
+                          rowsOf: disperse('shallow_disperse_x_rows_main'),
+                          rows: disperse('shallow_disperse_x_main'),
+                          columnsOf: disperse('shallow_disperse_z_rows_main'),
+                          columns: disperse('shallow_disperse_z_main'),
+                          finish: disperse('shallow_disperse_finish_main'),
+                          seed: disperse('shallow_disperse_seed_main'),
+                      },
         };
         body.bound = [state, ground];
         // O estado é novo: a semente volta a ser aplicada.
@@ -351,7 +451,11 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
     }
 
     private release(body: Body): void {
-        for (const kernel of Object.values(body.kernels ?? {}))
+        const { disperse, ...rest } = body.kernels ?? { disperse: undefined };
+        for (const kernel of [
+            ...Object.values(rest),
+            ...(disperse === undefined ? [] : Object.values(disperse)),
+        ])
             this.work.work.pipelines.release(kernel);
         body.kernels = undefined;
         body.bound = undefined;

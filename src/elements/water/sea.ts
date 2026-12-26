@@ -6,7 +6,7 @@ import { cellsMesh, deleteGeometry, nodes, storeAttribute } from '../nodes';
 import type { ReliefRule } from './network';
 import { Ocean, type OceanOptions } from './Ocean';
 import { significantHeight } from './reference/spectrum';
-import { SHALLOW_WATER_CHANNELS, shallowWaterNodes } from './shallow';
+import { shallowWaterNodes } from './shallow';
 import type { ShallowWater } from './ShallowWater';
 
 // As peças prontas do mar (spec 050, US3): a superfície do mar como malha em anéis em volta da vista, com as ondas do
@@ -233,9 +233,8 @@ export interface SeaWaterOptions {
     readonly scatter?: readonly [number, number, number];
     /**
      * Para a malha das águas rasas junto ao mar (a zona de arrebentação, `surfZone`): a normal é a da malha (as ondas
-     * são as das águas rasas), com a rugosidade `roughness`, e a espuma por célula do corpo cobre a água — branca e
-     * fosca onde a cobertura é cheia (a frente que quebra, a frente da lâmina), em renda onde é parcial (a espuma que
-     * fica atrás da quebra e se desfaz). Padrão `false`: a malha do mar (`ocean`).
+     * são as das águas rasas), com a rugosidade `roughness`. O material não desenha espuma: a da arrebentação são as
+     * partículas secundárias que nascem na frente que quebra (`DiffuseParticles` com as águas rasas em `source`). Padrão `false`: a malha do mar (`ocean`).
      */
     readonly surf?: boolean;
     /** A rugosidade da superfície na zona de arrebentação (`surf`). Padrão 0,08. */
@@ -299,21 +298,9 @@ export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
     });
 }
 
-/** O período (s) da troca das duas cópias do desenho da espuma que andam com a água (`surfWater`). */
-const FOAM_PERIOD = 2.5;
-/** A escala do desenho da espuma (por metro: os cordões a cada ~60 cm). */
-const FOAM_SCALE = 0.85;
-
 /**
- * A água do mar na zona de arrebentação: a mesma interface e o mesmo meio de `seaWater`, com a normal da malha, e a
- * espuma. A cobertura por célula das águas rasas (o atributo `foam` da malha) dá onde há espuma e quanta; a forma dela
- * abaixo da célula é calculada por pixel: as bolhas se juntam em cordões ao longo das linhas em que um ruído em
- * oitavas, no plano da água, passa por zero (curvas fechadas e emendadas, a cada ~60 cm) — com pouca cobertura só os
- * cordões finos (a renda), que engrossam com ela até fechar os vãos. O
- * desenho anda com a água: são duas cópias dele, cada uma levada pela velocidade da água no ponto (o atributo `flow`)
- * por um período e trocada pela outra quando recomeça. De longe (o pixel maior que os cordões) vale a fração de área
- * que a renda cobre. A espuma espalha a luz: branca e fosca de cima, e a luz de trás a atravessa (a crista contra o
- * sol não fica preta).
+ * A água do mar na zona de arrebentação: a mesma interface e o mesmo meio de `seaWater`, com a normal da malha das
+ * águas rasas.
  */
 function surfWater(
     ior: number,
@@ -322,109 +309,22 @@ function surfWater(
     scatter: [number, number, number],
     roughness: number,
 ): MaterialFunction {
-    const all: Record<string, unknown> = {};
-    const links: [string, string][] = [];
-    /** Põe o nó `name` com as entradas ligadas e devolve o nome. */
-    const op = (name: string, def: unknown, inputs: Record<string, string> = {}): string => {
-        all[name] = def;
-        for (const [port, source] of Object.entries(inputs))
-            links.push([source, `${name}.${port}`]);
-        return name;
-    };
-    const value = (name: string, v: number): string =>
-        `${op(name, nodes.math.value.with({ value: v }))}.value`;
-    const m = nodes.math;
-    all.s = nodes.input.surfaceSample();
-    op('reflect', nodes.bsdf.dielectric.with({ ior, roughness }));
-    op('transmit', nodes.bsdf.transmission.with({ ior, color, depth, roughness }));
-    op('surface', nodes.closure.add, { a: 'reflect.value', b: 'transmit.value' });
-    op('medium', nodes.closure.mediumScatter.with({ scatter }), { c: 'surface.value' });
-    all.cover = SHALLOW_WATER_CHANNELS.input('foam');
-    all.stream = SHALLOW_WATER_CHANNELS.input('flow');
-    op('at', m.split3, { v: 's.world_position' });
-    op('run', m.split3, { v: 'stream.flow' });
-    // A largura dos cordões cresce com o cubo da cobertura: a espuma nova (a cobertura perto de 1: a quebra, o
-    // primeiro segundo e meio depois dela) fecha os vãos; a que fica, já rala, são os cordões da renda.
-    op('spread', m.pow, { x: 'cover.foam', e: value('steep', 3) });
-    op('width', m.mul, { a: 'spread.value', b: value('grow', 1.6) });
-    // A borda do cordão é macia (a espuma rala nas pontas) e alarga com o pixel — de raspão o pixel é comprido no
-    // plano da água, e o cordão mais fino que ele esmaece em vez de virar pontos.
-    op('inner', m.sub, { a: 'width.value', b: value('soft', 0.12) });
-    op('blur', m.mul, { a: 's.footprint', b: value('cells', 16 * FOAM_SCALE) });
-    op('edge', m.add, { a: 'width.value', b: 'blur.value' });
-    op('outer', m.add, { a: 'edge.value', b: value('soft_out', 0.12) });
-    op('beat', m.mul, { a: 's.time', b: value('rate', 1 / FOAM_PERIOD) });
-    /** Uma cópia do desenho, levada pela água desde o começo do período dela (a fase `phase`, de 0 a 1). */
-    const copy = (tag: string, phase: string, lift: number): string => {
-        // O quanto a cópia andou: de −meio período a +meio período.
-        op(`${tag}_back`, m.sub, { a: phase, b: value(`${tag}_half`, 0.5) });
-        op(`${tag}_time`, m.mul, {
-            a: `${tag}_back.value`,
-            b: value(`${tag}_period`, FOAM_PERIOD),
-        });
-        op(`${tag}_dx`, m.mul, { a: 'run.x', b: `${tag}_time.value` });
-        op(`${tag}_dz`, m.mul, { a: 'run.z', b: `${tag}_time.value` });
-        op(`${tag}_x`, m.sub, { a: 'at.x', b: `${tag}_dx.value` });
-        op(`${tag}_z`, m.sub, { a: 'at.z', b: `${tag}_dz.value` });
-        op(`${tag}_p`, m.combine3, {
-            x: `${tag}_x.value`,
-            y: value(`${tag}_lift`, lift),
-            z: `${tag}_z.value`,
-        });
-        op(
-            `${tag}_noise`,
-            nodes.noise.fbm3.with({ scale: FOAM_SCALE, seed: 5, octaves: 3, gain: 0.6 }),
-            { p: `${tag}_p.value`, width: 's.footprint' },
-        );
-        // A distância à linha de zero do ruído, na escala em que o vão mais largo vale ~1.
-        op(`${tag}_off`, m.abs, { x: `${tag}_noise.value` });
-        op(`${tag}_gap`, m.mul, { a: `${tag}_off.value`, b: value(`${tag}_reach`, 3.2) });
-        op(`${tag}_open`, m.smoothstep, {
-            edge0: 'inner.value',
-            edge1: 'outer.value',
-            x: `${tag}_gap.value`,
-        });
-        return `${op(`${tag}_strand`, m.sub, { a: value(`${tag}_one`, 1), b: `${tag}_open.value` })}.value`;
-    };
-    op('phase_a', m.fract, { x: 'beat.value' });
-    op('beat_b', m.add, { a: 'beat.value', b: value('offset', 0.5) });
-    op('phase_b', m.fract, { x: 'beat_b.value' });
-    const first = copy('a', 'phase_a.value', 0);
-    const second = copy('b', 'phase_b.value', 7.3);
-    // O peso da primeira cópia: 1 no meio do período dela, 0 quando recomeça.
-    op('tent_2', m.mul, { a: 'phase_a.value', b: value('two', 2) });
-    op('tent_c', m.sub, { a: 'tent_2.value', b: value('unit', 1) });
-    op('tent_abs', m.abs, { x: 'tent_c.value' });
-    op('tent', m.sub, { a: value('whole', 1), b: 'tent_abs.value' });
-    op('strand', m.mix, { a: second, b: first, t: 'tent.value' });
-    // De longe a renda vira a fração de área que ela cobre.
-    op('area', m.smoothstep, {
-        edge0: value('far0', 0),
-        edge1: value('far1', 0.75),
-        x: 'width.value',
-    });
-    op('lod', m.smoothstep, {
-        edge0: value('lod0', 0.08),
-        edge1: value('lod1', 0.4),
-        x: 's.footprint',
-    });
-    op('lace', m.mix, { a: 'strand.value', b: 'area.value', t: 'lod.value' });
-    op('some', m.smoothstep, {
-        edge0: value('some0', 0.03),
-        edge1: value('some1', 0.15),
-        x: 'cover.foam',
-    });
-    op('froth', m.mul, { a: 'lace.value', b: 'some.value' });
-    op('white', nodes.bsdf.diffuse.with({ color: [0.86, 0.88, 0.88], roughness: 1 }));
-    op('glow', nodes.bsdf.translucent.with({ color: [0.45, 0.47, 0.47] }));
-    op('bubbles', nodes.closure.add, { a: 'white.value', b: 'glow.value' });
-    op('foamy', nodes.closure.mix, { a: 'medium.value', b: 'bubbles.value', t: 'froth.value' });
-    op('out', nodes.output.closure, { closure: 'foamy.value' });
     return new MaterialFunction({
         straightLight: { ior, extinction: straightLightExtinction(color, depth, scatter) },
         graph: new NodeGraph({
-            nodes: all as ConstructorParameters<typeof NodeGraph>[0]['nodes'],
-            links,
+            nodes: {
+                reflect: nodes.bsdf.dielectric.with({ ior, roughness }),
+                transmit: nodes.bsdf.transmission.with({ ior, color, depth, roughness }),
+                surface: nodes.closure.add,
+                medium: nodes.closure.mediumScatter.with({ scatter }),
+                out: nodes.output.closure,
+            },
+            links: [
+                ['reflect.value', 'surface.a'],
+                ['transmit.value', 'surface.b'],
+                ['surface.value', 'medium.c'],
+                ['medium.value', 'out.closure'],
+            ],
             output: 'out.value',
         }),
     });

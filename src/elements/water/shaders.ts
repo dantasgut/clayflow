@@ -7,6 +7,9 @@ import { constants, contactReaction, positionBlock } from '../gpu/shaders/math';
 import { frameReferenceResource, timeResource } from '../scene/resources';
 import { particleLifeSchema } from '../particles/ParticleLife';
 import { PARTICLE_ALIVE, PARTICLE_RETIRED } from '../particles/shaders';
+import { DiffuseParamsSchema, DiffuseParticleSchema } from '../particles/DiffuseSchemas';
+import { ParticleRingSchema } from '../particles/EmitterSchemas';
+import { diffuseBase, diffuseResources } from '../physics/shaders/diffuse';
 import { PBFSchema } from '../physics/bodies/schemas/PBFSchema';
 import { ParticleRegion } from '../physics/ParticleRegion';
 import { ParticleWallsSchema } from '../physics/schemas/particleWalls';
@@ -21,7 +24,10 @@ import oceanSource from '../gpu/wgsl/water/ocean.wgsl?raw';
 import oceanSampleSource from '../gpu/wgsl/water/ocean_sample.wgsl?raw';
 import oceanSpectrumSource from '../gpu/wgsl/water/ocean_spectrum.wgsl?raw';
 import shallowWaterSource from '../gpu/wgsl/water/shallow_water.wgsl?raw';
+import shallowWaterDispersionSource from '../gpu/wgsl/water/shallow_water_dispersion.wgsl?raw';
 import shallowWaterSampleSource from '../gpu/wgsl/water/shallow_water_sample.wgsl?raw';
+import diffuseWaterSpawnSource from '../gpu/wgsl/diffuse/diffuse_water_spawn.wgsl?raw';
+import diffuseWaterUpdateSource from '../gpu/wgsl/diffuse/diffuse_water_update.wgsl?raw';
 import waterBodySource from '../gpu/wgsl/water/water_body.wgsl?raw';
 import couplingSource from '../gpu/wgsl/water/water_coupling.wgsl?raw';
 import couplingClearSource from '../gpu/wgsl/water/water_coupling_clear.wgsl?raw';
@@ -192,6 +198,38 @@ export const shallowResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
+    /** A dispersão: as marcas do passo (três `vec4f` por célula: a quebra; o repouso da célula calma; o das faces dispersivas). */
+    marks: wgslResource({
+        name: 'shallow_marks',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A dispersão: os coeficientes reduzidos do sistema tridiagonal (dois por face). */
+    tri: wgslResource({
+        name: 'shallow_tri',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'f32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A dispersão: a variação da velocidade das faces no passo (em x e em z, por célula). */
+    delta: wgslResource({
+        name: 'shallow_delta',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'f32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** O registro da quebra (`ShallowWater.surf`), em escrita. */
+    surf: wgslResource({
+        name: 'shallow_surf',
+        binding: { storage: 'read_write' },
+        type: { schema: ShallowWater.surfSchema, array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
 });
 
 /**
@@ -244,6 +282,28 @@ export const shallowKernelOpenSea = bindPoints(
     shallowKernel,
     new Map([[shallowSeaPoint, shallowSeaOcean]]),
 );
+
+/**
+ * Os programas da dispersão e da quebra das águas rasas (`ShallowWater.dispersion`): as marcas, o sistema tridiagonal
+ * por linha e por coluna, o estado novo e o registro da quebra.
+ */
+export const shallowDispersionKernel = wgslModule({
+    name: 'shallow_water_dispersion_kernel',
+    source: shallowWaterDispersionSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        shallowResources.params,
+        shallowResources.input,
+        shallowResources.output,
+        shallowResources.ground,
+        shallowResources.held,
+        shallowResources.marks,
+        shallowResources.tri,
+        shallowResources.delta,
+        shallowResources.surf,
+    ],
+    structs: [ShallowWater.schema, ShallowWater.surfSchema],
+});
 
 /** Os parâmetros das águas rasas da cena (`ShallowWater.params`). */
 export const shallowWaterParamsResource = wgslResource({
@@ -428,6 +488,68 @@ fn scene_wetness(p: vec3f, n: vec3f, footprint: f32) -> vec2f {
         frameReferenceResource,
     ],
     structs: [ShallowWater.schema],
+});
+
+/** O registro da quebra das águas rasas (`ShallowWater.surf`), leitura: a marca de quebra, o degrau, o rolo, a potência. */
+export const shallowWaterSurfResource = wgslResource({
+    name: 'shallow_water_surf',
+    binding: { storage: 'read' },
+    type: { schema: ShallowWater.surfSchema, array: true },
+    frequency: 'frame',
+    provider: { consumer: `${ShallowWater.schema.name}.surf` },
+});
+
+/**
+ * As partículas secundárias com a água ampla como origem (spec 050, T078; `DiffuseParticles` com um `ShallowWater`): a
+ * geração a partir da potência dissipada na quebra — a contagem por célula, a criação no anel e a cabeça dele.
+ */
+export const diffuseWaterSpawn = wgslModule({
+    name: 'diffuse_water_spawn',
+    source: diffuseWaterSpawnSource,
+    requires: [
+        diffuseBase,
+        WORKGROUP_SIZE.module,
+        shallowWaterSample,
+        shallowWaterSurfResource,
+        diffuseResources.params,
+        diffuseResources.counts,
+        diffuseResources.offsets,
+        diffuseResources.particles,
+        diffuseResources.life,
+        diffuseResources.rings,
+        PARTICLE_ALIVE.module,
+    ],
+    structs: [
+        ShallowWater.schema,
+        ShallowWater.surfSchema,
+        DiffuseParamsSchema,
+        DiffuseParticleSchema,
+        particleLifeSchema(DiffuseParticleSchema),
+        ParticleRingSchema,
+    ],
+});
+
+/** Um passo das secundárias da água ampla: a classificação pela superfície das águas rasas e a dinâmica de cada tipo. */
+export const diffuseWaterUpdate = wgslModule({
+    name: 'diffuse_water_update',
+    source: diffuseWaterUpdateSource,
+    requires: [
+        diffuseBase,
+        WORKGROUP_SIZE.module,
+        shallowWaterSample,
+        shallowWaterSurfResource,
+        diffuseResources.params,
+        diffuseResources.particles,
+        diffuseResources.life,
+        PARTICLE_ALIVE.module,
+    ],
+    structs: [
+        ShallowWater.schema,
+        ShallowWater.surfSchema,
+        DiffuseParamsSchema,
+        DiffuseParticleSchema,
+        particleLifeSchema(DiffuseParticleSchema),
+    ],
 });
 
 /** As células seguradas pela água de partículas (`ShallowWater.held`), leitura. */

@@ -304,6 +304,9 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             // das matrizes, da câmera e da estrutura de raios do quadro, e escreve depois do `GraphFlow` e dos estágios que
             // escrevem a intenção no `Transform`; a composição da rodada refaz as matrizes de mundo depois dele.
             'CameraFlow → TransformRoundFlow: pool:WorldTransform',
+            // As secundárias com a água ampla como origem (spec 050, T078) leem o chão das águas rasas depois do estágio
+            // dos grafos e antes de o estágio tardio dos grafos o gravar (o trecho de rio): desse, o do quadro anterior.
+            'DiffuseFlow → GraphQueryFlow: desc:ShallowWater.ground',
             // A fonte de volume (spec 047, T051) lê a grade do volume do quadro anterior: vem antes de quem a reescreve
             // — o depósito das partículas e, depois dele, o gás (T062: a imagem dele).
             'EmitterFlow → GasFlow: desc:FogVolume.grid',
@@ -325,6 +328,14 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
+            // O desenho das secundárias por acúmulo (spec 050) não existia na ordem de antes: a soma lê a profundidade
+            // dos opacos (depois do desenho principal e das partículas, antes da composição da refração) e a
+            // composição escreve a cor depois de tudo o que a compõe.
+            'ForwardFlow → DiffuseCompositeFlow: desc:FrameTargets.color',
+            'ForwardFlow → DiffuseCompositeFlow: desc:FrameTargets.depth',
+            'ForwardFlow → DiffuseCompositeFlow: desc:FrameTargets.samples',
+            'ForwardFlow → DiffuseDrawFlow: desc:FrameTargets.depth',
+            'GraphFlow → DiffuseFlow: desc:ShallowWater.ground',
             // Os níveis de altura do colisor do terreno (spec 050): o grafo os grava; o estágio dos colisores lê os do
             // quadro anterior.
             'GraphFlow → GraphQueryFlow: desc:Collider.levels',
@@ -357,12 +368,20 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'MPMFlow[MPMFluidSchema] → BodySleepFlow: pool:MPMFluidSchema',
             'MPMFlow[MPMSoftSchema] → BodySleepFlow: pool:MPMSoftSchema',
             'PBFFlow[PBFSchema] → BodySleepFlow: pool:PBFSchema',
+            'ParticleFlow → DiffuseCompositeFlow: desc:FrameTargets.color',
+            'ParticleFlow → DiffuseCompositeFlow: desc:FrameTargets.depth',
+            'ParticleFlow → DiffuseCompositeFlow: desc:FrameTargets.samples',
+            'ParticleFlow → DiffuseDrawFlow: desc:FrameTargets.depth',
             'RaySceneFlow → GraphQueryFlow: desc:Geometry.indices',
             'RaySceneFlow → GraphQueryFlow: desc:Geometry.indirect',
             'RaySceneFlow → GraphQueryFlow: desc:Geometry.vertices',
             'RaySceneFlow → TransformRoundFlow: pool:WorldInverse',
             'RaySceneFlow → TransformRoundFlow: pool:WorldTransform',
+            'RefractionCompositeFlow → DiffuseCompositeFlow: desc:FrameTargets.color',
+            'RefractionCompositeFlow → DiffuseCompositeFlow: desc:FrameTargets.depth',
+            'RefractionCompositeFlow → DiffuseCompositeFlow: desc:FrameTargets.samples',
             'SPHFlow[SPHSchema] → BodySleepFlow: pool:SPHSchema',
+            'SkyCompositeFlow → DiffuseCompositeFlow: desc:FrameTargets.color',
             'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
             'SurfaceColliderFlow[SurfaceCollider] → GasFlow: pool:SurfaceColliderCell',
             'SurfaceColliderFlow[SurfaceCollider] → GraphQueryFlow: desc:Collider.levels',

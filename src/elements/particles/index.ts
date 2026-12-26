@@ -65,6 +65,7 @@ export type { ParticleSourceOptions, ParticleSourceData } from './ParticleSource
 export { PARTICLE_LIFE_FLAG, particleLifeSchema } from './ParticleLife';
 export { DiffuseParticles } from './DiffuseParticles';
 export type {
+    BreakingFoamOptions,
     DiffuseParticlesOptions,
     DiffuseParticlesData,
     PotentialRange,

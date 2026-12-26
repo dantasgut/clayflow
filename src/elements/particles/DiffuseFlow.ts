@@ -59,6 +59,8 @@ import { ParticleRingSchema } from './EmitterSchemas';
 import { particleLifeSchema } from './ParticleLife';
 import { BodyRecordSchema } from '../physics/bodies/schemas/BodyRecordSchema';
 import type { World } from '../../scene/world/World';
+import { ShallowWater } from '../water/ShallowWater';
+import { diffuseWaterSpawn, diffuseWaterUpdate } from '../water/shaders';
 
 /** Vizinhos lidos por partícula do fluido nos potenciais. */
 const MAX_NEIGHBORS = 64;
@@ -98,15 +100,30 @@ type Ctx = TransitionContext<DiffuseSlots>;
 /** Passadas da geração (entradas do `diffuse_spawn.wgsl`). */
 const SPAWN_ENTRIES = ['normals', 'potential', 'spawn', 'head'] as const;
 
+/** Os programas das secundárias da água ampla (spec 050, T078): a geração, o passo e a colisão com os vértices. */
+const WATER_ENTRIES = [
+    'water_count',
+    'water_spawn',
+    'water_head',
+    'water_update',
+    'collide',
+] as const;
+
+/** A meia espessura (m) da faixa da superfície da água ampla em que a secundária é espuma. */
+const WATER_BAND = 0.02;
+
 /** Estado de uma entidade de partículas secundárias. */
 interface DiffuseState {
     readonly id: EntityId;
     readonly params: PerStepUniforms;
-    readonly search: SpatialHashGrid;
+    /** A busca de vizinhos sobre o pool do fluido de origem (sem ela com a água ampla). */
+    readonly search: SpatialHashGrid | undefined;
+    /** A água ampla de origem (spec 050, T078), ou `undefined` com um fluido de partículas. */
+    readonly water: ShallowWater | undefined;
     readonly scan: PrefixSum;
     /** Os buffers próprios da entidade no trabalho (normais, contagens, posições). */
     readonly part: WorkPart;
-    readonly normals: StorageBufferSpec;
+    readonly normals: StorageBufferSpec | undefined;
     readonly counts: StorageBufferSpec;
     readonly offsets: StorageBufferSpec;
     /** Grade da busca (recriada quando a física muda). */
@@ -121,6 +138,110 @@ interface DiffuseState {
     ready: boolean;
     /** Os parâmetros foram escritos com o sistema e o corpo de origem nos pools (spec 047, T009). */
     written: boolean;
+}
+
+/** Grava a geração e os passos das secundárias da água ampla de uma entidade (os programas de `WATER_ENTRIES`). */
+function recordWater(
+    frame: Frame,
+    st: DiffuseState,
+    capacity: number,
+    count: PreparedCompute | undefined,
+    spawn: PreparedCompute | undefined,
+    head: PreparedCompute | undefined,
+    update: PreparedCompute | undefined,
+    collide: PreparedCompute | undefined,
+): void {
+    if (
+        count === undefined
+        || spawn === undefined
+        || head === undefined
+        || update === undefined
+        || collide === undefined
+    )
+        return;
+    const run = (label: string, k: PreparedCompute, region: number, n: number | 'one'): void => {
+        frame.compute(label, (pass) => {
+            pass.bind.setPipeline(k.spec);
+            k.bindTo(pass.bind, { draw: [st.params.offset(region)] });
+            if (n === 'one') pass.dispatch.workgroups(1);
+            else pass.dispatch.invocations(n, WORKGROUP_SIZE.value);
+        });
+    };
+    run('DiffuseFlow.waterCount', count, 0, st.fluidCount);
+    st.scan.record(frame, { src: st.counts, dst: st.offsets, count: st.fluidCount });
+    run('DiffuseFlow.waterSpawn', spawn, 0, st.fluidCount);
+    run('DiffuseFlow.head', head, 0, 'one');
+    for (let k = 0; k < st.steps; k++) {
+        run('DiffuseFlow.waterUpdate', update, 1 + k, capacity);
+        run('DiffuseFlow.collide', collide, 1 + k, capacity);
+    }
+}
+
+/** Os parâmetros das secundárias da água ampla `water` (os campos do fluido de partículas ficam em zero). */
+function waterParams(
+    water: ShallowWater,
+    d: DiffuseParticles,
+    cells: number,
+    g: readonly number[],
+    ring: number,
+    first: number,
+): Record<string, unknown> {
+    const data = d.data;
+    const [nx, nz] = water.resolution;
+    const [x0, z0] = water.origin;
+    return {
+        fluid_count: cells,
+        fluid_stride: 0,
+        pos_offset: 0,
+        vel_offset: 0,
+        max_neighbors: 0,
+        list_stride: 0,
+        capacity: data.maxParticles,
+        grid_x: 0,
+        grid_y: 0,
+        grid_z: 0,
+        domain_x: 0,
+        domain_y: 0,
+        domain_z: 0,
+        spray_max: 0,
+        grid_origin: [0, 0, 0],
+        cell_size: water.cell,
+        gravity: [g[0] ?? 0, g[1] ?? -9.81, g[2] ?? 0],
+        bound_min: [x0, -1e6, z0],
+        h: water.cell,
+        bound_max: [x0 + (nx - 1) * water.cell, 1e6, z0 + (nz - 1) * water.cell],
+        bubble_min: 0,
+        ta_min: 0,
+        ta_max: 1,
+        wc_min: 0,
+        wc_max: 1,
+        k_min: 0,
+        k_max: 1,
+        k_ta: 0,
+        k_wc: 0,
+        // A fração de vida do desenho é sobre a maior vida.
+        lifetime: data.breaking.life[1] ?? 4.8,
+        air_drag: data.airDrag,
+        buoyancy: 0,
+        bubble_drag: 0,
+        spawn_radius: 0,
+        spawn_spread: 0,
+        spray_aging: 1,
+        step: 0,
+        source_record: 0,
+        ring,
+        first,
+        block_offset: NONE.value,
+        anchor: [0, 0, 0, 0],
+        record_slot: 0,
+        water_rate: data.breaking.rate,
+        water_spray: data.breaking.spray,
+        life_min: data.breaking.life[0] ?? 1.4,
+        life_max: data.breaking.life[1] ?? 4.8,
+        water_rise: data.breaking.rise,
+        water_power: data.breaking.fullPower,
+        water_band: WATER_BAND,
+    };
 }
 
 /**
@@ -150,6 +271,13 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         use.pool(SPHSchema.name, { after: ['SPHFlow', 'ParticleContactFlow'] }),
         use.pool(PBFSchema.name, { after: ['PBFFlow', 'ParticleContactFlow'] }),
         use.pool(MPMFluidSchema.name, { after: ['MPMFlow', 'ParticleContactFlow'] }),
+        // A água ampla como origem (spec 050, T078): as águas rasas e o registro da quebra do quadro.
+        use.descriptor(ShallowWater.schema, 'params'),
+        // O chão, depois do estágio dos grafos (o grafo da entidade o grava ali; gravado no de consulta, o do quadro anterior:
+        // o chão não muda de um quadro para o outro).
+        use.descriptor(ShallowWater.schema, 'ground', { after: ['GraphFlow'] }),
+        use.descriptor(ShallowWater.schema, 'state', { after: ['ShallowWaterFlow'] }),
+        use.descriptor(ShallowWater.schema, 'surf', { after: ['ShallowWaterFlow'] }),
     ];
     readonly slots: DiffuseSlots;
     /** Os registros de todas as formas das funções `particle_update` (spec 031, R8; spec 047, T030). */
@@ -222,13 +350,13 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 timerElapsed: {
                     run: (_e, c) => {
                         if (this.states.size === 0) c.timer(GRID_OVERFLOW_CHECK_FRAMES);
-                        for (const st of this.states.values()) st.search.readOverflow(c);
+                        for (const st of this.states.values()) st.search?.readOverflow(c);
                     },
                 },
                 readDelivered: {
                     run: (e, c) => {
                         for (const st of this.states.values())
-                            if (st.search.overflowDelivered(e, c)) return;
+                            if (st.search?.overflowDelivered(e, c) === true) return;
                     },
                 },
                 slotLost: changed,
@@ -291,6 +419,19 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 const x = bound.pipelines.get(`diffuse_${name}:${st.id}`);
                 return x?.role === 'compute' && x.ready ? x : undefined;
             };
+            if (st.search === undefined) {
+                recordWater(
+                    frame,
+                    st,
+                    capacity,
+                    p('water_count'),
+                    p('water_spawn'),
+                    p('water_head'),
+                    p('water_update'),
+                    p('collide'),
+                );
+                continue;
+            }
             const spawn = SPAWN_ENTRIES.map(p);
             const updateId = this.updatePipelines.active(st.id)?.id;
             const updatePass = updateId === undefined ? undefined : bound.pipelines.get(updateId);
@@ -335,7 +476,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
 
     /** Libera os kernels da entidade e tira o trabalho dela do `DiffuseWork` (a C2 libera os buffers). */
     private destroyState(st: DiffuseState): void {
-        st.search.dispose();
+        st.search?.dispose();
         st.scan.destroy();
         const work = this.work.work;
         work.drop(st.scan);
@@ -359,6 +500,17 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const id = entry.entityId;
             present.add(id);
             const diffuse = entry.get(DiffuseParticles);
+            const water = diffuse.water;
+            if (water !== undefined) {
+                this.syncWater(ctx, id, entry.get(PointCloudGeometry), water);
+                const moved = entry.resources.find((r): r is Transform => r instanceof Transform);
+                // As secundárias da água ampla ficam nas coordenadas do corpo de águas rasas (o mundo).
+                if (moved?.data.position.some((v, k) => v !== (k === 3 ? 1 : 0)) === true)
+                    moved.data.position = [0, 0, 0, 1];
+                continue;
+            }
+            const fluid = diffuse.fluid;
+            if (fluid === undefined) continue;
             // O desenho pela âncora do domínio (spec 044): os pontos saem locais a ela, e o `Transform` da entidade (o
             // que o `DiffuseParticles` cria) fica no canto dela — gravado só quando ela muda.
             const transform = entry.resources.find((r): r is Transform => r instanceof Transform);
@@ -377,7 +529,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 entry.get(PointCloudGeometry),
                 'vertices',
             );
-            const schema = diffuse.source.particleSchema;
+            const schema = fluid.particleSchema;
             // A busca e os buffers por partícula do tamanho do pool do fluido (dobrando a partir da base), até o que o
             // adaptador comporta: o estado é refeito quando muda.
             const capacity = SpatialHashGrid.neighborCapacityFor(
@@ -402,7 +554,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 continue;
             let st = this.states.get(id);
             if (st !== undefined && st.gridKey !== gridKey) {
-                this.releasePipelines(ctx, id);
+                this.releasePipelines(ctx, st);
                 this.destroyState(st);
                 this.states.delete(id);
                 st = undefined;
@@ -411,18 +563,21 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 st = this.createState(id, schema.stride / 4, grid, gridKey, capacity);
                 this.states.set(id, st);
             }
-            st.search.prepareParticles(pool, live, 1);
+            const search = st.search;
+            const normals = st.normals;
+            if (search === undefined || normals === undefined) continue;
+            search.prepareParticles(pool, live, 1);
             st.scan.prepare(st.offsets, 1);
             st.pool = pool;
-            const g = st.search.tableView;
+            const g = search.tableView;
             const shared: [WgslResource, BindingSource][] = [
                 [R.params, st.params.source()],
                 [R.fluid, pool],
                 [R.fluidLive, live],
                 [R.fluidLife, fluidLife],
-                [R.neighborList, st.search.neighborList],
-                [R.neighborCount, st.search.neighborCount],
-                [R.normals, st.normals],
+                [R.neighborList, search.neighborList],
+                [R.neighborCount, search.neighborCount],
+                [R.normals, normals],
                 [R.counts, st.counts],
                 [R.offsets, st.offsets],
                 [R.particles, particles],
@@ -477,7 +632,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         }
         for (const [id, st] of [...this.states]) {
             if (present.has(id)) continue;
-            this.releasePipelines(ctx, id);
+            this.releasePipelines(ctx, st);
             this.destroyState(st);
             this.states.delete(id);
         }
@@ -526,6 +681,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             id,
             params,
             search,
+            water: undefined,
             scan: new PrefixSum(this.work, {
                 discriminator: `diffuse_scan:${id}:${gridKey}`,
                 capacity,
@@ -549,13 +705,118 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         return fn === undefined ? 0 : (this.resources.poolSlotOf(fn.record.name, id) ?? 0);
     }
 
-    private releasePipelines(ctx: Ctx, id: EntityId): void {
-        for (const e of [...SPAWN_ENTRIES, 'collide']) ctx.release(`diffuse_${e}:${id}`);
+    private releasePipelines(ctx: Ctx, st: DiffuseState): void {
+        const entries = st.search === undefined ? WATER_ENTRIES : [...SPAWN_ENTRIES, 'collide'];
+        for (const e of entries) ctx.release(`diffuse_${e}:${st.id}`);
+    }
+
+    /**
+     * As secundárias da água ampla (spec 050, T078): o estado (as contagens por célula das águas rasas, a soma de
+     * prefixos), os bindings e os programas — a geração pela potência dissipada na quebra, o passo pela superfície das
+     * águas rasas, a colisão e os vértices.
+     */
+    private syncWater(
+        ctx: Ctx,
+        id: EntityId,
+        geometry: PointCloudGeometry,
+        water: ShallowWater,
+    ): void {
+        const particles = this.resources.poolBufferSpec(DiffuseParticleSchema.name);
+        const life = this.resources.poolBufferSpec(particleLifeSchema(DiffuseParticleSchema).name);
+        const rings = this.resources.poolBufferSpec(ParticleRingSchema.name);
+        const vertices = sourceOfDescriptor(this.resources, geometry, 'vertices');
+        if (
+            particles === undefined
+            || life === undefined
+            || rings === undefined
+            || vertices === undefined
+        )
+            return;
+        const gridKey = `water|${water.cells}`;
+        let st = this.states.get(id);
+        if (st !== undefined && st.gridKey !== gridKey) {
+            this.releasePipelines(ctx, st);
+            this.destroyState(st);
+            this.states.delete(id);
+            st = undefined;
+        }
+        if (st === undefined) {
+            st = this.createWaterState(id, water, gridKey);
+            this.states.set(id, st);
+        }
+        st.scan.prepare(st.offsets, 1);
+        const shared: [WgslResource, BindingSource][] = [
+            [R.params, st.params.source()],
+            [R.counts, st.counts],
+            [R.offsets, st.offsets],
+            [R.particles, particles],
+            [R.life, life],
+            [R.rings, rings],
+            [R.vertices, vertices],
+        ];
+        const prepare = (name: string, shader: WgslModule, entry: string): void => {
+            const pid = `diffuse_${name}:${id}`;
+            ctx.bind(
+                new Map<BindingKey, BindingSource>(
+                    shared.map(([resource, source]) => [{ pipeline: pid, resource }, source]),
+                ),
+            );
+            ctx.prepare({ id: pid, role: 'compute', shader, entryPoints: [entry] });
+        };
+        prepare('water_count', diffuseWaterSpawn, 'diffuse_water_count_main');
+        prepare('water_spawn', diffuseWaterSpawn, 'diffuse_water_spawn_main');
+        prepare('water_head', diffuseWaterSpawn, 'diffuse_water_head_main');
+        prepare('water_update', diffuseWaterUpdate, 'diffuse_water_update_main');
+        prepare('collide', diffuseCollide, 'diffuse_collide_main');
+    }
+
+    private createWaterState(id: EntityId, water: ShallowWater, gridKey: string): DiffuseState {
+        const own = (name: string): string => `diffuse_${name}:${id}:${gridKey}`;
+        const part: WorkPart = {
+            descriptors: () => [
+                wordBuffer(own('counts'), water.cells * 4),
+                wordBuffer(own('offsets'), water.cells * 4),
+            ],
+        };
+        this.work.work.use(part);
+        const storage = (name: string): StorageBufferSpec =>
+            this.resources.bufferOf(this.work.work, own(name)) as StorageBufferSpec;
+        const params = new PerStepUniforms(this.work, {
+            id: `diffuse_params:${id}:${gridKey}`,
+            schema: DiffuseParamsSchema,
+        });
+        params.reserve(1 + 4);
+        return {
+            id,
+            params,
+            search: undefined,
+            water,
+            scan: new PrefixSum(this.work, {
+                discriminator: `diffuse_scan:${id}:${gridKey}`,
+                capacity: water.cells,
+            }),
+            part,
+            normals: undefined,
+            counts: storage('counts'),
+            offsets: storage('offsets'),
+            gridKey,
+            pool: undefined,
+            steps: 0,
+            fluidCount: 0,
+            ready: false,
+            written: false,
+        };
     }
 
     /** Os pipelines do despacho de cada entidade estão prontos? (no evento da compilação e quando eles são preparados) */
     private checkReady(ctx: Ctx): void {
         for (const st of this.states.values()) {
+            if (st.search === undefined) {
+                st.ready = WATER_ENTRIES.every(
+                    (name) => ctx.bound.pipelines.get(`diffuse_${name}:${st.id}`)?.ready === true,
+                );
+                continue;
+            }
             const update = this.updatePipelines.active(st.id)?.id;
             st.ready =
                 [...SPAWN_ENTRIES, 'collide'].every(
@@ -578,15 +839,20 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             st.steps = clock.steps;
             const entry = diffuse.entry(st.id);
             if (entry === undefined) continue;
+            const fluid = entry.get(DiffuseParticles).fluid;
+            if (st.search === undefined || fluid === undefined) {
+                // A água ampla: uma contagem por célula das águas rasas (com o chão delas já gravado).
+                const cells = st.water !== undefined && st.water.seeded > 0 ? st.water.cells : 0;
+                if (cells !== st.fluidCount) this.paramsDirty = true;
+                st.fluidCount = cells;
+                continue;
+            }
             const count = Math.min(
-                this.resources.poolCount(entry.get(DiffuseParticles).source.particleSchema.name),
+                this.resources.poolCount(fluid.particleSchema.name),
                 st.search.particleCapacity,
             );
             // O pool cresceu além da busca: o estado é refeito do tamanho novo.
-            if (
-                this.resources.poolCount(entry.get(DiffuseParticles).source.particleSchema.name)
-                > st.search.particleCapacity
-            )
+            if (this.resources.poolCount(fluid.particleSchema.name) > st.search.particleCapacity)
                 this.dirty = true;
             if (count !== st.fluidCount) this.paramsDirty = true;
             st.fluidCount = count;
@@ -615,12 +881,27 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const entry = diffuse.entry(st.id);
             if (entry === undefined || st.fluidCount === 0) continue;
             const d = entry.get(DiffuseParticles);
-            const schema = d.source.particleSchema;
             // O sistema das secundárias e o corpo de origem nos pools (spec 047, T009); antes de chegarem, de novo no
             // quadro seguinte.
             const range = this.resources.poolRangeOf(DiffuseParticleSchema.name, st.id);
             const ring = this.resources.poolSlotOf(ParticleRingSchema.name, st.id);
-            const sourceId = this.world.entityIdOfResource(d.source);
+            const fluid = d.fluid;
+            if (st.search === undefined || fluid === undefined) {
+                st.written = false;
+                if (st.water === undefined || range === undefined || ring === undefined) {
+                    this.paramsDirty = true;
+                    continue;
+                }
+                if (st.params.reserve(1 + steps)) this.dirty = true;
+                const base = waterParams(st.water, d, st.fluidCount, g, ring, range.first);
+                st.params.write(0, base);
+                for (let k = 0; k < steps; k++) st.params.write(1 + k, { ...base, step: k });
+                st.params.flush(1 + steps);
+                st.written = true;
+                continue;
+            }
+            const schema = fluid.particleSchema;
+            const sourceId = this.world.entityIdOfResource(fluid);
             const sourceRecord =
                 sourceId === undefined
                     ? undefined
@@ -680,6 +961,13 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                     : NONE.value,
                 anchor: [...physics.anchor, 0],
                 record_slot: this.recordOf(ctx, st.id),
+                water_rate: 0,
+                water_spray: 0,
+                life_min: 0,
+                life_max: 0,
+                water_rise: 0,
+                water_power: 0,
+                water_band: 0,
             };
             st.params.write(0, base);
             for (let k = 0; k < steps; k++) st.params.write(1 + k, { ...base, step: k });

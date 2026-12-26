@@ -27,6 +27,7 @@ import particleCullSource from './particle_cull.wgsl?raw';
 import particleDepthKeysSource from './particle_depth_keys.wgsl?raw';
 import particleTrailUpdateSource from './particle_trail_update.wgsl?raw';
 import particleWeightedCompositeSource from './particle_weighted_composite.wgsl?raw';
+import diffuseCompositeSource from './diffuse_composite.wgsl?raw';
 import drawCullBoundsSource from './draw_cull_bounds.wgsl?raw';
 import drawCullHzbSingleSource from './draw_cull_hzb_single.wgsl?raw';
 import drawCullHzbMsSource from './draw_cull_hzb_ms.wgsl?raw';
@@ -74,6 +75,9 @@ import {
 } from '../../elements/scene/resources';
 import { RenderableSchema, RenderInstanceSchema } from '../../elements/scene/Renderable';
 import { particlePoolResource } from '../../elements/material/renderResources';
+import { diffuseAccumConstants } from '../../elements/material/shaders';
+import { closure } from '../../elements/material/pbr/shaders';
+import { sceneLightingReady } from '../../elements/scene/points/lighting';
 import { Transform } from '../../elements/scene/Transform';
 import {
     DrawCullParamsSchema,
@@ -761,6 +765,43 @@ export const particleWeightedComposite = wgslModule({
     name: 'particle_weighted_composite',
     source: particleWeightedCompositeSource,
     requires: [fullscreen, particleWeightedResources.accum, particleWeightedResources.reveal],
+});
+
+/** Os alvos do acúmulo das partículas secundárias (spec 050), privados do estágio que as desenha. */
+export const diffuseAccumResources = {
+    /** O acúmulo: a cor vezes a espessura óptica (rgb) e a espessura óptica somada (a). */
+    accum: wgslResource({
+        name: 'dc_accum',
+        binding: { texture: { sample: 'f32' } },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** O momento da distância (r: a distância vezes a espessura óptica, somada) e a frente (a: o maior inverso da distância). */
+    moment: wgslResource({
+        name: 'dc_moment',
+        binding: { texture: { sample: 'f32' } },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+} as const;
+
+/** A composição das partículas secundárias sobre a cor da cena, iluminada uma vez por pixel (`diffuse_composite.wgsl`). */
+export const diffuseComposite = wgslModule({
+    name: 'diffuse_composite',
+    source: diffuseCompositeSource,
+    requires: [
+        fullscreen,
+        viewSpace,
+        diffuseAccumConstants,
+        closure,
+        sceneLightingReady,
+        sceneFogReady,
+        activeCameraResource,
+        camerasResource,
+        diffuseAccumResources.accum,
+        diffuseAccumResources.moment,
+    ],
+    structs: [Camera.matricesSchema],
 });
 
 /**
