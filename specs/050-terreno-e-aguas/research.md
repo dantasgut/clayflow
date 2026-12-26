@@ -285,3 +285,79 @@ Fontes principais: seblagarde.wordpress.com (Water drop 3a e 3b); en.wikipedia.o
 (formas esculpidas em leito de rocha); frontiersin.org/articles/10.3389/fmicb.2024.1430059 (Tintenstriche);
 anbg.gov.au/bryophyte (micro-habitats de musgo); nps.gov/articles/desertvarnish.htm; docs.unity3d.com (Production Ready
 Rock); 80.lv (Gears Tactics; rock shaders); os slides de terreno do Frostbite e do Serious Sam 4.
+
+## Mecânica de ondas na praia (pesquisa de 2026-12-26)
+
+Pedida pelo dono do projeto depois de reprovar a primeira arrebentação ("isso não é onda, é degrau"; "a espuma deveria
+ser partícula"). Pesquisa na Web; "(resumo)" marca o que só foi lido pelo resumo da busca. As imagens de referência
+ficaram na pasta temporária da sessão.
+
+### O diagnóstico
+
+O degrau é o resultado correto das águas rasas (Saint-Venant) usadas no lugar errado. Sem dispersão a onda empina e vira
+choque muito antes do ponto de quebra; o choque conserva massa e momento e dissipa energia — é o modelo certo de uma
+onda JÁ quebrada (o bore) e do espraiamento, não da onda que chega, empina e quebra (arxiv.org/pdf/1902.03021). Um campo
+de altura reproduz o empinamento mas não a dobra do lábio (Thürey et al. 2007).
+
+### Física
+
+- **Dispersão**: ω² = g k tanh(kh); água rasa quando h < L/20, com c = √(gh). O período não muda no caminho.
+- **Empolamento**: o fluxo de energia se conserva; no limite raso H ∝ h^(−1/4) (lei de Green).
+- **Forma antes da quebra**: crista aguda e alta, cavado longo e plano (Stokes → cnoidal, número de Ursell H λ²/h³ acima
+  de 10–25); na zona de surfe a onda inclina para a frente (dente de serra).
+- **Critérios de quebra**: declividade H/L ≤ 0,142 tanh(kh) (Miche); H/h de 0,6–0,8 na derramante e 0,8–1,2 na
+  mergulhante (0,78 para a onda solitária); cinemático — a água na crista passa a celeridade.
+- **Tipo de quebra** (Iribarren, ξ = tan β / √(H0/L0)): derramante ξ < 0,5 (praia plana; o rolo de espuma desce a face;
+  quebra ao longo de 6–7 comprimentos de onda); mergulhante 0,5–3,3 (o lábio se projeta e cai à frente); colapsante e
+  ascendente acima de 3,3.
+- **Anatomia da mergulhante** (em períodos da onda): 0,37 T empina e começa a dobrar; 0,56 T o jato; 0,67–0,8 T o impacto
+  e o engolimento da cavidade; 1,04 T o respingo secundário. O jato cai a ~√(g H); a nuvem de bolhas desce até ~H. A
+  quebra percorre 4 a 8 alturas de onda.
+- **O bore real não é um degrau**: tem um rolo de ar e água (área ~0,9 H², comprimento 2,9 (H2 − H1)), frente inclinada
+  de ~30° caindo a 10°; H ≈ 0,42 h na zona saturada; para de quebrar quando o Froude do bore cai abaixo de 1,3.
+- **Espraiamento**: o bore colapsa na praia e a subida é uma ruptura de barragem sobre leito seco (aqui as águas rasas
+  são o modelo certo); 2–5 m/s; atrito 0,02–0,1; a descida é mais longa, fina e supercrítica e empina a onda seguinte;
+  alcance de Hunt R = tan β √(H0 L0); sobrelevação máxima (5/16) γ Hb.
+
+### Espuma, bolhas e borrifo
+
+- O ar entra pelo tubo aprisionado, pelo impacto do jato e pelo rolo, em proporção à energia dissipada
+  (ε = b ρ c⁵ / g por metro de crista, b = 0,4 (S − 0,08)^(5/2)). Bolhas: escala de Hinze 1–2 mm, N ∝ R^(−10/3) acima
+  dela; as grandes sobem a 0,2–0,3 m/s.
+- A espuma de um evento dura 0,2 a 10 s (efetivo 1,4–4,8 s; mancha maior dura mais); com matéria orgânica, horas. Dois
+  estágios: a crista ativa e densa, e a mesma mancha amadurecendo, mais larga e rala.
+- Borrifo: gotas do lábio e do respingo (≥ 0,1 mm; velocidades de ~c até 4 c nos eventos fortes), e gotas do estouro das
+  bolhas.
+
+### Simulação
+
+- **Termo dispersivo validado e em tempo real na GPU**: Boussinesq estendido de Madsen & Sørensen (B = 1/15) sobre um
+  esquema de volumes finitos de águas rasas; custa um sistema tridiagonal por linha e por coluna a cada passo (Celeris,
+  arxiv.org/pdf/1611.05984; existe versão em WebGPU com os shaders abertos).
+- **Quebra híbrida**: onde a quebra é detectada (|∂η/∂x| ≥ tan 30° ou η_t > 0,6 √(gh)), desligar a dispersão — a frente
+  vira choque; religar quando o Froude do bore cai abaixo de 1,3.
+- **Altura → partículas** (Chentanez & Müller 2010; Chentanez, Müller & Kim 2014; Thürey 2007): a frente é detectada
+  por |∇η| e pela velocidade contra o gradiente; as partículas nascem na crista com a velocidade da frente (a crista mais
+  rápida que a celeridade — é o que faz o lábio), tiram massa e momento da célula e devolvem ao cair; faixa de mistura de
+  5 células entre a região 3D e a altura.
+- **Resolução**: para o lábio aparecer, cerca de 15–20 partículas por altura de onda (inferência; sem estudo de
+  convergência achado).
+- **Espuma por partículas** (Ihmsen et al. 2012, o modelo que o motor já tem): nascimento pelos potenciais de ar
+  aprisionado, crista e energia; borrifo, espuma e bolha pela contagem de vizinhos. A partir de um campo de ALTURA: taxa
+  proporcional à energia dissipada nas células marcadas como quebra; no mar aberto, pelo Jacobiano do deslocamento
+  (Tessendorf). Nascer como bolha abaixo da superfície (até ~H), subir e virar espuma — a espuma aparece atrás da onda,
+  com atraso, como no mar.
+- **O que os jogos fazem**: Horizon Forbidden West grava a seção de uma onda simulada fora e a aplica ao longo de curvas
+  (arte animada); Sea of Thieves borra um buffer e usa textura de artista. As duas saídas são proibidas pelas regras do
+  projeto. A saída compatível é a de Chentanez e Ihmsen: partículas como amostra, com número, posição e velocidade tirados
+  de grandezas simuladas, massa conservada na troca, e 3D só na caixa perto da câmera.
+
+### As causas de uma arrebentação parecer falsa, em ordem (julgamento da pesquisa)
+
+1. Sem dispersão (toda onda vira choque cedo). 2. Campo de altura não dobra (sem lábio). 3. Frente vertical sem rolo.
+4. Forma errada antes da quebra (senoidal e simétrica). 5. Quebra no lugar errado ou toda de uma vez. 6. Espuma pintada
+por célula (sem atraso, sem advecção). 7. Sem respingo, borrifo e ar. 8. Praia sem o resto (lâmina fina, a descida que
+empina a onda seguinte, sobrelevação).
+
+Não lidos diretamente: Peregrine 1983, Kiger & Duncan 2012, Thornton & Guza 1982, Stockdon 2006 (servidor recusou); os
+livros-texto; o artigo e o código do Celeris em WebGPU.
