@@ -204,7 +204,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> ForwardOut {
     let n = surface.n;
     let c = surface.c;
     let v = forward_view_dir(cameras[active_camera.slot], in.world_position);
-    let direct = scene_direct_lighting(c, in.world_position, n, v);
+    // A soma das contribuições diretas tem o piso em zero: uma delas pode ter sinal (a correção de outra), e a luz que
+    // chega a um ponto não é negativa.
+    let direct = max(scene_direct_lighting(c, in.world_position, n, v), vec3f(0.0));
     let lit = direct + scene_indirect_lighting(c, in.world_position, n, v);
     let color = lit + closure_emitted(c, n, v);
     // A névoa entre a câmera e o ponto (ponto de cena `scene_fog`; sem névoa, nada muda).

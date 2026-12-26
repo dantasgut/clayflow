@@ -83,7 +83,7 @@ fn ray_light_response(c: Closure, i: u32, p: vec3f, n: vec3f, v: vec3f, shadow: 
 fn ray_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32, reach: vec2f) -> vec3f {
     let count = min(min(used, arrayLength(&lights)), LIGHT_LIMIT);
     if (share <= 0.0 && count > 1u) {
-        return ray_direct_chosen(c, p, n, v, count, seed, share, reach).xyz + scene_caustic_lighting(c, p, n, v);
+        return ray_direct_with_caustics(ray_direct_chosen(c, p, n, v, count, seed, share, reach), c, p, n, v).xyz;
     }
     return ray_direct_marked(c, p, n, v, used, seed, share, reach).xyz;
 }
@@ -95,7 +95,19 @@ fn ray_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, sh
 fn ray_direct_marked(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32,
     reach: vec2f) -> vec4f {
     // A luz das fontes mais a que chegou por caminhos especulares (as cáusticas, spec 034 T067c).
-    return ray_direct_lights(c, p, n, v, used, seed, share, reach) + vec4f(scene_caustic_lighting(c, p, n, v), 0.0);
+    return ray_direct_with_caustics(ray_direct_lights(c, p, n, v, used, seed, share, reach), c, p, n, v);
+}
+
+/**
+ * A luz das fontes `direct` (rgb; o w fica) mais a das cáusticas no ponto. A das cáusticas tem sinal: sob a água ela
+ * retira a direta em linha reta e repõe a dos fótons, e as duas parcelas chegam ao ponto por depósitos separados — numa
+ * superfície menor que a célula em que caíram (um seixo, a esfera de uma partícula de espuma) o ponto lê a retirada sem
+ * a reposição, e a soma saía negativa (a radiância negativa virava pixel sem valor no traçado da refração: as gotas
+ * pretas e os blocos brancos da água com pedras copiadas dentro, spec 050). A luz que chega a um ponto não é negativa:
+ * a soma tem o piso em zero.
+ */
+fn ray_direct_with_caustics(direct: vec4f, c: Closure, p: vec3f, n: vec3f, v: vec3f) -> vec4f {
+    return vec4f(max(direct.xyz + scene_caustic_lighting(c, p, n, v), vec3f(0.0)), direct.w);
 }
 
 /** A luz direta das fontes do pool (rgb) e, no w, a luminância da luz tapada por instâncias que se moveram. */

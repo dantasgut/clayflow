@@ -64,6 +64,8 @@ export const CausticsPhotonSchema = new StructSchema('CausticsPhoton', {
     specular: FieldType.u32,
     travel: FieldType.f32,
     landed: FieldType.u32,
+    /** A assinatura do caminho até o pouso, sem a superfície em que pousou (`caustics_alone`). */
+    path: FieldType.u32,
     land: FieldType.vec3f,
     land_t: FieldType.f32,
     land_n: FieldType.vec3f,
