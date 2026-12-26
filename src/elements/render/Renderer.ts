@@ -291,6 +291,11 @@ export interface CausticsSettings {
     cellSize: number;
     /** Quadros entre duas emissões de fótons (≥ 1; parado, a mesma imagem; em movimento, o atraso do intervalo). */
     interval: number;
+    /**
+     * A meia largura (m) da janela em volta da vista em que os fótons são lançados (0 = metade do alcance do hash): numa
+     * cena de água ampla, as cáusticas só no fundo perto de quem olha — fora dela a luz atravessa a água em linha reta.
+     */
+    reach: number;
 }
 
 /** O espalhamento sob a superfície (os materiais com `bsdf.subsurface`: pele, cera, mármore; spec 011, T113). */
@@ -554,6 +559,12 @@ export class Renderer extends Entity {
             },
             set interval(n: number) {
                 caustics.interval = n;
+            },
+            get reach() {
+                return caustics.reach;
+            },
+            set reach(m: number) {
+                caustics.reach = m;
             },
         };
         this.subsurface = {

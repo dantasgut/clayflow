@@ -457,7 +457,7 @@ export class CausticsFlow extends Flow<CausticsSlots, EmissionState> {
         // escrita envia o recurso, e o envio marca o estágio (e o das sondas) de novo.
         const record: Record<string, number[]> = {
             counts: [this.resources.poolCount(Light.schema.name), CAUSTICS_SLOTS, this.photons, 0],
-            extra: [caustics.cellSize, 0, 0, 0],
+            extra: [caustics.cellSize, caustics.reach, 0, 0],
         };
         const text = JSON.stringify(record);
         if (text !== this.written) {

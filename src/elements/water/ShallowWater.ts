@@ -27,6 +27,22 @@ export interface ShallowWaterOptions {
     readonly manning?: number;
     /** A profundidade (m) abaixo da qual a célula é seca. Padrão 10⁻⁴. */
     readonly dry?: number;
+    /**
+     * A borda aberta ao mar (spec 050, T063): nas células de nível imposto o nível leva as ondas do `Ocean` da cena
+     * naquele ponto — a onda entra pela borda com a velocidade que tem em água rasa, e a que volta da praia sai por
+     * ela. As águas rasas a fazem empinar, quebrar e correr pela praia. Precisa de um `Ocean` na cena. Padrão `false`.
+     */
+    readonly openSea?: boolean;
+    /**
+     * A menor onda do mar que entra pela borda aberta (m, a largura da amostra das ondas): as mais curtas ficam de
+     * fora (a grade não as representa e as águas rasas as levariam depressa demais). Padrão 4 células.
+     */
+    readonly seaFootprint?: number;
+    /**
+     * Uma ondulação regular que chega pela borda de nível imposto: a altura da crista ao cavado (m) e o período (s).
+     * Soma-se às ondas do mar quando há `openSea`. Padrão nenhuma.
+     */
+    readonly swell?: { readonly height: number; readonly period: number };
 }
 
 /** Dado de um `ShallowWater` (layout de `ShallowWater.schema`). */
@@ -40,8 +56,11 @@ export interface ShallowWaterData {
     manning: number;
     dry: number;
     steps: number;
-    _pad0: number;
-    _pad1: number;
+    /** 1: as células de nível imposto levam as ondas do mar da cena. */
+    sea: number;
+    seaFootprint: number;
+    /** A ondulação regular da borda: (a amplitude em m, o período em s; 0 = nenhuma). */
+    swell: [number, number];
 }
 
 const WordSchema = new StructSchema('ShallowWaterWord', { value: FieldType.vec4f });
@@ -69,8 +88,9 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
             manning: FieldType.f32,
             dry: FieldType.f32,
             steps: FieldType.u32,
-            _pad0: FieldType.u32,
-            _pad1: FieldType.u32,
+            sea: FieldType.u32,
+            seaFootprint: FieldType.f32,
+            swell: FieldType.vec2f,
         },
         { addressSpace: 'uniform' },
     );
@@ -107,8 +127,15 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
             manning: Math.max(0, options.manning ?? 0.03),
             dry: positive('dry', options.dry ?? 1e-4),
             steps: Math.max(1, Math.trunc(options.stepsPerFrame ?? 2)),
-            _pad0: 0,
-            _pad1: 0,
+            sea: options.openSea === true ? 1 : 0,
+            seaFootprint: positive('seaFootprint', options.seaFootprint ?? 4 * cell),
+            swell:
+                options.swell === undefined
+                    ? [0, 0]
+                    : [
+                          0.5 * Math.max(0, options.swell.height),
+                          positive('swell.period', options.swell.period),
+                      ],
         };
     }
 
@@ -145,6 +172,11 @@ export class ShallowWater extends Entity<ShallowWaterData> implements Resource {
     /** Passos por quadro. */
     get stepsPerFrame(): number {
         return this.rawData.steps;
+    }
+
+    /** A borda de nível imposto leva as ondas do mar da cena (`openSea`). */
+    get openSea(): boolean {
+        return this.rawData.sea !== 0;
     }
 
     /**

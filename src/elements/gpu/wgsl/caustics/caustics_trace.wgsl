@@ -218,10 +218,12 @@ fn caustics_hash_reach() -> vec3f {
  * quilômetros (a água doce de um relevo, o mar) levava a grade dos fótons para a caixa inteira dela (uma célula de
  * fóton por dezenas de metros, e a âncora do hash no centro dela, a centenas de metros da água à vista: nenhum
  * depósito tinha balde e o fundo debaixo de toda malha de água da cena ficava sem a luz das fontes). Com a metade do
- * alcance, a âncora fica onde está enquanto a vista anda a outra metade.
+ * alcance, a âncora fica onde está enquanto a vista anda a outra metade. Com `caustics.extra.y` (`Caustics.reach`, spec
+ * 050, T054), a janela é a pedida, se menor: os fótons só no fundo perto de quem olha.
  */
 fn caustics_window() -> f32 {
-    return 0.5 * caustics_hash_reach().x;
+    let full = 0.5 * caustics_hash_reach().x;
+    return select(full, min(full, caustics.extra.y), caustics.extra.y > 0.0);
 }
 
 /** Nós visitados no máximo por `caustics_instance_box` (além disso, os que faltam entram inteiros). */

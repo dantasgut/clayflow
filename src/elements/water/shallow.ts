@@ -226,21 +226,41 @@ export function shallowWater(options: ShallowWaterOptions, rules: ShallowWaterRu
 const readerCode = wgslModule({
     name: 'node_shallow_water',
     source: /* wgsl */ `
-// O nível médio da água das células molhadas em volta da célula \`c\` (as oito vizinhas), e quantas são.
-fn node_shallow_water_around(c: vec2i) -> vec2f {
+// A profundidade (m) abaixo da qual a folha da superfície afunda no chão. A lâmina mais fina que isto (a ponta do
+// espraiamento, o filme na margem) fica abaixo do desencontro entre o chão das células e a malha do terreno — a folha
+// e o chão se cortavam em dentes; ela aparece como chão molhado (\`scene_wetness\`), não como folha.
+const NODE_SHALLOW_SHEET: f32 = 0.025;
+
+// O quanto a folha desce onde a água tem a profundidade \`h\`: \`NODE_SHALLOW_SHEET\` na lâmina mais fina que
+// ele, nada a partir de quatro vezes isso. A folha encontra o chão ao longo da linha em que a água tem essa
+// profundidade — uma curva contínua (a profundidade é contínua), e não a borda das células molhadas, em degraus.
+fn node_shallow_water_sink(h: f32) -> f32 {
+    return NODE_SHALLOW_SHEET * (1.0 - smoothstep(NODE_SHALLOW_SHEET, 4.0 * NODE_SHALLOW_SHEET, h));
+}
+
+// A célula \`k\` tem água.
+fn node_shallow_water_sheet(k: u32) -> bool {
+    return shallow_water_state[k].x > shallow_water.dry;
+}
+
+// O nível médio da água das células molhadas em volta da célula \`c\` (as oito vizinhas), quantas são, e a
+// profundidade média delas.
+fn node_shallow_water_around(c: vec2i) -> vec3f {
     var sum = 0.0;
     var wet = 0.0;
+    var depth = 0.0;
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
             let n = c + vec2i(i, j);
             if (n.x < 0 || n.y < 0 || n.x >= i32(shallow_water.width) || n.y >= i32(shallow_water.height)) { continue; }
             let k = shallow_water_index(n);
-            if (shallow_water_state[k].x <= shallow_water.dry) { continue; }
+            if (!node_shallow_water_sheet(k)) { continue; }
             sum += shallow_water_ground[k].x + shallow_water_state[k].x;
+            depth += shallow_water_state[k].x;
             wet += 1.0;
         }
     }
-    return vec2f(sum / max(wet, 1.0), wet);
+    return vec3f(sum / max(wet, 1.0), wet, depth / max(wet, 1.0));
 }
 
 // A altura da superfície das águas rasas no ponto. Na célula seca ao lado da água a folha segue plana, no nível das
@@ -249,18 +269,23 @@ fn node_shallow_water_around(c: vec2i) -> vec2f {
 fn node_shallow_water_surface(position: vec3f) -> f32 {
     let c = vec2i(round((position.xz - shallow_water.origin) / shallow_water.cell));
     if (c.x >= 0 && c.y >= 0 && c.x < i32(shallow_water.width) && c.y < i32(shallow_water.height)
-        && shallow_water_state[shallow_water_index(c)].x <= shallow_water.dry) {
+        && !node_shallow_water_sheet(shallow_water_index(c))) {
         let near = node_shallow_water_around(c);
-        if (near.y > 0.0) { return near.x; }
+        // Onde a água das vizinhas está acima do chão desta célula (a frente da lâmina que sobe a praia), a folha
+        // fica debaixo do chão dela (como a da lâmina fina): não acaba no ar, na borda da malha.
+        if (near.y > 0.0) {
+            return min(near.x, shallow_water_ground[shallow_water_index(c)].x - NODE_SHALLOW_SHEET);
+        }
     }
-    return shallow_water_at(position.xz).x;
+    let water = shallow_water_at(position.xz);
+    return water.x - node_shallow_water_sink(water.y);
 }
 
 // 1 onde a célula do ponto está seca e não tem vizinha molhada (o vértice sai da malha), 0 no resto.
 fn node_shallow_water_ashore(position: vec3f) -> f32 {
     let c = vec2i(round((position.xz - shallow_water.origin) / shallow_water.cell));
     if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) { return 1.0; }
-    if (shallow_water_state[shallow_water_index(c)].x > shallow_water.dry) { return 0.0; }
+    if (node_shallow_water_sheet(shallow_water_index(c))) { return 0.0; }
     return select(1.0, 0.0, node_shallow_water_around(c).y > 0.0);
 }
 
@@ -297,6 +322,26 @@ fn node_shallow_water_drop(position: vec3f) -> f32 {
     return select(0.0, 1.0, low < top - steep);
 }
 
+// A distância (m) do ponto à borda do domínio: positiva dentro (até o lado mais próximo), negativa fora.
+fn node_shallow_water_inside(position: vec3f) -> f32 {
+    let size = vec2f(f32(shallow_water.width - 1u), f32(shallow_water.height - 1u)) * shallow_water.cell;
+    let q = position.xz - shallow_water.origin;
+    let near = min(q, size - q);
+    if (near.x >= 0.0 && near.y >= 0.0) { return min(near.x, near.y); }
+    return -length(max(-near, vec2f(0.0)));
+}
+
+// O deslocamento (x, 0, z) que leva o ponto de dentro do domínio, a até \`reach\` metros da borda, ao ponto mais
+// próximo dela; zero fora do domínio e mais para dentro.
+fn node_shallow_water_to_edge(position: vec3f, reach: f32) -> vec3f {
+    let size = vec2f(f32(shallow_water.width - 1u), f32(shallow_water.height - 1u)) * shallow_water.cell;
+    let q = position.xz - shallow_water.origin;
+    let near = min(q, size - q);
+    if (near.x < 0.0 || near.y < 0.0 || min(near.x, near.y) > reach) { return vec3f(0.0); }
+    if (near.x <= near.y) { return vec3f(select(size.x, 0.0, q.x < size.x - q.x) - q.x, 0.0, 0.0); }
+    return vec3f(0.0, 0.0, select(size.y, 0.0, q.y < size.y - q.y) - q.y);
+}
+
 // A cobertura de espuma (0 a 1) no ponto, interpolada das quatro células em volta (spec 050, T077).
 fn node_shallow_water_foam(position: vec3f) -> f32 {
     let g = (position.xz - shallow_water.origin) / shallow_water.cell;
@@ -312,8 +357,14 @@ fn node_shallow_water_foam(position: vec3f) -> f32 {
     requires: [shallowWaterSample, shallowWaterHeldResource, shallowWaterFoamResource],
 });
 
-/** Os atributos por vértice da malha da superfície das águas rasas que chegam ao material: a espuma. */
-export const SHALLOW_WATER_CHANNELS = attributeChannels([{ name: 'foam', type: 'f32' }]);
+/**
+ * Os atributos por vértice da malha da superfície das águas rasas que chegam ao material: a espuma (a cobertura, 0 a
+ * 1) e a água no ponto — `flow` = (a velocidade em x, a profundidade, a velocidade em z).
+ */
+export const SHALLOW_WATER_CHANNELS = attributeChannels([
+    { name: 'foam', type: 'f32' },
+    { name: 'flow', type: 'vec3f' },
+]);
 
 /** Os nós de regra que leem um corpo de águas rasas. */
 export interface ShallowWaterNodes {
@@ -329,6 +380,13 @@ export interface ShallowWaterNodes {
     readonly ashore: NodeDefinition;
     /** `drop(position)`: 1 onde o ponto fica na face de uma queda (a malha da superfície não tem face ali), 0 no resto. */
     readonly drop: NodeDefinition;
+    /** `inside(position)`: a distância (m) do ponto à borda do domínio — positiva dentro, negativa fora. */
+    readonly inside: NodeDefinition;
+    /**
+     * `toEdge(position, reach)`: o deslocamento (x, 0, z) que leva o ponto de dentro do domínio, a até `reach` metros
+     * da borda, ao ponto mais próximo dela (a malha de outra água que acaba na borda deste corpo); zero no resto.
+     */
+    readonly toEdge: NodeDefinition;
 }
 
 const readers = new WeakMap<ShallowWater, ShallowWaterNodes>();
@@ -391,6 +449,22 @@ export function shallowWaterNodes(water: ShallowWater): ShallowWaterNodes {
                 fn: 'node_shallow_water_drop',
                 subject: water,
             }),
+            inside: defineNode({
+                name: `water.shallow.inside.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_shallow_water_inside',
+                subject: water,
+            }),
+            toEdge: defineNode({
+                name: `water.shallow.toEdge.${id}`,
+                inputs: { position: 'vec3f', reach: 'f32' },
+                outputs: { value: 'vec3f' },
+                code: readerCode,
+                fn: 'node_shallow_water_to_edge',
+                subject: water,
+            }),
         });
         readers.set(water, known);
     }
@@ -431,6 +505,11 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             // A espuma por vértice, para o material (`freshWater({ foam: true })`).
             froth: shallowWaterNodes(water).foam,
             foam: storeAttribute('foam', 'f32'),
+            // A velocidade e a profundidade por vértice (a espuma do material anda com a água).
+            parts: nodes.math.split3,
+            plan: nodes.math.combine2,
+            stream: shallowWaterNodes(water).stream,
+            flow: storeAttribute('flow', 'vec3f'),
             out: meshOutputWith(SHALLOW_WATER_CHANNELS),
         },
         links: [
@@ -452,7 +531,13 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             ['world.value', 'froth.position'],
             ['froth.value', 'foam.value'],
             ['normals.mesh', 'foam.mesh'],
-            ['foam.mesh', 'out.mesh'],
+            ['world.value', 'parts.v'],
+            ['parts.x', 'plan.x'],
+            ['parts.z', 'plan.y'],
+            ['plan.value', 'stream.at'],
+            ['stream.value', 'flow.value'],
+            ['foam.mesh', 'flow.mesh'],
+            ['flow.mesh', 'out.mesh'],
         ],
     });
     return new SetGraph({ graph }).add(

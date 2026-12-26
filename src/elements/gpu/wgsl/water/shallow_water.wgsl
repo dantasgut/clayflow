@@ -16,8 +16,10 @@
 // que as partículas ali somam) e o passo da profundidade acumula, em vez de aplicar, o volume que os fluxos das faces
 // fariam entrar; a face entre duas células seguradas não tem velocidade (ali a água é das partículas). A célula que
 // saiu da região chega com a marca em w e a água que as partículas deixaram: o primeiro passo a solta.
+// A borda aberta ao mar (spec 050, T063): com `shallow.sea` ou com a ondulação regular (`shallow.swell`), a célula de
+// nível imposto leva a onda que chega do largo (`shallow_open_depth`).
 // Requer: WORKGROUP_SIZE, shallow (os parâmetros), shallow_in, shallow_out, shallow_ground, shallow_wake, shallow_held,
-// shallow_foam.
+// shallow_foam, time, constants, shallow_sea_wave (o ponto: as ondas do mar da cena).
 
 fn shallow_size() -> vec2i {
     return vec2i(i32(shallow.width), i32(shallow.height));
@@ -148,6 +150,58 @@ fn shallow_fz(c: vec2i) -> f32 {
     return q * select(shallow_keep(c), shallow_keep(c - vec2i(0, 1)), q > 0.0);
 }
 
+// A onda que chega do largo à célula `c` (m acima do nível imposto): a ondulação regular e, com `shallow.sea`, as
+// ondas do mar da cena naquele ponto (as mais curtas que `shallow.seaFootprint` ficam de fora).
+fn shallow_incoming(c: vec2i) -> f32 {
+    var eta = 0.0;
+    if (shallow.swell.x > 0.0) { eta = shallow.swell.x * sin(2.0 * PI * time.simulated / shallow.swell.y); }
+    if (shallow.sea != 0u) {
+        eta += shallow_sea_wave(shallow.origin + vec2f(c) * shallow.cell, shallow.seaFootprint);
+    }
+    return eta;
+}
+
+// A amplitude da onda que um fundo comporta, em frações da profundidade (a altura é o dobro: 0,78, McCowan).
+const SHALLOW_BREAKER: f32 = 0.39;
+
+// A célula `c` está no domínio e não tem nível imposto.
+fn shallow_free(c: vec2i) -> bool {
+    let n = shallow_size();
+    if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) { return false; }
+    return shallow_ground[shallow_index(c)].z <= -1.0e30;
+}
+
+// A profundidade da célula de nível imposto `c` (o chão dela em `ground`). Sem onda do largo, a do nível. Com ela, a
+// borda gera a onda que chega e deixa sair a que volta (a condição das características das águas rasas): a onda que
+// entra traz o invariante R⁺ = u + 2√(g h) de uma onda simples de altura η sobre a água em repouso de profundidade d —
+// 4√(g (d + η)) − 2√(g d); a que sai traz R⁻ = u − 2√(g h) da vizinha livre; a célula fica com h = ((R⁺ − R⁻) / 4)² / g.
+// Sem reflexo, é d + η; a onda refletida pela praia passa pela borda sem voltar. Com o nível só imposto (d + η), a
+// borda refletia tudo de volta e a faixa ressoava.
+fn shallow_open_depth(c: vec2i, ground: vec4f) -> f32 {
+    let rest = ground.z - ground.x;
+    if (rest <= shallow.dry || (shallow.sea == 0u && shallow.swell.x <= 0.0)) { return max(0.0, rest); }
+    // A onda que chega a um fundo raso já quebrou até a altura que ele comporta (a crista e o cavado a 0,39 do fundo:
+    // H = 0,78 h, McCowan). Sem este limite a borda rasa punha mais água na crista do que tirava no cavado (que não
+    // passa do fundo) e o domínio enchia.
+    let limit = SHALLOW_BREAKER * rest;
+    let hard = rest + clamp(shallow_incoming(c), -limit, limit);
+    var n = vec2i(0);
+    if (shallow_free(c + vec2i(1, 0))) { n = vec2i(1, 0); }
+    else if (shallow_free(c - vec2i(1, 0))) { n = vec2i(-1, 0); }
+    else if (shallow_free(c + vec2i(0, 1))) { n = vec2i(0, 1); }
+    else if (shallow_free(c - vec2i(0, 1))) { n = vec2i(0, -1); }
+    else { return hard; }
+    let b = c + n;
+    let beside = shallow_h(b);
+    if (beside <= shallow.dry) { return hard; }
+    // A velocidade no centro da vizinha, para dentro do domínio.
+    let v = 0.5 * vec2f(shallow_u(b) + shallow_u(b + vec2i(1, 0)), shallow_w(b) + shallow_w(b + vec2i(0, 1)));
+    let inward = dot(v, vec2f(n));
+    let celerity = 0.25 * (4.0 * sqrt(shallow.gravity * hard) - 2.0 * sqrt(shallow.gravity * rest)
+        - inward + 2.0 * sqrt(shallow.gravity * beside));
+    return max(0.0, celerity) * max(0.0, celerity) / shallow.gravity;
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn shallow_depth_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let at = shallow_cell(gid, nwg);
@@ -159,7 +213,7 @@ fn shallow_depth_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_wo
     var h = max(0.0, here.x + shallow.step / shallow.cell * net);
     // A fonte (chuva, nascente; negativa tira água) e o nível imposto (a borda aberta: o mar, o rio que segue).
     h = max(0.0, h + shallow.step * ground.y);
-    if (ground.z > -1.0e30) { h = max(0.0, ground.z - ground.x); }
+    if (ground.z > -1.0e30) { h = shallow_open_depth(c, ground); }
     // A célula segurada: a profundidade é a imposta, e o volume dos fluxos e da fonte fica acumulado.
     let held = shallow_held[u32(at.z)];
     if (held.x > 0.0 && held.w > 0.0) {
@@ -167,7 +221,7 @@ fn shallow_depth_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_wo
         // fonte deste passo, e daqui em diante é livre (a marca fica até o acoplamento a apagar).
         h = max(0.0, held.x - 1.0 + shallow.step / shallow.cell * net);
         h = max(0.0, h + shallow.step * ground.y);
-        if (ground.z > -1.0e30) { h = max(0.0, ground.z - ground.x); }
+        if (ground.z > -1.0e30) { h = shallow_open_depth(c, ground); }
         shallow_held[u32(at.z)] = vec4f(0.0, 0.0, 0.0, 1.0);
     } else if (held.x > 0.0) {
         h = held.x - 1.0;
@@ -308,11 +362,13 @@ fn shallow_wake_adopt_main(@builtin(global_invocation_id) gid: vec3u, @builtin(n
     atomicStore(&shallow_wake[4u * i + 3u], 0);
 }
 
-// A espuma (spec 050, T077): a cobertura por célula (`shallow_foam`, x; y é a do quadro em preparo). Uma vez por
-// quadro, depois dos passos: a cobertura é levada pela correnteza (lida de onde a água veio), decai, e cresce onde a
-// água quebra — a frente íngreme (a onda que arrebenta, o ressalto), a base de uma queda (a célula que recebe água de
-// uma vizinha cujo chão está acima da superfície dela) e a borda dela. A água agitada da região de partículas a põe nas células
-// seguradas (`coupling_exchange_main`). `shallow_foam_main` prepara; `shallow_foam_swap_main` troca.
+// A espuma (spec 050, T077): a cobertura por célula (`shallow_foam`, x). Uma vez por quadro, depois dos passos: a
+// cobertura é levada pela correnteza (lida de onde a água veio), decai, e cresce onde a água quebra — a frente íngreme
+// (a onda que arrebenta, o ressalto), a frente da lâmina que corre no seco (o espraiamento), a base de uma queda (a
+// célula que recebe água de uma vizinha cujo chão está acima da superfície dela) e a borda dela. A água agitada da
+// região de partículas a põe nas células seguradas (`coupling_exchange_main`). O chão que a água molhou (y): 1 debaixo
+// da água; no seco, cai devagar — a areia por onde a lâmina passou segue molhada depois que ela recua.
+// `shallow_foam_main` prepara (em `shallow_out`, livre entre os passos); `shallow_foam_swap_main` troca.
 
 // O tempo (s) em que a espuma parada cai a 1/e.
 const SHALLOW_FOAM_LIFE: f32 = 4.0;
@@ -321,8 +377,35 @@ const SHALLOW_FOAM_STEEP: f32 = 0.3;
 // O degrau (em células de altura) a partir do qual a água que desce é uma queda (a margem inclinada com um fio de
 // água não é).
 const SHALLOW_FOAM_FALL: f32 = 1.5;
-// A cobertura que a quebra cheia põe por segundo.
+// A cobertura que a queda e a frente da lâmina põem por segundo.
 const SHALLOW_FOAM_RATE: f32 = 3.0;
+// A cobertura que a frente íngreme (a onda que arrebenta) põe por segundo: a frente passa por uma célula em menos de
+// um décimo de segundo e tem de sair dela branca.
+const SHALLOW_FOAM_BREAK: f32 = 12.0;
+// O degrau da frente, em frações da profundidade, a partir do qual ela quebra (a taxa cheia com o dobro).
+const SHALLOW_FOAM_JUMP: f32 = 0.25;
+// A frente da lâmina: a velocidade (m/s) da água que avança sobre o seco a partir da qual a frente é branca, e a que dá
+// a taxa cheia.
+const SHALLOW_FOAM_FRONT: f32 = 0.6;
+// O tempo (s) em que o chão que a água deixou perde o molhado (a 1/e).
+const SHALLOW_SOAK_LIFE: f32 = 25.0;
+
+// A largura (m) da franja molhada no chão seco ao lado da água.
+const SHALLOW_SOAK_FRINGE: f32 = 1.0;
+
+// O molhado do chão da célula `c` (zero fora do domínio).
+fn shallow_foam_soak(c: vec2i) -> f32 {
+    let n = shallow_size();
+    if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) { return 0.0; }
+    return shallow_foam[shallow_index(c)].y;
+}
+
+// A célula `c` está no domínio e seca.
+fn shallow_foam_dry(c: vec2i) -> bool {
+    let n = shallow_size();
+    if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) { return false; }
+    return shallow_in[shallow_index(c)].x <= shallow.dry;
+}
 
 // A superfície da célula `c`, ou a de `fallback` onde `c` está fora do domínio ou seca.
 fn shallow_foam_level(c: vec2i, fallback: f32) -> f32 {
@@ -355,11 +438,16 @@ fn shallow_foam_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_wor
     let i = u32(at.z);
     let c = at.xy;
     let here = shallow_in[i];
+    let dt = shallow.step * f32(shallow.steps);
     if (here.x <= shallow.dry) {
-        shallow_foam[i].y = 0.0;
+        // O molhado do chão seco cai devagar; e a água sobe pelos poros do chão ao lado do molhado (a franja: o molhado
+        // das vizinhas menos um degrau por célula) — a borda da areia molhada não fica no desenho das células.
+        let beside = max(max(shallow_foam_soak(c + vec2i(1, 0)), shallow_foam_soak(c - vec2i(1, 0))),
+            max(shallow_foam_soak(c + vec2i(0, 1)), shallow_foam_soak(c - vec2i(0, 1))));
+        let fringe = beside - shallow.cell / SHALLOW_SOAK_FRINGE;
+        shallow_out[i] = vec4f(0.0, max(shallow_foam[i].y * exp(-dt / SHALLOW_SOAK_LIFE), fringe), 0.0, 0.0);
         return;
     }
-    let dt = shallow.step * f32(shallow.steps);
     // De onde a água veio: a velocidade no centro da célula, um quadro para trás.
     let v = 0.5 * vec2f(here.y + shallow_u(c + vec2i(1, 0)), here.z + shallow_w(c + vec2i(0, 1)));
     let origin = vec2f(c) - v * dt / shallow.cell;
@@ -372,7 +460,12 @@ fn shallow_foam_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_wor
     let level = shallow_ground[i].x + here.x;
     let slope = 0.5 * vec2f(shallow_foam_level(c + vec2i(1, 0), level) - shallow_foam_level(c - vec2i(1, 0), level),
         shallow_foam_level(c + vec2i(0, 1), level) - shallow_foam_level(c - vec2i(0, 1), level)) / shallow.cell;
-    foam += SHALLOW_FOAM_RATE * dt * clamp((length(slope) - SHALLOW_FOAM_STEEP) / SHALLOW_FOAM_STEEP, 0.0, 1.0);
+    // Só quebra a frente alta para a água em que anda: o degrau de duas células acima de um quarto da profundidade (o
+    // ressalto fraco, de água funda, é ondulado e não prende ar — sem isto toda frente das águas rasas saía branca,
+    // e o mar raso inteiro com ela).
+    let jump = 2.0 * shallow.cell * length(slope) / max(here.x, shallow.dry);
+    foam += SHALLOW_FOAM_BREAK * dt * clamp((length(slope) - SHALLOW_FOAM_STEEP) / SHALLOW_FOAM_STEEP, 0.0, 1.0)
+        * smoothstep(SHALLOW_FOAM_JUMP, 2.0 * SHALLOW_FOAM_JUMP, jump);
     // A base da queda, e a borda dela (a célula que despeja numa vizinha de superfície abaixo do chão dela): a lâmina
     // da queda, entre as duas, sai branca.
     let bed = shallow_ground[i].x - SHALLOW_FOAM_FALL * shallow.cell;
@@ -382,7 +475,16 @@ fn shallow_foam_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_wor
         || shallow_foam_level(c + vec2i(0, 1), level) < bed || shallow_foam_level(c - vec2i(0, 1), level) < bed) {
         foam += SHALLOW_FOAM_RATE * dt;
     }
-    shallow_foam[i].y = clamp(foam, 0.0, 1.0);
+    // A frente da lâmina: a água que avança sobre uma vizinha seca.
+    let east = shallow_u(c + vec2i(1, 0));
+    let north = shallow_w(c + vec2i(0, 1));
+    var front = 0.0;
+    if (shallow_foam_dry(c + vec2i(1, 0))) { front = max(front, east); }
+    if (shallow_foam_dry(c - vec2i(1, 0))) { front = max(front, -here.y); }
+    if (shallow_foam_dry(c + vec2i(0, 1))) { front = max(front, north); }
+    if (shallow_foam_dry(c - vec2i(0, 1))) { front = max(front, -here.z); }
+    foam += SHALLOW_FOAM_RATE * dt * clamp((front - SHALLOW_FOAM_FRONT) / SHALLOW_FOAM_FRONT, 0.0, 1.0);
+    shallow_out[i] = vec4f(clamp(foam, 0.0, 1.0), 1.0, 0.0, 0.0);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -396,8 +498,10 @@ fn shallow_foam_swap_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     let v = 0.5 * vec2f(here.y + shallow_u(at.xy + vec2i(1, 0)), here.z + shallow_w(at.xy + vec2i(0, 1)));
     shallow_foam[i].z = select(-3.0e38, shallow_ground[i].x + here.x, here.x > shallow.dry);
     shallow_foam[i].w = dot(v, v);
+    let next = shallow_out[i];
+    shallow_foam[i].y = next.y;
     // Na célula segurada a espuma é a que a água de partículas pôs.
     if (shallow_held[i].x > 0.0) { return; }
-    shallow_foam[i].x = shallow_foam[i].y;
+    shallow_foam[i].x = next.x;
 }
 

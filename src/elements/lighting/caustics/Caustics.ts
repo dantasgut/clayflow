@@ -28,6 +28,14 @@ export interface CausticsOptions {
      * imagem parada é a mesma; em movimento a cáustica acompanha com o atraso do intervalo.
      */
     readonly interval?: number;
+    /**
+     * A meia largura (m, em x e em z) da janela em volta da vista em que os fótons são lançados (spec 050, T054: as
+     * cáusticas só onde importam — o fundo raso perto de quem olha). Fora dela a luz das fontes atravessa a água em
+     * linha reta, com Fresnel e Beer–Lambert. Com os mesmos fótons, a janela menor dá a cáustica mais fina; com a
+     * mesma finura, menos fótons — o custo do transporte é por fóton. Padrão 0: metade do alcance do hash (~80 m com a
+     * célula padrão).
+     */
+    readonly reach?: number;
 }
 
 /** Dado de um `Caustics`. */
@@ -37,6 +45,8 @@ export interface CausticsData {
     cellSize: number;
     /** Quadros entre duas emissões (≥ 1). */
     interval: number;
+    /** A meia largura da janela dos fótons em volta da vista (m; 0 = metade do alcance do hash). */
+    reach: number;
     params: [Record<string, number[]>];
 }
 
@@ -67,6 +77,7 @@ export class Caustics extends Entity<CausticsData> implements Resource {
             photons,
             cellSize,
             interval: options.interval ?? 1,
+            reach: Math.max(0, options.reach ?? 0),
             params: [CausticsSchema.applyDefaults({}) as Record<string, number[]>],
         };
     }
@@ -117,6 +128,17 @@ export class Caustics extends Entity<CausticsData> implements Resource {
         if (!Number.isInteger(n) || n < 1)
             throw new RangeError(`Caustics: interval inteiro ≥ 1 (recebeu ${n})`);
         if (n !== this.rawData.interval) this.data.interval = n;
+    }
+
+    /** A meia largura da janela dos fótons em volta da vista (m; 0 = metade do alcance do hash). */
+    get reach(): number {
+        return this.rawData.reach;
+    }
+
+    /** @throws RangeError fora de ≥ 0 (o valor anterior fica). */
+    set reach(m: number) {
+        if (!(m >= 0)) throw new RangeError(`Caustics: reach ≥ 0 (recebeu ${m})`);
+        if (m !== this.rawData.reach) this.data.reach = m;
     }
 
     getDescriptors(): readonly GPUDescriptor[] {

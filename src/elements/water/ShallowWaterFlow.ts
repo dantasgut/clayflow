@@ -21,7 +21,8 @@ import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { EntityId } from '../../scene/world/EntityId';
 import { wordBuffer } from '../gpu/compute/schemas';
 import { ShallowWater } from './ShallowWater';
-import { shallowKernel, shallowResources as R } from './shaders';
+import { Ocean } from './Ocean';
+import { shallowKernel, shallowKernelOpenSea, shallowResources as R } from './shaders';
 
 /** Slots do `ShallowWaterFlow`. */
 export interface ShallowWaterSlots extends SlotMap {
@@ -157,6 +158,8 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         use.descriptor(ShallowWater.schema, 'ground', { previous: true }),
         use.descriptor(ShallowWater.schema, 'params'),
+        // A borda aberta ao mar (`ShallowWater.openSea`): as ondas do quadro.
+        use.descriptor(Ocean.schema, 'waves', { after: ['OceanFlow'] }),
         // A esteira: o estágio dos corpos soma antes; este aplica e zera.
         use.descriptor(ShallowWater.schema, 'wake', {
             access: 'readWrite',
@@ -316,7 +319,8 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
         ): string =>
             this.work.work.pipelines.kernel({
                 discriminator: `${entryPoint}:${String(body.moved.discriminator)}`,
-                shader: shallowKernel,
+                // Com a borda aberta ao mar, os programas leem as ondas do `Ocean` da cena.
+                shader: body.water.openSea ? shallowKernelOpenSea : shallowKernel,
                 entryPoint,
                 bindings: new Map<WgslResource, BindingSource>([
                     [R.params, params],

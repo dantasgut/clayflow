@@ -6,6 +6,9 @@
 //     10⁻⁴ m/s e a massa se conserva a 10⁻⁴.
 //   - rio (SC-008): um canal com fonte na cabeceira e nível imposto na foz — em regime, a mesma vazão em três seções,
 //     a profundidade do escoamento uniforme, e a malha da superfície com a água do próprio quadro.
+//   - costa (T063, T095): uma praia de declive 1:20 com uma ondulação regular entrando pela borda do largo — a água
+//     parada não se move; a onda baixa empina pela lei de Green; a alta quebra, a lâmina sobe e recua, a espuma nasce
+//     na arrebentação e o volume médio não deriva.
 import {
     Application,
     Camera,
@@ -572,7 +575,8 @@ async function caseRiver(drop = 0): Promise<void> {
         const i = Math.round(vx / CELL + 0.5 * (NX - 1));
         const j = Math.round(vz / CELL + 0.5 * (NZ - 1));
         const h = now[4 * (j * NX + i)]!;
-        if (h <= 1e-4) continue;
+        // A folha da malha desce até 2,5 cm onde a água tem menos de 10 cm (a lâmina fina aparece como chão molhado).
+        if (h <= 0.1) continue;
         wet++;
         worst = Math.max(worst, Math.abs(vy - (bedAt(x(i), z(j)) + h)));
     }
@@ -611,7 +615,307 @@ async function caseCost(): Promise<void> {
     }
 }
 
+/**
+ * A costa (spec 050, T063 e T095): um canal de 88 m com 20 m de fundo plano a 2 m e uma praia de declive 1:20, a borda
+ * do largo com o nível imposto e uma ondulação regular entrando por ela.
+ *   - em repouso (sem onda), a água parada na praia não se move e a massa se conserva;
+ *   - a onda baixa (4 cm, 6 s) empina pela lei de Green: a altura cresce com h^(−1/4) do fundo de 2 m aos de 1 m e
+ *     0,5 m (medida na segunda onda que passa, antes de o reflexo da praia voltar);
+ *   - a onda alta (0,8 m, 6 s) quebra: a altura para de crescer e cai na arrebentação, a razão altura / profundidade
+ *     no ponto de quebra, a lâmina sobe e recua na praia, a espuma nasce na arrebentação e não no largo, a borda deixa
+ *     sair a onda refletida (o volume médio não deriva).
+ */
+async function caseCoast(): Promise<void> {
+    log('caso costa');
+    const [NX, NZ, CELL, STEP] = [352, 8, 0.25, 1 / 120];
+    const [DEEP, FLAT, SLOPE] = [2, 20, 1 / 20];
+    const x0 = -0.5 * (NX - 1) * CELL;
+    /** A distância (m) da coluna `i` à borda do largo, e o chão ali. */
+    const along = (i: number): number => i * CELL;
+    const bedAt = (d: number): number => -DEEP + SLOPE * Math.max(0, d - FLAT);
+    const value = (id: string, v: number): Record<string, unknown> => ({
+        [id]: nodes.math.value.with({ value: v }),
+    });
+    const bed = {
+        nodes: {
+            bed_at: graphArgument('position'),
+            bed_xyz: nodes.math.split3,
+            ...value('bed_start', x0 + FLAT),
+            bed_past: nodes.math.sub,
+            ...value('bed_zero', 0),
+            bed_up: nodes.math.max,
+            ...value('bed_slope', SLOPE),
+            bed_rise: nodes.math.mul,
+            ...value('bed_deep', -DEEP),
+            bed_out: nodes.math.add,
+            // A água em repouso: do nível 0 ao chão.
+            ...value('bed_minus', -1),
+            bed_under: nodes.math.mul,
+            bed_depth: nodes.math.max,
+            // O nível imposto (0) nas duas primeiras colunas: a borda do largo.
+            ...value('bed_edge', x0 + 1.5 * CELL),
+            bed_before: nodes.math.sub,
+            ...value('bed_sharp', 1e6),
+            bed_ramp: nodes.math.mul,
+            bed_open: nodes.math.clamp,
+            ...value('bed_none', -3e38),
+            bed_level: nodes.math.mix,
+        },
+        links: [
+            ['bed_at.value', 'bed_xyz.v'],
+            ['bed_xyz.x', 'bed_past.a'],
+            ['bed_start.value', 'bed_past.b'],
+            ['bed_past.value', 'bed_up.a'],
+            ['bed_zero.value', 'bed_up.b'],
+            ['bed_up.value', 'bed_rise.a'],
+            ['bed_slope.value', 'bed_rise.b'],
+            ['bed_rise.value', 'bed_out.a'],
+            ['bed_deep.value', 'bed_out.b'],
+            ['bed_out.value', 'bed_under.a'],
+            ['bed_minus.value', 'bed_under.b'],
+            ['bed_under.value', 'bed_depth.a'],
+            ['bed_zero.value', 'bed_depth.b'],
+            ['bed_edge.value', 'bed_before.a'],
+            ['bed_xyz.x', 'bed_before.b'],
+            ['bed_before.value', 'bed_ramp.a'],
+            ['bed_sharp.value', 'bed_ramp.b'],
+            ['bed_ramp.value', 'bed_open.x'],
+            ['bed_none.value', 'bed_level.a'],
+            ['bed_zero.value', 'bed_level.b'],
+            ['bed_open.value', 'bed_level.t'],
+        ],
+        output: 'bed_out.value',
+    } as ShallowWaterRules['bed'];
+    const rules: ShallowWaterRules = {
+        bed,
+        depth: { nodes: {}, links: [], output: 'bed_depth.value' },
+        level: { nodes: {}, links: [], output: 'bed_level.value' },
+    };
+    const row = Math.floor(NZ / 2);
+    /** A superfície (m) ao longo da linha do meio; NaN no seco. */
+    const profile = (s: Float32Array): Float64Array =>
+        Float64Array.from({ length: NX }, (_, i) => {
+            const h = s[4 * (row * NX + i)]!;
+            return h > 1e-3 ? bedAt(along(i)) + h : Number.NaN;
+        });
+    const volume = (s: Float32Array): number => {
+        let sum = 0;
+        for (let i = 0; i < NX * NZ; i++) sum += s[4 * i]!;
+        return sum * CELL * CELL;
+    };
+    const column = (d: number): number => Math.round(d / CELL);
+
+    // Em repouso: 60 s sem onda.
+    {
+        const water = shallowWater(
+            { resolution: [NX, NZ], cell: CELL, step: STEP, stepsPerFrame: 40 },
+            rules,
+        );
+        const app = await scene(water);
+        await advance(app, water, 40);
+        const first = await stateOf(app, water);
+        await advance(app, water, 7200);
+        const last = await stateOf(app, water);
+        let [fastest, thin] = [0, 0];
+        for (let i = 0; i < NX * NZ; i++) {
+            fastest = Math.max(fastest, Math.abs(last[4 * i + 1]!), Math.abs(last[4 * i + 2]!));
+            if (last[4 * i]! > 1e-4 && last[4 * i]! < 0.02) thin++;
+        }
+        const [v0, v1] = [volume(first), volume(last)];
+        log(
+            `  em repouso, ${water.stepped} passos (60 s): a maior velocidade ${fastest.toExponential(2)} m/s; ${thin} células com lâmina de menos de 2 cm; o volume ${v1.toFixed(4)} m³ (no começo ${v0.toFixed(4)})`,
+        );
+        check(
+            fastest < 1e-4,
+            `costa: a água parada na praia não se move (${fastest.toExponential(2)} m/s; T095)`,
+        );
+        check(thin > 0, 'costa: há lâmina fina na praia em repouso');
+        check(Math.abs(v1 - v0) / v0 < 1e-5, 'costa: em repouso a massa se conserva');
+        app.dispose();
+    }
+
+    /** Roda `seconds` com a ondulação dada e devolve a série (o tempo, a superfície da linha do meio, o volume, a espuma do fim). */
+    const run = async (
+        height: number,
+        period: number,
+        seconds: number,
+    ): Promise<{
+        t: number[];
+        eta: Float64Array[];
+        volumes: number[];
+        foam: Float32Array;
+        last: Float32Array;
+    }> => {
+        const water = shallowWater(
+            {
+                resolution: [NX, NZ],
+                cell: CELL,
+                step: STEP,
+                stepsPerFrame: 2,
+                swell: { height, period },
+            },
+            rules,
+        );
+        const app = await scene(water);
+        const [t, eta, volumes]: [number[], Float64Array[], number[]] = [[], [], []];
+        let last = await stateOf(app, water);
+        const frames = Math.round(seconds * 60);
+        for (let k = 0; k < frames; k++) {
+            app.step(1 / 60);
+            // A série a 30 Hz.
+            if (k % 2 === 1) {
+                await nextGpuFrame(app);
+                last = await stateOf(app, water);
+                t.push(water.stepped * STEP);
+                eta.push(profile(last));
+                volumes.push(volume(last));
+            }
+        }
+        const rawFoam = await readBuffer(
+            app,
+            app.resources.bufferOf(water, 'foam')!,
+            'shallow_foam',
+        );
+        const foam = new Float32Array(rawFoam.buffer, rawFoam.byteOffset, 4 * NX * NZ).slice();
+        app.dispose();
+        return { t, eta, volumes, foam, last };
+    };
+    /** A altura da onda (da crista ao cavado) na coluna `i` entre os tempos `from` e `to`, e o nível médio. */
+    const heightAt = (
+        series: { t: number[]; eta: Float64Array[] },
+        i: number,
+        from: number,
+        to: number,
+    ): { height: number; mean: number } => {
+        let [low, high, sum, count] = [Infinity, -Infinity, 0, 0];
+        series.t.forEach((time, k) => {
+            if (time < from || time > to) return;
+            // No seco a superfície é o chão.
+            const raw = series.eta[k]![i]!;
+            const v = Number.isNaN(raw) ? bedAt(along(i)) : raw;
+            low = Math.min(low, v);
+            high = Math.max(high, v);
+            sum += v;
+            count++;
+        });
+        return { height: high - low, mean: sum / Math.max(1, count) };
+    };
+
+    // A onda baixa: a lei de Green.
+    {
+        const [H, T] = [0.04, 6];
+        const series = await run(H, T, 27);
+        // A chegada da frente: o fundo plano a √(g h), a rampa a √(g · declive · distância à linha da água).
+        const shore = FLAT + DEEP / SLOPE;
+        const toShore = (d: number): number => 2 * Math.sqrt((shore - d) / (GRAVITY * SLOPE));
+        const arrival = (d: number): number =>
+            d <= FLAT
+                ? d / Math.sqrt(GRAVITY * DEEP)
+                : FLAT / Math.sqrt(GRAVITY * DEEP) + toShore(FLAT) - toShore(d);
+        const gauges = [10, 40, 50].map((d) => {
+            const from = arrival(d) + T;
+            return { d, depth: -bedAt(d), ...heightAt(series, column(d), from, from + T) };
+        });
+        const ratios = gauges.map((g) => g.height / gauges[0]!.height);
+        const green = gauges.map((g) => (gauges[0]!.depth / g.depth) ** 0.25);
+        log(
+            `  a onda de ${H} m e ${T} s: a altura ${gauges.map((g) => `${(100 * g.height).toFixed(2)} cm a ${g.depth.toFixed(2)} m de fundo`).join(', ')}; o crescimento ${ratios
+                .slice(1)
+                .map((r) => r.toFixed(3))
+                .join(' e ')} (a lei de Green: ${green
+                .slice(1)
+                .map((r) => r.toFixed(3))
+                .join(' e ')})`,
+        );
+        check(
+            Math.abs(gauges[0]!.height - H) / H < 0.05,
+            `costa: a borda gera a onda pedida (${(100 * gauges[0]!.height).toFixed(2)} cm de ${100 * H})`,
+        );
+        for (const k of [1, 2])
+            check(
+                Math.abs(ratios[k]! - green[k]!) / green[k]! < 0.06,
+                `costa: a onda empina pela lei de Green a ${gauges[k]!.depth.toFixed(2)} m (${ratios[k]!.toFixed(3)} de ${green[k]!.toFixed(3)})`,
+            );
+    }
+
+    // A onda alta: a quebra, o espraiamento, a espuma.
+    {
+        const [H, T, SECONDS] = [0.8, 6, 66];
+        const series = await run(H, T, SECONDS);
+        const [from, to] = [SECONDS - 4 * T, SECONDS];
+        // A altura e a profundidade média ao longo do canal, nos quatro últimos períodos.
+        const stations = Array.from({ length: NX }, (_, i) => {
+            const m = heightAt(series, i, from, to);
+            return { d: along(i), height: m.height, depth: m.mean - bedAt(along(i)) };
+        });
+        let peak = stations[8]!;
+        for (const s of stations.slice(8)) if (s.depth > 0.2 && s.height > peak.height) peak = s;
+        const at = (d: number): (typeof stations)[number] => stations[column(d)]!;
+        const inner = stations.filter((s) => s.d > peak.d + 4 && s.depth > 0.25 && s.depth < 0.9);
+        const gamma = inner.reduce((a, s) => a + s.height / s.depth, 0) / Math.max(1, inner.length);
+        // A linha da água: a última coluna com mais de 1 cm, a cada amostra.
+        const shorelines: number[] = [];
+        series.t.forEach((time, k) => {
+            if (time < from) return;
+            let wet = 0;
+            for (let i = 0; i < NX; i++) if (!Number.isNaN(series.eta[k]![i]!)) wet = i;
+            shorelines.push(along(wet));
+        });
+        const still = FLAT + DEEP / SLOPE;
+        const [up, down] = [Math.max(...shorelines), Math.min(...shorelines)];
+        const mean = (a: number, b: number): number => {
+            let [sum, count] = [0, 0];
+            series.t.forEach((time, k) => {
+                if (time < a || time > b) return;
+                sum += series.volumes[k]!;
+                count++;
+            });
+            return sum / Math.max(1, count);
+        };
+        const [early, late] = [mean(SECONDS - 6 * T, SECONDS - 3 * T), mean(SECONDS - 3 * T, to)];
+        const foamAt = (d: number): number => series.foam[4 * (row * NX + column(d))]!;
+        let foamPeak = 0;
+        for (let i = column(peak.d); i < NX; i++)
+            foamPeak = Math.max(foamPeak, series.foam[4 * (row * NX + i)]!);
+        log(
+            `  a onda de ${H} m e ${T} s: a altura ${[5, 15, 25, 35, 45, 55].map((d) => `${at(d).height.toFixed(2)} m a ${at(d).depth.toFixed(2)} m de fundo`).join(', ')}`,
+        );
+        log(
+            `  a quebra a ${peak.d.toFixed(1)} m da borda: a altura ${peak.height.toFixed(2)} m com ${peak.depth.toFixed(2)} m de fundo (H/h = ${(peak.height / peak.depth).toFixed(2)}); na arrebentação H/h médio ${gamma.toFixed(2)}`,
+        );
+        log(
+            `  a linha da água vai de ${(down - still).toFixed(2)} a ${(up - still).toFixed(2)} m da de repouso (sobe ${(SLOPE * (up - still)).toFixed(2)} m); o volume médio ${early.toFixed(2)} e ${late.toFixed(2)} m³; a espuma ${foamAt(5).toFixed(2)} a 5 m da borda, ${foamPeak.toFixed(2)} no máximo depois da quebra`,
+        );
+        check(
+            peak.height > 1.05 * at(5).height || peak.d < 12,
+            `costa: a onda empina antes de quebrar (${peak.height.toFixed(2)} m de ${at(5).height.toFixed(2)})`,
+        );
+        check(
+            peak.height / peak.depth > 0.4 && peak.height / peak.depth < 1.0,
+            `costa: a onda quebra com a altura da ordem da profundidade (H/h = ${(peak.height / peak.depth).toFixed(2)}; 0,78 no critério de McCowan)`,
+        );
+        check(
+            at(50).height < 0.6 * peak.height,
+            `costa: a arrebentação gasta a onda (${at(50).height.toFixed(2)} m a ${at(50).depth.toFixed(2)} m de fundo)`,
+        );
+        check(
+            up - still > 1 && up - down > 2,
+            `costa: a lâmina sobe e recua na praia (${(up - down).toFixed(2)} m de vaivém)`,
+        );
+        check(
+            Math.abs(late - early) / early < 0.01,
+            `costa: o volume médio não deriva (${((100 * (late - early)) / early).toFixed(3)} %)`,
+        );
+        check(
+            foamPeak > 0.6,
+            `costa: a arrebentação fica branca de espuma (${foamPeak.toFixed(2)})`,
+        );
+        check(foamAt(5) < 0.05, `costa: o largo fica sem espuma (${foamAt(5).toFixed(2)})`);
+    }
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    costa: caseCoast,
     custo: caseCost,
     rio: () => caseRiver(),
     queda: () => caseRiver(5),

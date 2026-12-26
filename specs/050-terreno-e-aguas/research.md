@@ -218,3 +218,70 @@ três programas por passo): 512² células, 1,04 ms de GPU por quadro; 1024², 3
 720, perfil alto): 24,1 ms de GPU por quadro (o traçado 15,9; o desenho 3,9). A pirâmide das cascatas numa passada só
 custava 6,6 ms — uma invocação somava as 65 536 amostras da cascata para o último nível —; em duas passadas de blocos
 de até 256 amostras ela some da lista dos passes.
+
+## Rocha sob influência de água (pesquisa de 2026-12-26)
+
+Pedida pelo dono do projeto depois de ver a rocha, as pedras e o chão da cena `cachoeira` ("melhoraram, mas há algo
+artificial"). Pesquisa na Web; as imagens de referência (Wikimedia Commons) ficaram na pasta temporária da sessão. O que
+não tem valor numérico confiável está dito. Regras acionáveis num gerador procedural:
+
+### Forma
+
+- **Queda**: soleira dura sobre rocha mais mole; o respingo escava um abrigo recuado atrás da queda e a soleira desaba em
+  blocos angulosos, do mesmo material dela, ao pé (Wikipedia, *Waterfall*). O poço fica colado ao pé: a distância
+  horizontal da borda ao poço é de no máximo 25 % da altura (Mabin, 2000). A jusante, uma garganta de paredes íngremes.
+- **Marmitas e caneluras** no leito de rocha exposta perto de quedas e corredeiras: cavidades lisas, cilíndricas, mais
+  fundas que largas (0,6 a 1,5 m nos exemplos de campo); sulcos rasos alongados no sentido da corrente, em fileiras.
+  Rocha polida só até a altura das cheias; acima, áspera.
+- **Leito de riacho de montanha** (declive acima de 2–3 %): degraus e poços, um poço a cada 1 a 4 larguras do canal, o
+  degrau da altura do maior bloco; espaçamento entre regular e aleatório. Pedras achatadas imbricadas (apoiadas umas nas
+  outras, o plano mergulhando rio acima). Grosso nos trechos rápidos, fino nos poços. Areia na face de montante dos blocos.
+- **Arredondamento**: primeiro somem as arestas, depois a pedra encolhe; bloco caído do paredão é anguloso, seixo do leito
+  já perdeu as quinas.
+- **Paredão**: as juntas vêm em famílias paralelas de espaçamento regular; duas famílias a cerca de 90° dão blocos
+  retangulares; basalto dá colunas de 3 a 8 lados; granito, lajes curvas. Tálus ao pé a 28–40°, as peças maiores mais
+  longe, o tamanho do bloco igual ao espaçamento das fraturas.
+
+### Aparência
+
+- **Molhado** (Lagarde, *Water drop 3b: physically based wet surfaces*): a cor difusa cai por um fator que vai de 1,0
+  (sem poros) a 0,2 (muito poroso), `difuso *= mix(1, mix(1, 0.2, porosidade), umidade)`; sem mapa de porosidade,
+  `porosidade = saturate(((1 − brilho) − 0,5) / 0,4)`. A cor ganha saturação; o brilho sobe para o da água (F0 0,02). Só
+  baixar a rugosidade dá plástico. Ao secar, o brilho some antes do escurecimento: a borda da zona molhada é escura e fosca.
+  Valores de tabela: areia seca 0,4 e molhada 0,23; rocha seca 0,3–0,4.
+- **Faixas do nível da água para cima**: submerso (película de algas e diatomáceas, mais nos trechos calmos; sedimento
+  fino); faixa de variação do nível (linha escura; em água dura, anel claro de carbonato cuja largura é a variação do
+  nível); zona 10–30 cm acima da água, a de mais musgo; zona de respingo junto à queda (musgos e hepáticas, sempre escura
+  e úmida; plantas maiores só em fendas e prateleiras); acima, líquens e rocha seca clara. Larguras em centímetros: sem
+  valor confiável.
+- **Escorridos**: listras escuras verticais de biofilme (cianobactérias) onde a água escorre de vez em quando — nascem em
+  fendas, tetos e saliências, descem pela linha de maior declive e afinam; só cor, sem relevo. Listras claras de calcita;
+  manchas de ferro (laranja) e manganês (preto) acima de nichos e em depressões.
+- **Musgo**: em superfície áspera, fendas e depressões que seguram água; em parede cresce em linhas ao longo das juntas,
+  não espalhado; mais denso em volta da base dos blocos; só em substrato estável (bloco fixo, não seixo que rola); avança
+  da fenda para a superfície vizinha.
+- **Detritos**: folhas em pacotes presos na face de montante de pedras e galhos; espuma natural creme a marrom (não branca
+  pura) abaixo de quedas e em redemoinhos.
+
+### Técnica (o que os motores fazem)
+
+- Três escalas na mesma rocha (macro, base, micro); variação de cor em coordenadas do mundo atravessando várias rochas
+  encostadas, para o conjunto parecer uma formação só (amostra de rocha da Unity); variação de baixa frequência em três
+  cascatas (1–4 m, 100 m, terreno inteiro — Serious Sam 4).
+- Máscaras calculadas por inclinação, altura e normal, com ruído na rampa (Frostbite); na transição entre dois materiais,
+  misturar pela altura do relevo de cada um (o de cima fica nas reentrâncias); depósito por cima (musgo, areia) pela
+  componente vertical da normal somada à de detalhe; umidade maior nas partes baixas; escorrido na face vertical, poça na
+  horizontal (Gears Tactics).
+
+### As causas mais prováveis do ar artificial, em ordem (julgamento da pesquisa)
+
+1. Contato sem transição entre a rocha e a água ou o chão. 2. Rugosidade uniforme. 3. Falta de variação em escala grande.
+4. Detalhe sem causa (ruído igual em todo lugar). 5. Forma sem estrutura de fratura. 6. Pedras todas com o mesmo
+arredondamento e tamanho. 7. Molhado igual para tudo, ou só brilho. 8. Cores saturadas e musgo em tapete uniforme.
+9. Leito sem organização. 10. Falta de sujeira e detritos.
+
+Fontes principais: seblagarde.wordpress.com (Water drop 3a e 3b); en.wikipedia.org (*Waterfall*, *Pothole (landform)*,
+*Imbrication (sedimentology)*, *Joint (geology)*, *Columnar jointing*, *Scree*, *Tufa*); eprints.whiterose.ac.uk/96223
+(formas esculpidas em leito de rocha); frontiersin.org/articles/10.3389/fmicb.2024.1430059 (Tintenstriche);
+anbg.gov.au/bryophyte (micro-habitats de musgo); nps.gov/articles/desertvarnish.htm; docs.unity3d.com (Production Ready
+Rock); 80.lv (Gears Tactics; rock shaders); os slides de terreno do Frostbite e do Serious Sam 4.
