@@ -76,10 +76,29 @@ fn diffuse_dither(p: vec2f, id: u32) -> f32 {
     return random_unit(pcg_hash(hash_cell(vec3u(u32(p.x), u32(p.y), id))));
 }
 
+/**
+ * O fragmento do quadrado é do desenho do tipo? O disco; na espuma, o pontilhado que some com a vida e é mais ralo na
+ * borda; na bolha, o anel (o centro vazado). O mesmo recorte na profundidade e na cor.
+ */
+fn diffuse_covered(in: DiffuseOut) -> bool {
+    let r2 = dot(in.corner, in.corner);
+    if (r2 > 1.0) { return false; }
+    if (in.kind < 0.5) { return true; }
+    if (in.kind < 1.5) { return diffuse_dither(in.clip_position.xy, in.id) <= in.life * (1.0 - r2 * 0.6); }
+    return r2 >= 0.55;
+}
+
+// Passe de profundidade (spec 033): o recorte do tipo, sem sombrear — depois dele a cor sombreia só o fragmento
+// visível de cada pixel (teste igual), não cada partícula empilhada na queda.
+@fragment
+fn fs_depth(in: DiffuseOut) {
+    if (!diffuse_covered(in)) { discard; }
+}
+
 @fragment
 fn fs_main(in: DiffuseOut) -> @location(0) vec4f {
+    if (!diffuse_covered(in)) { discard; }
     let r2 = dot(in.corner, in.corner);
-    if (r2 > 1.0) { discard; }
     let material = materials[in.material_slot];
     let camera = cameras[active_camera.slot];
     let n_view = vec3f(in.corner, sqrt(1.0 - r2));
@@ -97,14 +116,11 @@ fn fs_main(in: DiffuseOut) -> @location(0) vec4f {
         return vec4f(scene_lighting(c, p, n, v) * fog.transmittance + fog.scattered, 1.0);
     }
     if (in.kind < 1.5) {
-        // Espuma: some com a vida (descarte pontilhado) e é mais rala na borda; difusa e translúcida.
-        let keep = in.life * (1.0 - r2 * 0.6);
-        if (diffuse_dither(in.clip_position.xy, in.id) > keep) { discard; }
+        // Espuma: difusa e translúcida (o pontilhado dela em `diffuse_covered`).
         let c = closure_add(closure_diffuse(material.foam_color.rgb, 1.0), closure_scale(closure_translucent(material.foam_color.rgb), 0.4));
         return vec4f(scene_lighting(c, p, n, v) * fog.transmittance + fog.scattered, 1.0);
     }
-    // Bolha: anel (centro vazado) que reflete como água.
-    if (r2 < 0.55) { discard; }
+    // Bolha: o anel que reflete como água.
     let c = closure_add(
         closure_scale(closure_diffuse(material.bubble_color.rgb, 0.0), 0.3),
         closure_dielectric(1.33, vec3f(1.0), 0.05, 0.0, vec3f(0.0)),

@@ -24,6 +24,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
     fs_main: 'entrada de fragmento de cada pipeline de render',
     fs_motion:
         'entrada de fragmento do passe de movimento (spec 034) de cada pipeline de render — a conta é a de `camera_motion`',
+    fs_depth:
+        'entrada de fragmento do passe de profundidade (spec 033) de cada pipeline de render: vazia nos triângulos, o recorte do sprite nos pontos',
     VsIn: 'entrada de vértice, local a cada pipeline de render',
     VsOut: 'saída do vértice, local a cada pipeline de render',
     camera_clip:

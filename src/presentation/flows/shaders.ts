@@ -61,6 +61,7 @@ import {
     viewSpace,
     xformProjective,
     positionBlock,
+    random,
 } from '../../elements/gpu/shaders/math';
 import {
     activeCameraResource,
@@ -297,6 +298,7 @@ export const shadowPages = wgslModule({
         pageAlloc,
         xformRigid,
         positionBlock,
+        random,
         WORKGROUP_SIZE.module,
         NONE.module,
         shadowMatricesResource,

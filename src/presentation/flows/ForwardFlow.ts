@@ -439,6 +439,9 @@ interface GeometryPipeline {
     users: number;
     readonly geometry: Geometry;
     readonly motion: string | undefined;
+    /** Os dos sprites com o passe de profundidade: o da profundidade (o recorte) e o da cor depois dele (teste igual). */
+    readonly depth: string | undefined;
+    readonly resolved: string | undefined;
 }
 
 /** Opções do `ForwardFlow`. */
@@ -523,6 +526,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     private readonly depthPipelines = new Map<string, string>();
     /** Pipeline de movimento de cada pipeline base de opaco (o mesmo vértice, o fragmento `fs_motion`; spec 034). */
     private readonly motionPipelines = new Map<string, string>();
+    /**
+     * Pipeline de cor depois do passe de profundidade de cada pipeline base de sprites: teste igual, sem gravar — o
+     * fragmento que descarta só passa pelo teste antes de sombrear se não grava a profundidade.
+     */
+    private readonly resolvedPipelines = new Map<string, string>();
     /**
      * O mesmo para a interface mais próxima dos transmissivos (as duas faces, na profundidade do pedido da refração),
      * escrevendo só rg (ba fica com o movimento do que está atrás).
@@ -1206,11 +1214,15 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         const records: readonly CullRecord[] = [0, 1, 2];
         const depthOf = (_entry: EntityEntry, id: string): string | undefined =>
             this.depthPipelines.get(id);
+        const prepass = this.prepassActive(ctx.bound);
+        // Com o passe de profundidade, os sprites pelo pipeline de teste igual (os triângulos, o mesmo de sempre).
+        const colorOf = (_entry: EntityEntry, id: string): string =>
+            prepass ? (this.resolvedPipelines.get(id) ?? id) : id;
         return {
             args: this.culling.indirect ? this.culling.args : undefined,
-            prepass: this.prepassActive(ctx.bound),
+            prepass,
             depth: records.map((r) => this.stepsOf(opaque, r, depthOf)),
-            color: records.map((r) => this.stepsOf(opaque, r, (_e, id) => id, true)),
+            color: records.map((r) => this.stepsOf(opaque, r, colorOf, true)),
             motion: this.stepsOf(opaque, 2, (_e, id) => this.motionPipelines.get(id)),
             surfaceMotion: this.stepsOf(transmissive, 2, (_e, id) =>
                 this.surfaceMotionPipelines.get(id),
@@ -2168,7 +2180,18 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             const id = `forward:${desc.id}:${wire ? 'wire' : 'points'}:${n}`;
             // Sprites sem MSAA: o passe de movimento (spec 034) com os vértices do quadro anterior.
             const motion = !wire && samples === 1 ? `${id}:motion` : undefined;
+            // Sprites com o passe de profundidade (spec 033): o recorte na profundidade (`fs_depth`) e a cor com o
+            // teste igual — cada pixel sombreado uma vez, não uma por sprite empilhado.
+            const depth = !wire && this.depthPrepass ? `${id}:depth` : undefined;
+            const resolved = depth !== undefined ? `${id}:resolved` : undefined;
             const at = (resource: WgslResource): BindingKey => ({ pipeline: id, resource });
+            const points = (pipeline: string | undefined): [BindingKey, BindingSource][] =>
+                pipeline === undefined
+                    ? []
+                    : [
+                          [{ pipeline, resource: pointVerticesResource }, now],
+                          [{ pipeline, resource: pointPreviousVerticesResource }, before],
+                      ];
             ctx.bind(
                 new Map<BindingKey, BindingSource>(
                     wire
@@ -2176,25 +2199,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                               [at(wireVerticesResource), now],
                               [at(wireEdgesResource), edges! as IndexBufferSpec],
                           ]
-                        : [
-                              [at(pointVerticesResource), now],
-                              [at(pointPreviousVerticesResource), before],
-                              ...(motion !== undefined
-                                  ? ([
-                                        [
-                                            { pipeline: motion, resource: pointVerticesResource },
-                                            now,
-                                        ],
-                                        [
-                                            {
-                                                pipeline: motion,
-                                                resource: pointPreviousVerticesResource,
-                                            },
-                                            before,
-                                        ],
-                                    ] as const)
-                                  : []),
-                          ],
+                        : [...points(id), ...points(motion), ...points(depth), ...points(resolved)],
                 ),
             );
             const color: PipelineDescriptor = {
@@ -2230,7 +2235,29 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 });
                 this.motionPipelines.set(id, motion);
             }
-            pipeline = { id, users: 0, geometry, motion };
+            if (depth !== undefined && resolved !== undefined) {
+                ctx.prepare({
+                    ...color,
+                    id: depth,
+                    entryPoints: [
+                        ...color.entryPoints.filter((e) => e.startsWith('vs_')),
+                        'fs_depth',
+                    ],
+                    colorTargets: [{ format, writeMask: 0 }, ...this.lightTargets(ctx, false)],
+                });
+                ctx.prepare({
+                    ...color,
+                    id: resolved,
+                    depth: {
+                        format: 'depth32float',
+                        depthWriteEnabled: false,
+                        depthCompare: 'equal',
+                    },
+                });
+                this.depthPipelines.set(id, depth);
+                this.resolvedPipelines.set(id, resolved);
+            }
+            pipeline = { id, users: 0, geometry, motion, depth, resolved };
             this.geometryPipelines.set(key, pipeline);
         }
         pipeline.users++;
@@ -2257,6 +2284,12 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             if (pipeline.motion !== undefined) {
                 ctx.release(pipeline.motion);
                 this.motionPipelines.delete(pipeline.id);
+            }
+            if (pipeline.depth !== undefined && pipeline.resolved !== undefined) {
+                ctx.release(pipeline.depth);
+                ctx.release(pipeline.resolved);
+                this.depthPipelines.delete(pipeline.id);
+                this.resolvedPipelines.delete(pipeline.id);
             }
         }
     }

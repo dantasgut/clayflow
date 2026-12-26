@@ -52,7 +52,7 @@ import {
     type GeometryViewPart,
 } from '../../elements/geometry/GeometryView';
 import { MaterialFunction } from '../../elements/extension/MaterialFunction';
-import { Material } from '../../elements/material/Material';
+import { Material, type ParticleOccluderKind } from '../../elements/material/Material';
 import { PointSpriteMaterial } from '../../elements/material/PointSpriteMaterial';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
 import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
@@ -174,6 +174,10 @@ interface SpriteSource {
     readonly instance: number;
     readonly dynamic: boolean;
     readonly radius: number;
+    /** Os tipos de ponto (`ParticleOccluder.kinds`) e a palavra do tipo no ponto; sem eles, o raio único. */
+    readonly kinds?:
+        | { readonly offsetWords: number; readonly of: readonly ParticleOccluderKind[] }
+        | undefined;
 }
 
 /**
@@ -441,11 +445,20 @@ class ShadowWork extends FlowWork {
     }
 }
 
+/** Um valor por tipo de ponto de uma fonte de sprites (até três; o resto, zero), no `vec4f` do registro dela. */
+function kindVector(
+    kinds: readonly ParticleOccluderKind[] | undefined,
+    of: (kind: ParticleOccluderKind) => number,
+): number[] {
+    return [0, 1, 2, 3].map((i) => (kinds?.[i] === undefined || i > 2 ? 0 : of(kinds[i])));
+}
+
 /** Prefixo da chave dos grupos que não projetam sombra (material com `castsShadow` falso): não desenhados. */
 const NO_SHADOW = 'no-shadow|';
 /**
- * Prefixo da chave dos grupos desenhados como sprites que projetam (`PointSpriteMaterial` com `castsShadow`): fora do
- * desenho dos triângulos; cada instância é uma fonte de sprites (os vértices da geometria).
+ * Prefixo da chave dos grupos desenhados como sprites que projetam (o material de pontos com `castsShadow` e a esfera
+ * de sombra, `Material.particleOccluder`: o `PointSpriteMaterial`, o `DiffuseMaterial`): fora do desenho dos triângulos;
+ * cada instância é uma fonte de sprites (os vértices da geometria).
  */
 const SPRITE_SHADOW = 'sprites|';
 
@@ -473,9 +486,16 @@ export function shadowGroupKey(entry: EntityEntry, world: World): string {
     const casts = material?.castsShadow === true && !straight;
     const faces =
         material?.doubleSided === true ? 'two' : entry.get(Transform).mirrored ? 'cw' : 'ccw';
-    // Os vértices como sprites que projetam: o raio na chave (as instâncias de um grupo dividem o raio).
-    if (casts && material instanceof PointSpriteMaterial)
-        return `${SPRITE_SHADOW}${material.data.radius}|${geometry}|${faces}`;
+    // Os vértices desenhados como pontos (`point-list`) nunca entram no desenho dos triângulos: a nuvem não tem faces
+    // (três pontos seguidos virariam um triângulo de sombra do tamanho da cena, com os estacionados longe). Projetam
+    // como sprites, pela esfera do material — o raio na chave (as instâncias de um grupo dividem o raio); o material de
+    // pontos sem esfera não projeta.
+    if (material?.topology === 'point-list') {
+        const occluder = casts ? material.particleOccluder : undefined;
+        if (occluder === undefined) return `${NO_SHADOW}${geometry}|${faces}`;
+        const radii = (occluder.kinds ?? [occluder]).map((k) => k.radius).join(',');
+        return `${SPRITE_SHADOW}${radii}|${geometry}|${faces}`;
+    }
     // Uma entidade com faixa de instâncias (spec 049) tem grupo próprio: as posições do grupo são só dela.
     const range = entry.resources.some((r) => r instanceof InstanceRange)
         ? `|range:${entry.entityId}`
@@ -1836,8 +1856,12 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             const entry = group.representative;
             const geometry = entry.get(Geometry);
             const buffer = this.resources.bufferOf(geometry, 'vertices');
-            const material = entry.resources.find((r) => r instanceof PointSpriteMaterial);
-            if (buffer === undefined || buffer.subkind === 'staging' || material === undefined)
+            const material = entry.resources.find((r) => r instanceof Material);
+            const occluder = material?.particleOccluder;
+            // O raio vem do dado do material: a escrita dele refaz as fontes.
+            const pooled = material?.getDescriptors()[0]?.schema?.name;
+            if (pooled !== undefined) this.occluderPools.add(pooled);
+            if (buffer === undefined || buffer.subkind === 'staging' || occluder === undefined)
                 continue;
             // A geometria de série (spec 043): a chave é ela e a fonte, a fatia atual pelo anel.
             const series = this.resources.channelOf(geometry, 'vertices')?.allocated === true;
@@ -1856,7 +1880,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                     posOffsetWords: 0,
                     instance: group.first + j,
                     dynamic,
-                    radius: material.data.radius,
+                    radius: occluder.radius,
+                    // O tipo e a fração de vida no uv do vértice (as palavras 6 e 7).
+                    kinds: occluder.kinds === undefined ? undefined : { offsetWords: 6, of: occluder.kinds },
                 });
         }
         for (const entry of s.sprites.entries) {
@@ -1900,7 +1926,8 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             ...sources.map(
                 (src) =>
                     `${this.idOf(src.points)}:${src.first}:${src.count}:${src.strideWords}:`
-                    + `${src.posOffsetWords}:${src.instance}:${src.dynamic}:${src.radius}`,
+                    + `${src.posOffsetWords}:${src.instance}:${src.dynamic}:${src.radius}:`
+                    + (src.kinds?.of.map((k) => `${k.radius}/${k.coverage}/${k.fades}`).join(',') ?? ''),
             ),
         ].join(';');
         if (key === this.spritesKey) return;
@@ -1914,6 +1941,10 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 rectSlot: rectsFirst + i,
                 dynamic: src.dynamic ? 1 : 0,
                 radius: src.radius,
+                kindOffsetWords: src.kinds?.offsetWords ?? NONE.value,
+                kindRadii: kindVector(src.kinds?.of, (k) => k.radius),
+                kindCoverage: kindVector(src.kinds?.of, (k) => k.coverage),
+                kindFades: kindVector(src.kinds?.of, (k) => (k.fades ? 1 : 0)),
             });
         });
         this.spriteRegions.flush(sources.length);

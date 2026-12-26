@@ -53,6 +53,21 @@ export interface ParticleOccluder {
     readonly radius: number;
     /** Cor RGBA linear. */
     readonly color: readonly number[];
+    /**
+     * Os tipos de ponto de uma nuvem cujo desenho muda pelo tipo (o tipo no `uv.x` do vértice — 0, 1 ou 2 — e a fração
+     * de vida no `uv.y`; as partículas secundárias de um fluido): a esfera de cada tipo. Com eles, `radius` é o maior.
+     */
+    readonly kinds?: readonly ParticleOccluderKind[];
+}
+
+/** A esfera de um tipo de ponto (`ParticleOccluder.kinds`). */
+export interface ParticleOccluderKind {
+    /** Raio, em unidades de mundo. */
+    readonly radius: number;
+    /** A fração do disco que o desenho do tipo cobre (1: o disco cheio; o anel e o pontilhado cobrem menos). */
+    readonly coverage: number;
+    /** A cobertura cai com a fração de vida do ponto (o tipo que se dissolve)? */
+    readonly fades: boolean;
 }
 
 /** A luz que cada partícula emite (`Material.particleEmitter`; spec 047, US4). */

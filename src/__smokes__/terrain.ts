@@ -53,6 +53,7 @@ import {
 } from '../elements/terrain/reference/hydrology';
 import { capture, nextGpuFrame, readBuffer, settle } from './support/extensionScenes';
 import { writeFixture } from './support/fixtures';
+import { srgbDecode } from '../elements/math/reference/color';
 import { luminanceLinear, toPng } from './support/images';
 
 function log(msg: string): void {
@@ -1289,8 +1290,7 @@ async function caseBed(): Promise<void> {
         const img = capture(s.app.canvas);
         const out = new Float32Array(img.data.length);
         for (let k = 0; k < img.data.length; k++) {
-            const c = img.data[k]! / 255;
-            out[k] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            out[k] = srgbDecode(img.data[k]! / 255);
         }
         return out;
     };

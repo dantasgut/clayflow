@@ -1,7 +1,7 @@
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
-import { Material } from './Material';
+import { Material, type ParticleOccluder } from './Material';
 import { LOBES } from './pbr/lobes';
 import { diffuseSprite } from './shaders';
 
@@ -53,6 +53,23 @@ export class DiffuseMaterial extends Material<DiffuseMaterialData> {
                 options.foamRadius ?? 0.008,
                 options.bubbleRadius ?? 0.005,
                 0,
+            ],
+        };
+    }
+
+    /**
+     * A esfera de cada ponto para a sombra, por tipo, como o desenho (`diffuse_sprite.wgsl`): o spray é o disco cheio; a
+     * espuma, o disco pontilhado (mais ralo na borda: 70% dele) que some com a vida; a bolha, o anel (45% do disco).
+     */
+    override get particleOccluder(): ParticleOccluder {
+        const [spray, foam, bubble] = this.data.radii as [number, number, number];
+        return {
+            radius: Math.max(spray, foam, bubble),
+            color: this.data.foam_color,
+            kinds: [
+                { radius: spray, coverage: 1, fades: false },
+                { radius: foam, coverage: 0.7, fades: true },
+                { radius: bubble, coverage: 0.45, fades: false },
             ],
         };
     }

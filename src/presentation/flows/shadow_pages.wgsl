@@ -1157,6 +1157,25 @@ fn sp_world(slot: u32, m: ShadowMatrix) -> mat4x4f {
     return world_relative(w.world, w.block, m.refBlock, m.refOrigin.xyz);
 }
 
+/**
+ * O raio (m) da esfera do ponto `i` da fonte; 0: o ponto não projeta. O ponto estacionado longe (o morto de uma nuvem
+ * que a GPU reescreve; posição não finita ou além de 10⁸) não projeta. Na fonte com tipos (`kindOffsetWords`: o tipo e
+ * a fração de vida no ponto), o raio é o do tipo, e a fração do disco que o desenho do tipo cobre (o anel, o pontilhado
+ * que some com a vida) vira a fração dos pontos que projetam — o sorteio pelo índice do ponto, o mesmo a cada quadro.
+ */
+fn ss_radius(i: u32) -> f32 {
+    let base = (ss_source.first + i) * ss_source.strideWords;
+    let w = base + ss_source.posOffsetWords;
+    let p = vec3f(ss_points[w], ss_points[w + 1u], ss_points[w + 2u]);
+    if (!all(abs(p) < vec3f(1.0e8))) { return 0.0; }
+    if (ss_source.kindOffsetWords == NONE) { return ss_source.radius; }
+    let k = base + ss_source.kindOffsetWords;
+    let kind = u32(clamp(ss_points[k], 0.0, 2.0));
+    let cover = ss_source.kindCoverage[kind] * mix(1.0, clamp(ss_points[k + 1u], 0.0, 1.0), ss_source.kindFades[kind]);
+    if (random_unit(pcg_hash(i)) >= cover) { return 0.0; }
+    return ss_source.kindRadii[kind];
+}
+
 /** O centro do ponto `i` da fonte no referencial do quadro de `m`. */
 fn ss_center(i: u32, m: ShadowMatrix) -> vec3f {
     let w = (ss_source.first + i) * ss_source.strideWords + ss_source.posOffsetWords;
@@ -1186,10 +1205,12 @@ fn ss_rect_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_ind
     for (var c = 0u; c < SS_RECT_CHUNK; c++) {
         let i = lid * per + c;
         if (c >= per || i >= count) { break; }
+        let radius = ss_radius(i);
+        if (radius <= 0.0) { continue; }
         let l = sv_light(m, ss_center(i, m));
         // Na vista em perspectiva: o ponto antes do plano próximo não projeta, e o raio vai ao plano pela distância.
         if (m.kind == 1u && l.z < m.near) { continue; }
-        let reach = select(0.0, ss_source.radius / max(sv_metres(m, l.z), 1.0e-6), m.kind == 1u);
+        let reach = select(0.0, radius / max(sv_metres(m, l.z), 1.0e-6), m.kind == 1u);
         lo = min(lo, l.xy - vec2f(reach));
         hi = max(hi, l.xy + vec2f(reach));
     }
@@ -1203,7 +1224,7 @@ fn ss_rect_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_ind
         }
     }
     if (lid != 0u || !live) { return; }
-    // Na vista ortográfica o raio (m) entra aqui; na em perspectiva já entrou por ponto.
+    // Na vista ortográfica o raio (m; o maior da fonte) entra aqui; na em perspectiva já entrou por ponto.
     let r = select(ss_source.radius, 0.0, m.kind == 1u);
     var rect = vec4f(3.0e38, 3.0e38, -3.0e38, -3.0e38);
     if (all(ss_lo[0] <= ss_hi[0])) { rect = vec4f(ss_lo[0] - vec2f(r), ss_hi[0] + vec2f(r)); }
@@ -1227,6 +1248,8 @@ fn ss_pairs_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgr
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= ss_source.count) { return; }
     if (atomicLoad(&sp_scratch[SP_DIRTY_COUNT]) == 0u) { return; }
+    let radius = ss_radius(i);
+    if (radius <= 0.0) { return; }
     for (var v = 0u; v < SV_MAX_VIEWS; v++) {
         if (v >= sp.viewSpan) { break; }
         if (!sp_view_live(v)) { continue; }
@@ -1235,7 +1258,7 @@ fn ss_pairs_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgr
         let l = sv_light(m, center);
         // O raio no plano da vista (na em perspectiva, pela distância; o ponto antes do plano próximo não projeta).
         if (m.kind == 1u && l.z < m.near) { continue; }
-        let r = ss_source.radius / max(sv_metres(m, l.z), 1.0e-6);
+        let r = radius / max(sv_metres(m, l.z), 1.0e-6);
         let n = m.pagesPerLevel;
         let marks = sp_vb(v) + sp.needBase;
         for (var k = 0u; k < SV_MAX_LEVELS; k++) {

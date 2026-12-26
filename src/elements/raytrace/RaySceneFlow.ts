@@ -379,6 +379,41 @@ function sphereEmission(material: Pick<Material, 'particleEmitter'>): number[] {
 /** O layout sem atributos: o desenho dos corpos que não são sistemas de partículas de efeito (a cor do registro). */
 const NO_ATTRIBUTES = particleAttributes(undefined);
 
+/** A função `material` entre os recursos da entidade, se há. */
+function materialFunctionOf(resources: readonly unknown[]): MaterialFunction | undefined {
+    return resources.find((r): r is MaterialFunction => r instanceof MaterialFunction);
+}
+
+/**
+ * O meio da folha que a luz atravessa em linha reta (a extinção e o índice), como campo da instância: o da função
+ * `material` da malha marcada como folha; sem a marca, nada.
+ */
+function throughOf(
+    source: { readonly marks?: number; readonly fn?: MaterialFunction | undefined } | undefined,
+): { through?: readonly [number, number, number, number] } {
+    const straight =
+        ((source?.marks ?? 0) & MATERIAL_LIGHT_THROUGH) !== 0
+            ? source?.fn?.straightLight
+            : undefined;
+    if (straight === undefined) return {};
+    const [r = 0, g = 0, b = 0] = straight.extinction;
+    return { through: [r, g, b, straight.ior] };
+}
+
+/** Há alguma folha que a luz atravessa entre as instâncias? */
+function anyThrough(instances: readonly { readonly through?: unknown }[]): boolean {
+    return instances.some((inst) => inst.through !== undefined);
+}
+
+/** Grava o meio da folha da instância (se ela tem) na última palavra do registro que começa em `base`. */
+function putThrough(
+    floats: Float32Array,
+    inst: { readonly through?: readonly [number, number, number, number] },
+    base: number,
+): void {
+    if (inst.through !== undefined) floats.set(inst.through, base + 12);
+}
+
 /** As marcas da instância das esferas de um corpo de partículas desenhado com `material`. */
 function sphereMarks(material: Pick<Material, 'castsShadow' | 'particleEmitter'>): number {
     return (
@@ -1024,9 +1059,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             }
             b.users.add(entry.entityId);
             this.blasOf.set(entry.entityId, b);
-            const fn = entry.resources.find(
-                (r): r is MaterialFunction => r instanceof MaterialFunction,
-            );
+            const fn = materialFunctionOf(entry.resources);
             this.materialOf.set(entry.entityId, {
                 standard: entry.get(Material) instanceof StandardMaterial,
                 marks: materialMarks(entry.get(Material), fn),
@@ -1314,8 +1347,6 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     ? m.emitterMarks
                     : undefined;
             const material = (emitting ?? m?.marks ?? 0) | (index + 1);
-            const straight =
-                ((m?.marks ?? 0) & MATERIAL_LIGHT_THROUGH) !== 0 ? m?.fn?.straightLight : undefined;
             // Uma instância por posição da faixa (spec 049): o registro e a matriz de cada uma; as demais, uma só.
             (emitting === undefined ? others : emitters).push(
                 ...expandRange(
@@ -1325,9 +1356,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         world,
                         material: material >>> 0,
                         color: [0, 0, 0],
-                        ...(straight === undefined
-                            ? {}
-                            : { through: [...straight.extinction, straight.ior] as const }),
+                        ...throughOf(m),
                     } satisfies Instance,
                     instances,
                 ),
@@ -1357,7 +1386,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         }
         this.instances = [...emitters, ...others, ...plain];
         // Com alguma folha que a luz atravessa em linha reta, a estrutura dá a perda da travessia a `light_transmission`.
-        scene.setLightThrough(this.instances.some((inst) => inst.through !== undefined));
+        scene.setLightThrough(anyThrough(this.instances));
         // Capacidades por todas as instâncias (prontas ou não): ficar pronta não realoca os pools.
         const tlasNodes = Math.max(1, 2 * this.instanceCount - 1);
         const needed: RaySceneCapacity = {
@@ -1477,7 +1506,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 floats.set(inst.color, base + 5);
                 // A âncora em i32 (spec 044): o `Uint32Array` guarda os mesmos bits do complemento de dois.
                 if (inst.anchor !== undefined) words.set(inst.anchor, base + 8);
-                if (inst.through !== undefined) floats.set(inst.through, base + 12);
+                putThrough(floats, inst, base);
             });
             this.work.work.data['ray_scene:sources'] = words;
         }
