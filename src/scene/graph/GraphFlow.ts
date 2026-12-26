@@ -178,6 +178,18 @@ interface Running {
     viewer: boolean;
     /** O último excesso avisado (`chave:pedido;…`): o mesmo excesso não avisa de novo. */
     warned: string;
+    /**
+     * Algum nó do grafo pediu um pool (os atributos do alvo, a faixa de uma peça das cópias): só estes grafos são
+     * refeitos quando um pool é recriado ou uma faixa entra ou sai.
+     */
+    pooled: boolean;
+    /** O grafo lê a vista e foi montado sem câmera ativa: a origem no lugar do referencial (`viewsOrigin`). */
+    origin: boolean;
+    /**
+     * Os parâmetros que o motor preencheu na última escrita (os slots do dono e da geometria consultada nos pools):
+     * quando um pool muda, o grafo só roda de novo se algum deles mudou.
+     */
+    runtime: string;
 }
 
 /**
@@ -805,21 +817,43 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             this.events.emit('graphCapacityExceeded', { entityId: r.entity, sets });
     }
 
-    /** Refaz os grafos cujo alvo tem descritor em pool, com o pool como está ligado agora. */
+    /**
+     * Um pool mudou (recriado, um slot ou uma faixa que entrou ou saiu) ou a câmera ativa entrou ou saiu. São refeitos,
+     * com o que está ligado agora, só os grafos que dependem disso na construção: os que escrevem num pool (os atributos
+     * do alvo, as faixas das peças das cópias: o buffer e o slot ficam nos nós) e os que leem a vista e foram montados
+     * com o outro referencial (sem câmera, a regra da vista é montada com a origem no lugar dela). Os outros ficam com
+     * os buffers e os nós: os parâmetros que o motor preenche (os slots do dono e da geometria consultada nos pools)
+     * são escritos de novo, e o grafo roda outra vez só se algum mudou. Refazer todos recriava os buffers de cada grafo
+     * na capacidade inteira e recalculava tudo a cada pool recriado da cena — numa cena com capim realizado por grafo,
+     * 0,65 GB criados e destruídos a cada vez que a arena dos pools crescia.
+     */
     private rebindPools(ctx: Ctx): void {
         this.bound = ctx.bound.slots.pools;
         this.hasCamera = ctx.bound.slots.camera !== undefined || this.reference === undefined;
         this.camera = ctx.bound.slots.camera?.resource;
-        const pooled = Object.keys(this.targetPools);
-        if (pooled.length === 0 && this.rangeOptions.length === 0) return;
+        let waiting = false;
         for (const [id, r] of this.running) {
-            const uses =
-                this.rangeOptions.length > 0
-                || (r.target?.getDescriptors().some((d) => pooled.includes(d.id)) ?? false);
-            if (!uses) continue;
-            this.release(r);
-            this.running.set(id, this.build(id, r.graph, r.target, r.resources));
+            if (r.pooled || r.origin !== this.viewsOrigin(r.plan)) {
+                this.release(r);
+                this.running.set(id, this.build(id, r.graph, r.target, r.resources));
+                continue;
+            }
+            const before = r.runtime;
+            this.writeInputs(r);
+            waiting ||= r.waiting;
+            if (r.runtime === before) continue;
+            r.stale = true;
+            r.cursor = { step: 0, iteration: 0 };
         }
+        if (waiting) this.armRetry(ctx);
+    }
+
+    /**
+     * O grafo de plano `plan` lê a vista sem câmera ativa: a regra dele é montada com a origem no lugar do referencial
+     * (`referenceOf`), e o grafo é refeito quando a câmera entra.
+     */
+    private viewsOrigin(plan: Running['plan']): boolean {
+        return this.reference !== undefined && !this.hasCamera && plan.tags.has(this.reference.tag);
     }
 
     /** Valores ou topologia mudaram: recria o que mudou e marca para refazer. */
@@ -925,6 +959,9 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             ),
             viewer: plan.tags.has(VIEW_TAG),
             warned: '',
+            pooled: false,
+            origin: this.viewsOrigin(plan),
+            runtime: '',
         };
         this.writeInputs(r);
         // Os nós que pediram o alvo sem a entidade o ter (N2): a saída não grava nada — avisa; quando o alvo entra
@@ -998,6 +1035,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             },
             resources: r.resources,
             poolRange: (resource, descId) => {
+                r.pooled = true;
                 const option = this.rangeOptions.find((x) => x.descId === descId);
                 const pool = option === undefined ? undefined : this.bound?.get(option.poolKey);
                 const range = this.resources.poolRangeOfResource(resource, descId);
@@ -1006,6 +1044,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     : { buffer: pool.buffer, first: range.first, count: range.count };
             },
             targetPool: (descId) => {
+                r.pooled = true;
                 const key = this.targetPools[descId];
                 if (key === undefined || r.target === undefined) return undefined;
                 if (!r.target.getDescriptors().some((d) => d.id === descId)) return undefined;
@@ -1044,6 +1083,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 slotIndex * SetCountSchema.stride,
             );
         }
+        const runtime: number[] = [];
         for (const node of r.plan.nodes) {
             const values = r.graph.values;
             for (const [port, p] of node.points) {
@@ -1055,6 +1095,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                     for (const [param, kind] of Object.entries(def?.runtime ?? {})) {
                         const value = runtimeValue(kind, def?.subject, r.entity, this.environment);
                         if (value === undefined) r.waiting = true;
+                        runtime.push(value ?? -1);
                         data[`${id}_${param}`] = value ?? 0;
                     }
                 }
@@ -1065,6 +1106,7 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 );
             }
         }
+        r.runtime = runtime.join();
     }
 
     private release(r: Running): void {

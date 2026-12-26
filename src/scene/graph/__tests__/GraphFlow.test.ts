@@ -1,16 +1,19 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProbeBodySchema, probeScene } from '../../__tests__/helpers/probeFlow';
 import { Entity } from '../../contracts/Entity';
 import type { Resource } from '../../contracts/Resource';
 import { ResourceState } from '../../contracts/ResourceState';
+import { FieldType } from '../../descriptors/FieldType';
 import type { GPUDescriptor } from '../../descriptors/GPUDescriptor';
+import { StructSchema } from '../../descriptors/StructSchema';
 import type { PipelineDescriptor } from '../../descriptors/PipelineDescriptor';
 import { GraphFlow } from '../GraphFlow';
 import { graphArgument, NodeGraph } from '../NodeGraph';
 import { SetCountSchema } from '../SetCountSchema';
 import { SetGraph } from '../SetGraph';
+import { defineSetNode } from '../SetNode';
 import { add } from './probeGraph';
-import { clock, created, filter, map, sink, source } from './probeSetGraph';
+import { clock, created, filter, map, NUMS, sink, source } from './probeSetGraph';
 
 const chain = (n = 100) =>
     new NodeGraph({
@@ -52,6 +55,27 @@ class ProbeTarget extends Entity implements Resource {
                 id: 'vertices',
                 role: 'storage-rw',
                 schema: ProbeBodySchema,
+                count: 4,
+                upload: 'never',
+            },
+        ];
+    }
+    getPipelineDescriptors(): readonly PipelineDescriptor[] {
+        return [];
+    }
+}
+
+/** Uma peça com faixa num pool (o que as cópias de um grafo escrevem). */
+const ProbePieceSchema = new StructSchema('ProbePiece', { v: FieldType.vec4f });
+class ProbePiece extends Entity implements Resource {
+    state: ResourceState = ResourceState.Uninitialized;
+    getDescriptors(): readonly GPUDescriptor[] {
+        return [
+            {
+                id: 'transform',
+                role: 'storage-rw',
+                schema: ProbePieceSchema,
+                storage: 'pool',
                 count: 4,
                 upload: 'never',
             },
@@ -205,6 +229,62 @@ describe('GraphFlow (spec 031, T068)', () => {
         expect(descriptor?.schema).toBe(SetCountSchema);
         expect(SetCountSchema.unpack(SetCountSchema.pack({ dropped: 7 })).dropped).toBe(7);
         expect(s.flow!.countsOf(999 as never)).toBeUndefined();
+    });
+
+    it('faixa de uma peça que entra: só o grafo que pediu um pool é refeito — o outro guarda instâncias e conjuntos', async () => {
+        const s = await probeScene();
+        const pieces = [new ProbePiece(), new ProbePiece()];
+        s.scene.world.insert(pieces[0]!);
+        const registration = s.scene.flows.register(
+            (ctx) =>
+                new GraphFlow(ctx, {
+                    ranges: [
+                        { type: ProbePiece, descId: 'transform', poolKey: ProbePieceSchema.name },
+                    ],
+                }),
+            { type: 'setGraph', phase: 'transform' },
+        );
+        expect(registration.flow).toBeDefined();
+        // O grafo que não escreve em pool nenhum (a fonte e o destino de prova).
+        const plain = new NodeGraph({
+            nodes: { src: source.with({ n: 8 }), snk: sink },
+            links: [['src.out', 'snk.in']],
+        });
+        // O grafo cujo destino pede a faixa da peça no pool.
+        const ranged = defineSetNode({
+            name: 'probe.ranged',
+            inputs: { in: NUMS },
+            create: (ctx) => {
+                ctx.poolRange(pieces[0]!, 'transform');
+                const i = {
+                    ctx,
+                    update: vi.fn<() => void>(),
+                    record: vi.fn<(frame: unknown) => void>(),
+                    dispose: vi.fn<() => void>(),
+                };
+                created.push(i);
+                return i;
+            },
+        });
+        const pooled = new NodeGraph({
+            nodes: { src: source.with({ n: 8 }), out: ranged },
+            links: [['src.out', 'out.in']],
+        });
+        s.scene.world.insert(new SetGraph({ graph: plain }));
+        s.frame();
+        s.scene.world.insert(new SetGraph({ graph: pooled }));
+        s.frame();
+        expect(created).toHaveLength(4);
+        const [plainSource, plainSink, pooledSource, pooledOut] = created;
+        // Outra peça entra na cena: as faixas do pool mudam.
+        s.scene.world.insert(pieces[1]!);
+        s.frame();
+        expect(plainSource!.dispose).not.toHaveBeenCalled();
+        expect(plainSink!.dispose).not.toHaveBeenCalled();
+        expect(pooledSource!.dispose).toHaveBeenCalledTimes(1);
+        expect(pooledOut!.dispose).toHaveBeenCalledTimes(1);
+        // Só o grafo com pool foi criado de novo: duas instâncias a mais.
+        expect(created).toHaveLength(6);
     });
 
     it('saída da entidade: instâncias liberadas', async () => {
