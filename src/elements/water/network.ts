@@ -314,6 +314,11 @@ export interface WaterNetworkNodes {
     readonly dry: NodeDefinition;
     /** `level(position)`: o nível da água no ponto (o do rio dentro do leito, o do lago), ou −3·10³⁸ sem água. */
     readonly level: NodeDefinition;
+    /**
+     * `over(position, ground)`: a profundidade da água da rede sobre o chão `ground` (o de `channel`) — o nível menos o
+     * chão, zero sem água; numa queda, no máximo a profundidade do leito (a água cai livre, não enche o desnível).
+     */
+    readonly over: NodeDefinition;
     /** `stream(at)`: no ponto do plano `at`, (a velocidade da correnteza em x, a profundidade da água, a velocidade em z). */
     readonly stream: NodeDefinition;
 }
@@ -330,6 +335,10 @@ fn node_water_network_cut(position: vec3f) -> f32 {
 
 fn node_water_network_channel(position: vec3f, ground: f32) -> vec3f {
     return water_network_channel(position.xz, ground);
+}
+
+fn node_water_network_over(position: vec3f, ground: f32) -> f32 {
+    return water_network_over(position.xz, ground);
 }
 
 fn node_water_network_standing(position: vec3f) -> vec3f {
@@ -398,6 +407,14 @@ export function waterNetworkNodes(network: WaterNetwork): WaterNetworkNodes {
                 outputs: { value: 'vec3f' },
                 code: readerCode,
                 fn: 'node_water_network_channel',
+                subject: network,
+            }),
+            over: defineNode({
+                name: `water.network.over.${id}`,
+                inputs: { position: 'vec3f', ground: 'f32' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_water_network_over',
                 subject: network,
             }),
             surface: defineNode({

@@ -642,6 +642,7 @@ export const waterCouplingKernels = Object.freeze({
         requires: [
             ...own,
             positionBlock,
+            timeResource,
             PARTICLE_ALIVE.module,
             couplingRegionOf(C.regionRead),
             C.cells,

@@ -1,6 +1,6 @@
 import type { Entity } from '../../scene/contracts/Entity';
 import { FieldBath } from '../fields/FieldBath';
-import { DiffuseParticles } from '../particles/DiffuseParticles';
+import { DiffuseParticles, type DiffuseParticlesOptions } from '../particles/DiffuseParticles';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { ParticlePhysics } from '../physics/ParticlePhysics';
 import { ParticleRegion } from '../physics/ParticleRegion';
@@ -42,11 +42,10 @@ export interface ParticleWaterOptions {
     readonly look?: Entity<object>;
     /**
      * A espuma, o borrifo e as bolhas da água de partículas (as partículas secundárias, `DiffuseParticles`, com o corpo
-     * da região como origem): nascem onde a água prende ar, na crista e no impacto. Padrão: não — DEFEITO ABERTO: com elas
-     * ligadas aparece uma coluna fina de partículas secundárias subindo ao céu fora da região (cena
-     * `lago-de-montanha`, 4 s depois do toque); a causa ainda não foi achada.
+     * da região como origem): nascem onde a água prende ar, na crista e no impacto. `true`: com os padrões; ou as opções
+     * de `DiffuseParticles` (as faixas dos potenciais, as taxas, a vida, a aparência — na escala da cena). Padrão: não.
      */
-    readonly spray?: boolean;
+    readonly spray?: boolean | Omit<DiffuseParticlesOptions, 'source'>;
 }
 
 /** O que `particleWater` cria, para inserir na cena. */
@@ -118,7 +117,10 @@ export function particleWater(
         radius: options.radius ?? 1.5,
         depth: options.depth ?? 1,
     });
-    const spray = options.spray === true ? new DiffuseParticles({ source: particles }) : undefined;
+    const spray =
+        options.spray === undefined || options.spray === false
+            ? undefined
+            : new DiffuseParticles({ ...(options.spray === true ? {} : options.spray), source: particles });
     return {
         coupling,
         particles,

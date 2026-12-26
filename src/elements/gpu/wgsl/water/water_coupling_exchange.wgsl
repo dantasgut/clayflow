@@ -1,4 +1,4 @@
-// Requer: WORKGROUP_SIZE, BLOCK_SIZE, PARTICLE_ALIVE, water_coupling, water_coupling_region; coupling_cells,
+// Requer: WORKGROUP_SIZE, BLOCK_SIZE, PARTICLE_ALIVE, time, water_coupling, water_coupling_region; coupling_cells,
 // coupling_counters, coupling_free, coupling_particles, coupling_life, coupling_held, shallow_water_state,
 // shallow_water_ground, coupling_foam.
 
@@ -58,8 +58,10 @@ fn coupling_spawn(n: u32, centre: vec2f, base: f32, column: bool, v: vec2f) -> u
             let xz = coupling_place(j, centre);
             at = vec3f(xz.x, base + (f32(j / (m * m)) + 0.5) * coupling.spacing, xz.y);
         } else {
+            // As do mesmo quadro (o quadro lento dá vários passos de uma vez) em lugares seguidos da camada; passando
+            // de uma camada, na de cima.
             let xz = coupling_place(u32(COUPLING_BIRTHS) * coupling_region.age + j, centre);
-            at = vec3f(xz.x, base + 0.5 * coupling.spacing, xz.y);
+            at = vec3f(xz.x, base + (f32(j / (m * m)) + 0.5) * coupling.spacing, xz.y);
         }
         coupling_birth(slot, at, v);
     }
@@ -107,7 +109,14 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     let bed = shallow_water_ground[i].x;
     let east = select(0.0, shallow_water_state[i + 1u].y, c.x + 1 < i32(shallow_water.width));
     let north = select(0.0, shallow_water_state[i + shallow_water.width].z, c.y + 1 < i32(shallow_water.height));
-    let v = 0.5 * vec2f(shallow_water_state[i].y + east, shallow_water_state[i].z + north);
+    var v = 0.5 * vec2f(shallow_water_state[i].y + east, shallow_water_state[i].z + north);
+    // A partícula nasce com a velocidade das águas rasas na célula, até duas vezes a da onda ali (Froude 2, a
+    // profundidade de pelo menos uma partícula): na lâmina fina e na célula de um degrau a velocidade das águas rasas é
+    // a vazão sobre quase nada — dezenas de m/s —, e as que nasciam com ela atravessavam a região pelo ar (o jato
+    // contínuo rente à parede da caixa, no alto do paredão, e o arranque violento ao nascer a região).
+    let limit = 2.0 * sqrt(shallow_water.gravity * max(shallow_water_state[i].x, coupling.spacing));
+    let speed = length(v);
+    if (speed > limit) { v *= limit / speed; }
     if (held.x <= 0.0) {
         // A célula entrou na região (ao nascer, ou com a caixa andando): a água dela (sem o volume dos cascos, que as
         // partículas passam a sentir) vira a coluna de partículas; o que não completa uma partícula fica no resto.
@@ -130,10 +139,17 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
             // camadas cheias: com água caindo pela célula, ou empilhada pelo impacto, a conta punha a que nasce
             // dentro de outras, e o solver as separava de uma vez — uma coluna de gotas subindo ao céu naquele ponto.
             var top = bed;
+            var clear = true;
             if (count > 0) {
                 let peak = f32(atomicLoad(&coupling_cells[COUPLING_CELL_WORDS * i + COUPLING_TOP])) / 1000.0
                     + f32(coupling.anchor.y) * BLOCK_SIZE;
                 top = max(bed, peak + 0.5 * coupling.spacing);
+                // A mais alta bem acima da coluna que a contagem dá (três camadas) é uma gota solta passando pela
+                // célula (o respingo): o nascimento espera ela sair. Nascendo junto dela, as do quadro viravam a mais
+                // alta do seguinte e a entrada do rio subia numa coluna fina, quadro a quadro; nascendo debaixo dela,
+                // pela conta das camadas, caíam dentro de outras e o solver as atirava ao céu.
+                let layers = ceil(f32(count) / f32(coupling.per_side * coupling.per_side)) + 3.0;
+                clear = top <= bed + layers * coupling.spacing;
             }
             // Na célula ao pé de um degrau (uma queda) o relevo de verdade passa do chão dela: nasce acima da vizinha
             // mais alta, fora da rocha.
@@ -144,7 +160,13 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
                 let rim = shallow_water_ground[u32(n.y) * shallow_water.width + u32(n.x)].x;
                 if (rim > bed + 1.5 * shallow_water.cell) { top = max(top, rim); }
             }
-            let born = coupling_spawn(u32(min(owed, COUPLING_BIRTHS)), centre, top, false, v);
+            // O teto é uma camada da célula por passo da física: as águas rasas acumularam o volume de todos os passos do
+            // quadro, e as que nascem no mesmo quadro ficam em lugares seguidos, camada sobre camada, acima da mais
+            // alta. O teto de antes, 2 por quadro, ficava abaixo do que um rio estreito traz (6 m³/s num leito de 4 m
+            // são 2,7 partículas por passo em cada célula da entrada), e valia por quadro: com 4 passos no quadro, um
+            // quarto disso.
+            let births = i32(coupling.per_side * coupling.per_side * max(time.steps, 1u));
+            let born = coupling_spawn(u32(select(0, min(owed, births), clear)), centre, top, false, v);
             held.y -= f32(born) * volume;
             count += i32(born);
         } else if (owed < 0) {

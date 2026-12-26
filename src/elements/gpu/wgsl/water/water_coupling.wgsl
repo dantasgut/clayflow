@@ -56,7 +56,8 @@ const COUPLING_DISSOLVING: u32 = 2u;
 // Onde fica a partícula retirada (o mesmo de `FLUID_RETIRED_Y`: abaixo da cena, fora da busca de vizinhos).
 const COUPLING_PARKED_Y: f32 = -1.0e7;
 
-// Partículas que nascem numa célula por quadro pela troca, no máximo (encher a célula não tem este teto).
+// De quantos lugares da camada anda, a cada quadro, o primeiro lugar das que nascem pela troca (o teto delas é uma
+// camada por passo da física, em `coupling_exchange_main`).
 const COUPLING_BIRTHS: i32 = 2;
 
 fn coupling_cell_count() -> u32 {

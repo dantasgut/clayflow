@@ -51,7 +51,10 @@ export interface WaterNetworkOptions {
     readonly channelWidth?: number;
     /** A profundidade do leito de um rio de 1 m³/s (m): cresce com a vazão à potência 0,36. Padrão 0,6. */
     readonly channelDepth?: number;
-    /** A declividade do leito (m/m) acima da qual o trecho é uma queda. Padrão 0,5. */
+    /**
+     * A declividade do leito (m/m) acima da qual o trecho é uma queda: ali o leito só escava o relevo (antes da face do
+     * degrau, o nicho da queda) e nunca o enche — depois da face a água cai livre até o chão do relevo. Padrão 0,5.
+     */
     readonly fallSlope?: number;
     /** A erosão: com `false` o relevo fica como é e só a rede de água é calculada sobre ele. Padrão `true`. */
     readonly erosion?: boolean;
