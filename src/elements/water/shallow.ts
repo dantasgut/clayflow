@@ -223,9 +223,42 @@ export function shallowWater(options: ShallowWaterOptions, rules: ShallowWaterRu
 const readerCode = wgslModule({
     name: 'node_shallow_water',
     source: /* wgsl */ `
-// A altura da superfície das águas rasas no ponto (5 cm debaixo do chão onde está seco).
+// O nível médio da água das células molhadas em volta da célula \`c\` (as oito vizinhas), e quantas são.
+fn node_shallow_water_around(c: vec2i) -> vec2f {
+    var sum = 0.0;
+    var wet = 0.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let n = c + vec2i(i, j);
+            if (n.x < 0 || n.y < 0 || n.x >= i32(shallow_water.width) || n.y >= i32(shallow_water.height)) { continue; }
+            let k = shallow_water_index(n);
+            if (shallow_water_state[k].x <= shallow_water.dry) { continue; }
+            sum += shallow_water_ground[k].x + shallow_water_state[k].x;
+            wet += 1.0;
+        }
+    }
+    return vec2f(sum / max(wet, 1.0), wet);
+}
+
+// A altura da superfície das águas rasas no ponto. Na célula seca ao lado da água a folha segue plana, no nível das
+// vizinhas molhadas: é o terreno (mais fino que a célula) que a corta na linha da água. Com o vértice seco posto
+// debaixo do chão da célula, a folha mergulhava na margem pelo desenho das células e a borda saía em degraus.
 fn node_shallow_water_surface(position: vec3f) -> f32 {
+    let c = vec2i(round((position.xz - shallow_water.origin) / shallow_water.cell));
+    if (c.x >= 0 && c.y >= 0 && c.x < i32(shallow_water.width) && c.y < i32(shallow_water.height)
+        && shallow_water_state[shallow_water_index(c)].x <= shallow_water.dry) {
+        let near = node_shallow_water_around(c);
+        if (near.y > 0.0) { return near.x; }
+    }
     return shallow_water_at(position.xz).x;
+}
+
+// 1 onde a célula do ponto está seca e não tem vizinha molhada (o vértice sai da malha), 0 no resto.
+fn node_shallow_water_ashore(position: vec3f) -> f32 {
+    let c = vec2i(round((position.xz - shallow_water.origin) / shallow_water.cell));
+    if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) { return 1.0; }
+    if (shallow_water_state[shallow_water_index(c)].x > shallow_water.dry) { return 0.0; }
+    return select(1.0, 0.0, node_shallow_water_around(c).y > 0.0);
 }
 
 // No ponto do plano \`at\`: (a velocidade em x, a profundidade, a velocidade em z).
@@ -289,6 +322,8 @@ export interface ShallowWaterNodes {
     readonly held: NodeDefinition;
     /** `foam(position)`: a cobertura de espuma da água no ponto (0 a 1). */
     readonly foam: NodeDefinition;
+    /** `ashore(position)`: 1 onde o ponto está no seco e longe da água (o vértice sai da malha), 0 no resto. */
+    readonly ashore: NodeDefinition;
     /** `drop(position)`: 1 onde o ponto fica na face de uma queda (a malha da superfície não tem face ali), 0 no resto. */
     readonly drop: NodeDefinition;
 }
@@ -337,6 +372,14 @@ export function shallowWaterNodes(water: ShallowWater): ShallowWaterNodes {
                 fn: 'node_shallow_water_foam',
                 subject: water,
             }),
+            ashore: defineNode({
+                name: `water.shallow.ashore.${id}`,
+                inputs: { position: 'vec3f' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_shallow_water_ashore',
+                subject: water,
+            }),
             drop: defineNode({
                 name: `water.shallow.drop.${id}`,
                 inputs: { position: 'vec3f' },
@@ -374,6 +417,9 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             // Onde a água é de partículas (a região da água acionada), a malha tem um buraco: a superfície ali é a
             // das partículas. A regra lê o ponto do corpo antes de a altura entrar (a grade plana).
             held: shallowWaterNodes(water).held,
+            // Fora da água (a célula seca sem vizinha molhada) a malha também não existe.
+            ashore: shallowWaterNodes(water).ashore,
+            away: nodes.math.max,
             // Na face de uma queda a malha não tem face: a água que cai é a das partículas.
             edge: shallowWaterNodes(water).drop,
             fall: deleteGeometry('face'),
@@ -391,7 +437,10 @@ export function shallowWaterSurface(water: ShallowWater): SetGraph {
             ['level.value', 'lift.height'],
             ['grid.mesh', 'lift.mesh'],
             ['world.value', 'held.position'],
-            ['held.value', 'open.selection'],
+            ['world.value', 'ashore.position'],
+            ['held.value', 'away.a'],
+            ['ashore.value', 'away.b'],
+            ['away.value', 'open.selection'],
             ['lift.mesh', 'open.mesh'],
             ['world.value', 'edge.position'],
             ['edge.value', 'fall.selection'],
