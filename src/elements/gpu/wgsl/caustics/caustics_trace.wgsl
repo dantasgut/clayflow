@@ -250,6 +250,7 @@ fn caustics_instance_box(k: u32) -> CausticsBox {
     var sp = 1u;
     var visits = 0u;
     loop {
+        if (visits >= RAY_MAX_VISITS) { break; }
         if (sp == 0u) { break; }
         sp -= 1u;
         visits += 1u;
