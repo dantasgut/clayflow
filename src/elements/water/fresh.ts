@@ -1,6 +1,6 @@
 import { NodeGraph, graphArgument } from '../../scene/graph/NodeGraph';
 import { SetGraph } from '../../scene/graph/SetGraph';
-import { MaterialFunction } from '../extension/MaterialFunction';
+import { MaterialFunction, straightLightExtinction } from '../extension/MaterialFunction';
 import { GraphGeometry } from '../geometry/GraphGeometry';
 import { cellsMesh, deleteGeometry, nodes, storeAttribute } from '../nodes';
 import { SHALLOW_WATER_CHANNELS } from './shallow';
@@ -125,20 +125,25 @@ export interface FreshWaterOptions {
 
 /**
  * O material da água doce: a interface (reflexo e refração pelo índice) e a absorção pela distância percorrida na
- * água — o fundo do rio e do lago se vê através dela, mais escuro e mais verde com a profundidade. Vai na entidade de
+ * água — o fundo do rio e do lago se vê através dela, mais escuro e mais verde com a profundidade. A luz das fontes
+ * chega ao fundo em linha reta com a mesma perda (`straightLight`: a malha não projeta sombra). Vai na entidade de
  * `freshWaters` com um `StandardMaterial`.
  */
 export function freshWater(options: FreshWaterOptions = {}): MaterialFunction {
     const ior = options.ior ?? 1.333;
     const roughness = options.roughness ?? 0.06;
+    const color: [number, number, number] = [...(options.color ?? [0.55, 0.78, 0.62])];
+    const depth = options.depth ?? 1;
     return new MaterialFunction({
+        // A luz das fontes atravessa a folha em linha reta até o fundo, com o Fresnel e a absorção do meio.
+        straightLight: { ior, extinction: straightLightExtinction(color, depth) },
         graph: new NodeGraph({
             nodes: {
                 reflect: nodes.bsdf.dielectric.with({ ior, roughness }),
                 transmit: nodes.bsdf.transmission.with({
                     ior,
-                    color: [...(options.color ?? [0.55, 0.78, 0.62])],
-                    depth: options.depth ?? 1,
+                    color,
+                    depth,
                     roughness,
                 }),
                 surface: nodes.closure.add,

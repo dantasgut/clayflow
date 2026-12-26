@@ -1,6 +1,6 @@
 import { NodeGraph, graphArgument } from '../../scene/graph/NodeGraph';
 import { SetGraph } from '../../scene/graph/SetGraph';
-import { MaterialFunction } from '../extension/MaterialFunction';
+import { MaterialFunction, straightLightExtinction } from '../extension/MaterialFunction';
 import { GraphGeometry } from '../geometry/GraphGeometry';
 import { cellsMesh, nodes, storeAttribute } from '../nodes';
 import { Ocean, type OceanOptions } from './Ocean';
@@ -128,6 +128,12 @@ export function ocean(options: OceanSurfaceOptions = {}): Ocean {
     return sea;
 }
 
+/**
+ * O espalhamento da água pura por metro (o padrão do nó `closure.mediumScatter`: b(λ) a 650, 550 e 450 nm), o do mar
+ * sem `scatter`.
+ */
+const PURE_WATER_SCATTER: readonly [number, number, number] = [0.000927, 0.001908, 0.004541];
+
 /** Opções de `seaWater`. */
 export interface SeaWaterOptions {
     /** O índice de refração. Padrão 1,34 (água do mar). */
@@ -146,24 +152,29 @@ export interface SeaWaterOptions {
 /**
  * O material da água do mar: a interface (reflexo e refração pelo índice), a absorção pela distância percorrida na
  * água, o espalhamento do meio, e a normal das ondas do `Ocean` por pixel (todas as ondas que o pixel representa — as
- * menores que ele entram como rugosidade da interface, pela variância das inclinações delas no espectro). Vai na entidade do mar com um `StandardMaterial`.
+ * menores que ele entram como rugosidade da interface, pela variância das inclinações delas no espectro). A luz das
+ * fontes chega ao fundo em linha reta com a perda da travessia (`straightLight`: a malha não projeta sombra). Vai na
+ * entidade do mar com um `StandardMaterial`.
  */
 export function seaWater(options: SeaWaterOptions = {}): MaterialFunction {
     const ior = options.ior ?? 1.34;
+    const color: [number, number, number] = [...(options.color ?? [0.64, 0.94, 0.98])];
+    const depth = options.depth ?? 1;
+    const scatter: [number, number, number] = [...(options.scatter ?? PURE_WATER_SCATTER)];
     return new MaterialFunction({
+        // A luz das fontes atravessa a folha em linha reta até o fundo, com o Fresnel e a extinção do meio.
+        straightLight: { ior, extinction: straightLightExtinction(color, depth, scatter) },
         graph: new NodeGraph({
             nodes: {
                 s: nodes.input.surfaceSample(),
                 reflect: nodes.bsdf.dielectric.with({ ior, roughness: 0 }),
                 transmit: nodes.bsdf.transmission.with({
                     ior,
-                    color: [...(options.color ?? [0.64, 0.94, 0.98])],
-                    depth: options.depth ?? 1,
+                    color,
+                    depth,
                 }),
                 surface: nodes.closure.add,
-                medium: nodes.closure.mediumScatter.with(
-                    options.scatter === undefined ? {} : { scatter: [...options.scatter] },
-                ),
+                medium: nodes.closure.mediumScatter.with({ scatter }),
                 width: nodes.water.planeFootprint,
                 waves: nodes.water.oceanNormal,
                 rough: nodes.water.oceanRoughness,

@@ -17,6 +17,7 @@ import { setCommon } from '../nodes/set/shaders';
 import { SetNodeKernels } from '../nodes/set/SetNodeKernels';
 import type { ReliefRule } from './network';
 import { ShallowWater, type ShallowWaterOptions } from './ShallowWater';
+import { WaterWetness } from './WaterWetness';
 import { shallowWaterFoamResource, shallowWaterHeldResource, shallowWaterSample } from './shaders';
 
 // As águas rasas montadas pelo caminho de autoria (spec 050, US5): o grafo que grava o chão, a fonte, o nível imposto e
@@ -217,6 +218,8 @@ export function shallowWaterGraph(water: ShallowWater, rules: ShallowWaterRules)
 export function shallowWater(options: ShallowWaterOptions, rules: ShallowWaterRules): ShallowWater {
     const water = new ShallowWater(options);
     water.add(new SetGraph({ graph: shallowWaterGraph(water, rules) }));
+    // A margem molhada: o que a água cobre e a faixa logo acima da linha dela, em qualquer material da cena.
+    water.add(new WaterWetness());
     return water;
 }
 

@@ -47,6 +47,14 @@ fn ray_instance_moved_at(word: u32) -> bool {
     return ray_bvh[word + 10u].word.z != 0u;
 }
 
+/**
+ * O meio da folha que a luz das fontes atravessa em linha reta (`RAY_INSTANCE_LIGHT_THROUGH`): a extinção por metro
+ * (rgb) e o índice de refração (w); 0 nas outras instâncias.
+ */
+fn ray_instance_through_at(word: u32) -> vec4f {
+    return bitcast<vec4f>(ray_bvh[word + 11u].word);
+}
+
 /** Só a matriz mundo → objeto de uma instância. */
 fn ray_instance_to_object_at(word: u32) -> mat4x4f {
     return ray_matrix_at(word);

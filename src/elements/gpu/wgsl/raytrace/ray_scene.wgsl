@@ -106,6 +106,15 @@ fn ray_blas_hit(blas: vec4u, leaf_size: u32, o: vec3f, d: vec3f, t_max: f32, fir
 // As marcas de instância que os raios que não são de sombra pulam (0: nenhuma; ver `ray_scene_gather`).
 var<private> ray_scene_passes: u32;
 
+// As marcas de instância que o raio exige (0: nenhuma): com alguma, só as instâncias que a têm valem
+// (`ray_light_through`: só as folhas que a luz atravessa em linha reta).
+var<private> ray_scene_only_marks: u32;
+
+// Quem chama `light_transmission` já contou as folhas que a luz atravessa em linha reta no caminho até o ponto (os
+// fótons das cáusticas: a saída deles fica antes de toda folha, e a reta da célula já achou a folha que cruza):
+// `ray_light_through` não lança o raio dela e devolve 1.
+var<private> ray_scene_sheets_counted: bool;
+
 // Quem consulta uma geometria só (spec 049: o grafo de geometria que lança raios ou pergunta a distância a outra): a
 // faixa de registros `Renderable` `[primeiro, primeiro + quantos)` cujas instâncias valem. `quantos = 0` (o padrão): todas.
 var<private> ray_scene_only: vec2u;
@@ -141,6 +150,7 @@ fn ray_scene_trace(origin: vec3f, dir: vec3f, t_max: f32, first: bool, exclude: 
             if (first && (ids.w & RAY_INSTANCE_NO_SHADOW) != 0u) { continue; }
             if (!first && (ids.w & RAY_INSTANCE_SHADOW_ONLY) != 0u) { continue; }
             if (!first && (ids.w & ray_scene_passes) != 0u) { continue; }
+            if (ray_scene_only_marks != 0u && (ids.w & ray_scene_only_marks) == 0u) { continue; }
             let bw = ray_scene_info.blasFirst + ids.x * RAY_BLAS_WORDS;
             let to_object = ray_instance_to_object_at(iw);
             let o = (to_object * vec4f(origin, 1.0)).xyz;
@@ -253,6 +263,46 @@ fn ray_scene_gather(origin: vec3f, dir: vec3f, t_max: f32) -> RayHit {
     let hit = ray_scene_hit(origin, dir, t_max);
     ray_scene_passes = 0u;
     return hit;
+}
+
+/**
+ * O acerto mais próximo sem as folhas que a luz das fontes atravessa em linha reta (`RAY_INSTANCE_LIGHT_THROUGH`): onde
+ * a luz chega em linha reta depois delas.
+ */
+fn ray_scene_hit_past_sheets(origin: vec3f, dir: vec3f, t_max: f32) -> RayHit {
+    ray_scene_passes = RAY_INSTANCE_LIGHT_THROUGH;
+    let hit = ray_scene_hit(origin, dir, t_max);
+    ray_scene_passes = 0u;
+    return hit;
+}
+
+/** A luz das fontes atravessa a instância `instance` em linha reta (`RAY_INSTANCE_LIGHT_THROUGH`)? `NONE`: não. */
+fn ray_scene_light_through(instance: u32) -> bool {
+    if (instance == NONE) { return false; }
+    let ids = ray_instance_ids_at(ray_scene_info.instanceFirst + instance * RAY_INSTANCE_WORDS);
+    return (ids.w & RAY_INSTANCE_LIGHT_THROUGH) != 0u;
+}
+
+/**
+ * A fração da luz que atravessa em linha reta a folha `instance` (`RAY_INSTANCE_LIGHT_THROUGH`; o meio na última
+ * palavra dela): 1 − Fresnel dielétrico exato (não polarizado) pelo cosseno `cos_i` da luz com a normal da folha e
+ * pelo índice do meio — entrando nele (`entering`: do ar para o meio) ou saindo (acima do ângulo crítico, nada) —, e
+ * Beer–Lambert pelo caminho `path` (m) dentro do meio.
+ */
+fn ray_scene_sheet_loss(instance: u32, cos_i: f32, path: f32, entering: bool) -> vec3f {
+    let medium = ray_instance_through_at(ray_scene_info.instanceFirst + instance * RAY_INSTANCE_WORDS);
+    let ior = max(medium.w, 1.0);
+    let eta = select(1.0 / ior, ior, entering);
+    let c = clamp(cos_i, 0.0, 1.0);
+    let g2 = eta * eta - 1.0 + c * c;
+    var fresnel = 1.0;
+    if (g2 >= 0.0) {
+        let g = sqrt(g2);
+        let a = (g - c) / max(g + c, 1e-12);
+        let b = (c * (g + c) - 1.0) / (c * (g - c) + 1.0);
+        fresnel = 0.5 * a * a * (1.0 + b * b);
+    }
+    return (1.0 - fresnel) * exp(-medium.xyz * max(path, 0.0));
 }
 
 /** A instância `instance` tem material que pode emitir (spec 042, R9)? `NONE`: não. */

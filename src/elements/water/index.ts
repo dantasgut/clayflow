@@ -33,6 +33,7 @@ export {
     type FreshWaterSurfaceOptions,
 } from './fresh';
 export { ShallowWater, type ShallowWaterData, type ShallowWaterOptions } from './ShallowWater';
+export { WaterWetness } from './WaterWetness';
 export { ShallowWaterFlow, type ShallowWaterSlots } from './ShallowWaterFlow';
 export {
     NO_LEVEL,

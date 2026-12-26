@@ -140,7 +140,18 @@ describe('Caustics (spec 034, T067c)', () => {
         expect(trace).toContain('let h = p[a] - (n[u] * (cu - p[u]) + n[v] * (cv - p[v])) / n[a];');
         // A variável de controle: a direta em linha reta subtraída onde a linha reta do fóton chega depois da água, na
         // pegada exata da célula da grade.
-        expect(trace).toContain('-light_rgb * light_transmission(light, straight.position), 0.0);');
+        expect(trace).toContain('let medium = light_transmission(light, straight.position);');
+        expect(trace).toContain('-light_rgb * through * medium, 0.0);');
+        // A folha de água ampla que a luz atravessa em linha reta (spec 050): a retirada vai para a primeira superfície
+        // depois dela, com a perda da travessia pela mesma regra do desenho, sem outro raio.
+        expect(trace).toContain('let sheet = ray_scene_light_through(straight.instance);');
+        expect(trace).toContain('straight = ray_scene_hit_past_sheets(o, d, 1e6);');
+        expect(trace).toContain(
+            'through = ray_scene_sheet_loss(crossing.instance, abs(dot(crossing.normal, d)), straight.t - crossing.t, true);',
+        );
+        expect(trace).toContain(
+            'if (!sheet && !ray_volume_hit(o, d, straight.t, -1).hit) { return; }',
+        );
         expect(trace).toContain(
             'bitcast<vec3u>(vec3i(round(clamp(rgb, vec3f(-16.0), vec3f(16.0)) * CAUSTICS_ONE)))',
         );

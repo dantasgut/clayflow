@@ -294,6 +294,8 @@ interface Instance {
     readonly color: readonly [number, number, number];
     /** A âncora das esferas de partículas (spec 044, `vec4i`); sem ela, 0. */
     readonly anchor?: readonly number[];
+    /** O meio da folha que a luz atravessa em linha reta (a extinção por metro e o índice); sem ele, 0. */
+    readonly through?: readonly [number, number, number, number];
 }
 
 /** Material de uma entidade: `StandardMaterial` (o slot aponta o pool dele) e a função `material`, se houver. */
@@ -334,19 +336,30 @@ const MATERIAL_EMITTER = 0x08000000;
  * partículas que emitem luz — os raios de quem junta luz passam por elas.
  */
 const MATERIAL_POINT_EMITTER = 0x04000000;
-/** As marcas da instância de uma malha com o material `material` (lidas na inserção, como os grupos de desenho). */
-function materialMarks(material: Material): number {
+/**
+ * Bit das instâncias que a luz das fontes atravessa em linha reta (o `RAY_INSTANCE_LIGHT_THROUGH` do WGSL; a função
+ * `material` com `straightLight`: a folha de água ampla): não projetam sombra (levam também `MATERIAL_NO_SHADOW`) e
+ * quem ilumina um ponto do outro lado aplica a perda da travessia (`ray_light_through`, o meio na última palavra).
+ */
+const MATERIAL_LIGHT_THROUGH = 0x02000000;
+/**
+ * As marcas da instância de uma malha com o material `material` e a função `fn` (lidas na inserção, como os grupos de
+ * desenho).
+ */
+function materialMarks(material: Material, fn: MaterialFunction | undefined): number {
+    const straight = fn?.straightLight !== undefined && material.topology === 'triangle-list';
     return (
         ((material instanceof StandardMaterial ? MATERIAL_STANDARD : 0)
-            | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)
+            | (material.castsShadow && !straight ? 0 : MATERIAL_NO_SHADOW)
+            | (straight ? MATERIAL_LIGHT_THROUGH : 0)
             | (material.topology === 'triangle-list' ? 0 : MATERIAL_SHADOW_ONLY))
         >>> 0
     );
 }
 
 /** As marcas da instância de uma malha cuja função `material` pode emitir; `undefined` na que só tapa luz. */
-function emitterMarks(material: Material): number | undefined {
-    const marks = materialMarks(material);
+function emitterMarks(material: Material, fn: MaterialFunction | undefined): number | undefined {
+    const marks = materialMarks(material, fn);
     return (marks & MATERIAL_SHADOW_ONLY) !== 0 ? undefined : (marks | MATERIAL_EMITTER) >>> 0;
 }
 
@@ -1011,13 +1024,14 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             }
             b.users.add(entry.entityId);
             this.blasOf.set(entry.entityId, b);
+            const fn = entry.resources.find(
+                (r): r is MaterialFunction => r instanceof MaterialFunction,
+            );
             this.materialOf.set(entry.entityId, {
                 standard: entry.get(Material) instanceof StandardMaterial,
-                marks: materialMarks(entry.get(Material)),
-                emitterMarks: emitterMarks(entry.get(Material)),
-                fn: entry.resources.find(
-                    (r): r is MaterialFunction => r instanceof MaterialFunction,
-                ),
+                marks: materialMarks(entry.get(Material), fn),
+                emitterMarks: emitterMarks(entry.get(Material), fn),
+                fn,
             });
         }
         this.layoutDirty = true;
@@ -1300,6 +1314,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     ? m.emitterMarks
                     : undefined;
             const material = (emitting ?? m?.marks ?? 0) | (index + 1);
+            const straight =
+                ((m?.marks ?? 0) & MATERIAL_LIGHT_THROUGH) !== 0 ? m?.fn?.straightLight : undefined;
             // Uma instância por posição da faixa (spec 049): o registro e a matriz de cada uma; as demais, uma só.
             (emitting === undefined ? others : emitters).push(
                 ...expandRange(
@@ -1309,6 +1325,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         world,
                         material: material >>> 0,
                         color: [0, 0, 0],
+                        ...(straight === undefined
+                            ? {}
+                            : { through: [...straight.extinction, straight.ior] as const }),
                     } satisfies Instance,
                     instances,
                 ),
@@ -1337,6 +1356,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             });
         }
         this.instances = [...emitters, ...others, ...plain];
+        // Com alguma folha que a luz atravessa em linha reta, a estrutura dá a perda da travessia a `light_transmission`.
+        scene.setLightThrough(this.instances.some((inst) => inst.through !== undefined));
         // Capacidades por todas as instâncias (prontas ou não): ficar pronta não realoca os pools.
         const tlasNodes = Math.max(1, 2 * this.instanceCount - 1);
         const needed: RaySceneCapacity = {
@@ -1456,6 +1477,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 floats.set(inst.color, base + 5);
                 // A âncora em i32 (spec 044): o `Uint32Array` guarda os mesmos bits do complemento de dois.
                 if (inst.anchor !== undefined) words.set(inst.anchor, base + 8);
+                if (inst.through !== undefined) floats.set(inst.through, base + 12);
             });
             this.work.work.data['ray_scene:sources'] = words;
         }

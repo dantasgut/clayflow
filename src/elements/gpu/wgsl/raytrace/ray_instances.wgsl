@@ -104,6 +104,8 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
     ray_bvh_out[w + 8u].word = vec4u(src.x, src.y, src.w, flags);
     ray_bvh_out[w + 9u].word = bitcast<vec4u>(vec4f(albedo.rgb, roughness));
     ray_bvh_out[w + 10u].word = vec4u(bitcast<u32>(metallic), fn_slot, select(0u, 1u, moved), 0u);
+    // O meio da folha que a luz das fontes atravessa em linha reta (a extinção por metro e o índice; 0 nas outras).
+    ray_bvh_out[w + 11u].word = bitcast<vec4u>(source.through);
     ray_aabbs[i * 2u] = vec4f(lo, 0.0);
     ray_aabbs[i * 2u + 1u] = vec4f(hi, 0.0);
     return array<vec3f, 2>(lo, hi);

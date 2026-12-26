@@ -1067,18 +1067,16 @@ async function caseBed(): Promise<void> {
         stepsPerFrame: 2,
     });
     s.app.world.insert(reach.water);
-    s.app.world.insert(
-        reach.surface
-            .add(new StandardMaterial())
-            .add(freshWater())
-            .add(new Transform({ position: [...reach.water.center, 1] })),
-    );
+    // As transformações das duas malhas de água: a medida da luz pela água as tira de cima do leito e as repõe.
+    const reachAt = new Transform({ position: [...reach.water.center, 1] });
+    const freshAt = new Transform();
+    s.app.world.insert(reach.surface.add(new StandardMaterial()).add(freshWater()).add(reachAt));
     if (withFresh)
         s.app.world.insert(
             freshWaters(network, { cells: 64, nearResolution: 0.5, extent: 4000, skip: reach.box })
                 .add(new StandardMaterial())
                 .add(freshWater())
-                .add(new Transform()),
+                .add(freshAt),
         );
     s.eye.data.position = [middle[0], at(top, 1) + 30, middle[1], 1];
     await s.app.whenReady({ timeoutMs: 120_000 });
@@ -1211,6 +1209,203 @@ async function caseBed(): Promise<void> {
     check(
         lowest > 0.15 * still.dry,
         `fundo: a luz do fundo não some com a câmera andando (${(lowest / still.dry).toFixed(3)} do chão seco no mínimo)`,
+    );
+
+    // ── A luz do sol pela água em linha reta (spec 050) ─────────────────────────────────────────────────────────────
+    // O leito debaixo da malha de água recebe o sol com a perda da travessia (1 − Fresnel na interface e Beer–Lambert
+    // pelo caminho na água); onde há fótons das cáusticas, eles corrigem a linha reta sem somar luz. A medida é a parte
+    // do sol na imagem (com o sol menos sem ele), em valores lineares (o operador de tons linear), nos mesmos pixels com
+    // a água e com as malhas de água tiradas de cima do leito: a razão é a perda da travessia, sem a cor do chão.
+    const renderer = s.app.defaults.renderer;
+    const caustics = renderer.causticsResource;
+    const sun = [...s.app.world.allRecords()]
+        .flatMap((record) => record.resources)
+        .find((r): r is DirectionalLight => r instanceof DirectionalLight)!;
+    const sunIntensity = sun.data.intensity;
+    renderer.output.data.operator = 'linear';
+    // Sem os mapas de sombra do sol nesta medida: o leito é plano e nada o tapa, e as páginas de sombra sobre o
+    // relevo junto ao rio têm hoje blocos escuros que entrariam na referência (o leito sem a água).
+    sun.data.castShadow = 0;
+    const hasCaustics = s.app.world.entityIdOfResource(caustics) !== undefined;
+    check(hasCaustics, 'fundo: a cena tem as cáusticas (a malha de água as traz)');
+    const [W, Hh] = [s.app.canvas.width, s.app.canvas.height];
+    const tanHalf = Math.tan(Math.PI / 6);
+    type V3 = [number, number, number];
+    const cross = (a: V3, b: V3): V3 => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    const unit = (a: V3): V3 => {
+        const l = Math.hypot(a[0], a[1], a[2]);
+        return [a[0] / l, a[1] / l, a[2] / l];
+    };
+    /** Os pixels sobre a água (com a profundidade e o cosseno da vista com a vertical) e sobre o chão seco. */
+    const classify = (
+        eye: V3,
+        target: V3,
+        up: V3,
+    ): { wet: { k: number; d: number; cosV: number }[]; dry: number[] } => {
+        s.eye.data.position = [...eye, 1];
+        s.eye.data.rotation = Transform.lookRotation(eye, target, up);
+        const f = unit([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
+        const r = unit(cross(f, up));
+        const u = cross(r, f);
+        const out = { wet: [] as { k: number; d: number; cosV: number }[], dry: [] as number[] };
+        for (let py = 0; py < Hh; py++)
+            for (let px = 0; px < W; px++) {
+                const [nx, ny] = [
+                    (((px + 0.5) / W) * 2 - 1) * tanHalf * (W / Hh),
+                    (1 - ((py + 0.5) / Hh) * 2) * tanHalf,
+                ];
+                const dir = unit([
+                    f[0] + r[0] * nx + u[0] * ny,
+                    f[1] + r[1] * nx + u[1] * ny,
+                    f[2] + r[2] * nx + u[2] * ny,
+                ]);
+                if (dir[1] > -1e-3) continue;
+                const t = (level - eye[1]) / dir[1];
+                const [x, z] = [eye[0] + dir[0] * t, eye[2] + dir[2] * t];
+                const [i, j] = [Math.round((x - origin[0]) / RC), Math.round((z - origin[1]) / RC)];
+                if (i < 3 || j < 3 || i >= RN - 3 || j >= RN - 3) continue;
+                let [wet, dry] = [true, true];
+                for (let dj = -2; dj <= 2; dj++)
+                    for (let di = -2; di <= 2; di++) {
+                        const h = depth(i + di, j + dj);
+                        wet = wet && h > 0.3;
+                        dry = dry && h < 1e-3;
+                    }
+                if (wet) out.wet.push({ k: 4 * (py * W + px), d: depth(i, j), cosV: -dir[1] });
+                else if (dry) out.dry.push(4 * (py * W + px));
+            }
+        return out;
+    };
+    /** A imagem em valores lineares (rgb por pixel), depois de `frames` quadros. */
+    const linear = async (frames: number): Promise<Float32Array> => {
+        for (let k = 0; k < frames; k++) {
+            s.app.step(1 / 60);
+            await nextGpuFrame(s.app);
+        }
+        s.app.step(1 / 60);
+        const img = capture(s.app.canvas);
+        const out = new Float32Array(img.data.length);
+        for (let k = 0; k < img.data.length; k++) {
+            const c = img.data[k]! / 255;
+            out[k] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        }
+        return out;
+    };
+    /** A luminância somada da parte do sol (`lit` − `unlit`) nos pixels `at`, cada um vezes `gain(k)` por canal. */
+    const sunPart = (
+        lit: Float32Array,
+        unlit: Float32Array,
+        at: readonly number[],
+        gain?: (index: number) => V3,
+    ): number => {
+        let sum = 0;
+        at.forEach((k, index) => {
+            const g = gain?.(index) ?? [1, 1, 1];
+            sum += luminanceLinear([0, 1, 2].map((q) => (lit[k + q]! - unlit[k + q]!) * g[q]!));
+        });
+        return sum;
+    };
+    const near = classify([wx, level + H, wz], [wx, level, wz], [0, 0, -1]);
+    const nearWet = near.wet.map((p) => p.k);
+    // Com as cáusticas, sem elas, e sem o sol.
+    const withPhotons = await linear(60);
+    caustics.enabled = false;
+    const straight = await linear(60);
+    sun.data.intensity = 0;
+    const unlit = await linear(60);
+    // As malhas de água fora de cima do leito (1 km abaixo): o mesmo leito com o sol inteiro.
+    const lower = (by: number): void => {
+        for (const at of [reachAt, freshAt]) {
+            const p = at.data.position;
+            at.data.position = [p[0]!, p[1]! + by, p[2]!, 1];
+        }
+    };
+    lower(-1000);
+    const bareUnlit = await linear(60);
+    sun.data.intensity = sunIntensity;
+    const bare = await linear(60);
+    lower(1000);
+    // O esperado por pixel e por canal, para o leito visto pela água contra o mesmo leito sem ela (a parte do sol):
+    // na ida, a luz entra pela superfície plana no ângulo do sol e segue em linha reta até o leito (1 − Fresnel e
+    // Beer–Lambert pelo caminho d / cos(sol)); na volta, a vista sai refratada pela superfície (Beer–Lambert pelo
+    // caminho d / cos(refratado), 1 − Fresnel) e a radiância que passa da água para o ar cai por 1 / n² (o feixe abre).
+    // A absorção é a do material (`freshWater`: a cor (0,55, 0,78, 0,62) em 1 m) e o índice 1,333.
+    const ior = 1.333;
+    const sigma = [0.55, 0.78, 0.62].map((c) => -Math.log(c));
+    const fresnel = (cos: number): number => {
+        const g = Math.sqrt(ior * ior - 1 + cos * cos);
+        const [a, b] = [(g - cos) / (g + cos), (cos * (g + cos) - 1) / (cos * (g - cos) + 1)];
+        return 0.5 * a * a * (1 + b * b);
+    };
+    const sunDir = unit([-0.4, -0.7, -0.3]);
+    const cosL = -sunDir[1];
+    /** A fração do sol que chega ao leito sob `d` metros de água, por canal (a ida). */
+    const lightLoss = (d: number): V3 =>
+        sigma.map((e) => (1 - fresnel(cosL)) * Math.exp((-e * d) / cosL)) as V3;
+    /** A ida e a volta: o leito visto pela água sobre o mesmo leito sem ela. */
+    const lossOf = (p: { d: number; cosV: number }): V3 => {
+        const cosT = Math.sqrt(1 - (1 - p.cosV * p.cosV) / (ior * ior));
+        const back = (1 - fresnel(p.cosV)) / (ior * ior);
+        const light = lightLoss(p.d);
+        return sigma.map((e, q) => light[q]! * back * Math.exp((-e * p.d) / cosT)) as V3;
+    };
+    const whole = sunPart(bare, bareUnlit, nearWet);
+    const expected = sunPart(bare, bareUnlit, nearWet, (index) => lossOf(near.wet[index]!)) / whole;
+    const got = sunPart(straight, unlit, nearWet) / whole;
+    const gotPhotons = sunPart(withPhotons, unlit, nearWet) / whole;
+    const meanDepth = near.wet.reduce((a, p) => a + p.d, 0) / Math.max(near.wet.length, 1);
+    log(
+        `  o leito ao sol visto pela água, como fração do mesmo leito sem a água (${near.wet.length} pixels, ${meanDepth.toFixed(2)} m de água em média): sem as cáusticas ${got.toFixed(3)}, com elas ${gotPhotons.toFixed(3)}; o esperado pela fórmula ${expected.toFixed(3)} (só a ida, a fração do sol que chega ao leito: ${luminanceLinear(lightLoss(meanDepth)).toFixed(3)})`,
+    );
+    check(near.wet.length > 5000 && whole > 0, 'fundo: há leito debaixo da água para medir o sol');
+    check(
+        Math.abs(got / expected - 1) <= 0.15,
+        `fundo: sem as cáusticas o sol chega ao leito em linha reta com a perda da travessia (${got.toFixed(3)} contra ${expected.toFixed(3)}, ±15 %)`,
+    );
+    check(
+        Math.abs(gotPhotons / got - 1) <= 0.15,
+        `fundo: com as cáusticas o fluxo no leito é o mesmo (${gotPhotons.toFixed(3)} contra ${got.toFixed(3)} sem elas, ±15 %)`,
+    );
+    // O leito e o chão seco na mesma imagem (a parte do sol), de perto: a referência da medida de longe.
+    const nearRatio =
+        sunPart(withPhotons, unlit, nearWet)
+        / near.wet.length
+        / (sunPart(withPhotons, unlit, near.dry) / Math.max(near.dry.length, 1));
+    // De longe: a câmera a 100 m para o lado e 100 m acima do mesmo ponto (141 m dele; fora do alcance dos fótons).
+    caustics.enabled = true;
+    const far = classify(
+        [wx - side[0] * 100, level + 100, wz - side[1] * 100],
+        [wx, level, wz],
+        [0, 1, 0],
+    );
+    const farWet = far.wet.map((p) => p.k);
+    const farPhotons = await linear(60);
+    caustics.enabled = false;
+    const farStraight = await linear(60);
+    sun.data.intensity = 0;
+    const farUnlit = await linear(60);
+    sun.data.intensity = sunIntensity;
+    caustics.enabled = true;
+    const farDry = sunPart(farPhotons, farUnlit, far.dry) / Math.max(far.dry.length, 1);
+    const farRatio = sunPart(farPhotons, farUnlit, farWet) / Math.max(farWet.length, 1) / farDry;
+    const farRatioStraight =
+        sunPart(farStraight, farUnlit, farWet)
+        / Math.max(farWet.length, 1)
+        / (sunPart(farStraight, farUnlit, far.dry) / Math.max(far.dry.length, 1));
+    log(
+        `  o sol no leito contra o chão seco da mesma imagem: de perto ${nearRatio.toFixed(3)}; a 141 m da câmera ${farRatio.toFixed(3)} com as cáusticas e ${farRatioStraight.toFixed(3)} sem elas (${farWet.length} pixels de água, ${far.dry.length} de chão seco)`,
+    );
+    check(
+        farWet.length > 300 && far.dry.length > 300,
+        'fundo: de longe a imagem tem água e chão seco para medir',
+    );
+    check(
+        farRatio > 0.5 * nearRatio,
+        `fundo: a mais de 100 m da câmera o leito recebe o sol pela água (${farRatio.toFixed(3)} do chão seco; de perto ${nearRatio.toFixed(3)})`,
     );
     s.app.dispose();
 }

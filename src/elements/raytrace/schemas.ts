@@ -15,9 +15,11 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
 //     folha, o esquerdo tem o bit `RAY_LEAF` com a posição da folha e o direito a primeira primitiva);
 //   - hierarquia de baixo (2): (início dos nós, início das primitivas, primitivas, tipo `RAY_KIND_*`) e (início dos
 //     vértices, volume, primitivas por folha, 0);
-//   - instância (11): mundo → objeto (4), objeto → mundo (4), (hierarquia, registro `Renderable`, tipo, material: bit 31
-//     = `StandardMaterial`, bit 27 = o material pode emitir, bits baixos = índice da função `material` + 1), o material —
-//     (albedo, rugosidade) e (metalicidade, slot da função, 0, 0). As instâncias cujo material pode emitir vêm primeiro
+//   - instância (12): mundo → objeto (4), objeto → mundo (4), (hierarquia, registro `Renderable`, tipo, material: bit 31
+//     = `StandardMaterial`, bit 27 = o material pode emitir, bit 25 = a luz das fontes atravessa a folha em linha reta,
+//     bits baixos = índice da função `material` + 1), o material — (albedo, rugosidade) e (metalicidade, slot da função,
+//     1 se a instância se moveu, 0) — e o meio da folha que a luz atravessa em linha reta (a extinção por metro, o
+//     índice de refração; 0 nas outras). As instâncias cujo material pode emitir vêm primeiro
 //     (`emitterCount` delas): quem sorteia pontos nas superfícies emissoras percorre só essas.
 
 /** Pool da geometria da estrutura (vértices, triângulos, esferas), em palavras `vec4u`. */
@@ -33,7 +35,7 @@ export const RAY_WORDS = Object.freeze({
     sphere: 2,
     node: 2,
     blas: 2,
-    instance: 11,
+    instance: 12,
 });
 
 /**
@@ -131,4 +133,9 @@ export const RayInstanceSourceSchema = new StructSchema('RayInstanceSource', {
      * chega ao referencial do quadro pela diferença exata. 0 nas outras instâncias.
      */
     anchor: FieldType.vec4i,
+    /**
+     * O meio da folha que a luz das fontes atravessa em linha reta (`MaterialFunction.straightLight`): a extinção por
+     * metro (rgb) e o índice de refração. 0 nas outras instâncias.
+     */
+    through: FieldType.vec4f,
 });

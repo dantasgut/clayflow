@@ -198,6 +198,36 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
         expect(s.flow().lastFrame.instances).toBe(2);
     });
 
+    it('a malha com a função de folha que a luz atravessa em linha reta liga a contribuição a light_transmission (spec 050)', async () => {
+        // Arrange: a caixa opaca da cena e a estrutura sem nenhuma folha.
+        const s = await sceneWith(1);
+        s.step();
+        const ray = s.scene.world.findResource(RayScene.schema, RayScene)!;
+        const contribution = ray.getSceneContributions()[0]!;
+        expect(ray.data.lightThrough).toBe(0);
+        expect(contribution.build(() => undefined)).toBeUndefined();
+        // Act: uma malha cuja função `material` declara o meio da folha.
+        const sheet = new BoxGeometry({ size: [4, 0.01, 4] })
+            .add(new StandardMaterial())
+            .add(new Transform({ position: [0, 2, 0, 1] }))
+            .add(
+                new MaterialFunction({
+                    code: 'fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) -> SurfaceParams {\n    return SurfaceParams(m.albedo, 0.5, 0.0, vec3f(0.0));\n}',
+                    straightLight: { ior: 1.333, extinction: [0.6, 0.25, 0.48] },
+                }),
+            );
+        s.scene.world.insert(sheet);
+        s.step();
+        // Assert: a estrutura contribui para `light_transmission` com o raio pelas folhas.
+        expect(ray.data.lightThrough).toBe(1);
+        expect(contribution.point.name).toBe('light_transmission');
+        expect(contribution.build(() => undefined)?.name).toBe('ray_light_transmission');
+        // Sem a folha, a contribuição sai.
+        s.scene.world.remove(sheet);
+        s.step();
+        expect(ray.data.lightThrough).toBe(0);
+    });
+
     it('sem RayScene na cena o estágio não grava nada', async () => {
         const s = await renderScene();
         withCamera(s);

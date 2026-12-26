@@ -51,6 +51,7 @@ import {
     geometryViewDescriptor,
     type GeometryViewPart,
 } from '../../elements/geometry/GeometryView';
+import { MaterialFunction } from '../../elements/extension/MaterialFunction';
 import { Material } from '../../elements/material/Material';
 import { PointSpriteMaterial } from '../../elements/material/PointSpriteMaterial';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
@@ -464,7 +465,12 @@ export function shadowGroupKey(entry: EntityEntry, world: World): string {
     const material = world.resourcesOf(entry.entityId).find((r) => r instanceof Material) as
         | Material
         | undefined;
-    const casts = material?.castsShadow === true;
+    // A folha que a luz atravessa em linha reta (a água ampla, `MaterialFunction.straightLight`) não projeta: a perda
+    // da travessia é de `light_transmission`.
+    const straight = world
+        .resourcesOf(entry.entityId)
+        .some((r) => r instanceof MaterialFunction && r.straightLight !== undefined);
+    const casts = material?.castsShadow === true && !straight;
     const faces =
         material?.doubleSided === true ? 'two' : entry.get(Transform).mirrored ? 'cw' : 'ccw';
     // Os vértices como sprites que projetam: o raio na chave (as instâncias de um grupo dividem o raio).

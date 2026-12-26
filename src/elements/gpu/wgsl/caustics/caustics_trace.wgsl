@@ -757,6 +757,18 @@ fn caustics_queue_at(list: u32, k: u32) -> u32 {
     return atomicLoad(&caustics_queue[CAUSTICS_QUEUE_LISTS + list * caustics_photon_slots() + k]);
 }
 
+/**
+ * O meio entre a fonte `light` e a saída `o` de um fóton (`light_transmission`: a atmosfera, as nuvens). A saída fica
+ * antes de toda folha que a luz atravessa em linha reta (recuada para fora da caixa do alvo, ou na própria fonte): o
+ * raio das folhas não é lançado.
+ */
+fn caustics_source_medium(light: u32, o: vec3f) -> vec3f {
+    ray_scene_sheets_counted = true;
+    let medium = light_transmission(light, o);
+    ray_scene_sheets_counted = false;
+    return medium;
+}
+
 /** Um fóton novo na fonte: a posição, a direção, a vazão e o estado do sorteio, nos três canais, sem pouso. */
 fn caustics_photon_start(slot: u32, seed: u32, o: vec3f, d: vec3f, rgb: vec3f) {
     var ph: CausticsPhoton;
@@ -780,24 +792,42 @@ fn caustics_photon_start(slot: u32, seed: u32, o: vec3f, d: vec3f, rgb: vec3f) {
 
 /**
  * A correção da luz direta que atravessa a água (a variável de controle) para a célula da luz `light` em (o, d) com a
- * vazão `light_rgb`: onde a linha reta chega, se cruzou um volume, a vazão sai com sinal negativo na pegada exata da
+ * vazão `light_rgb`: onde a linha reta chega, se cruzou um volume ou uma folha de água ampla (a malha que a luz
+ * atravessa em linha reta, `RAY_INSTANCE_LIGHT_THROUGH`), a vazão sai com sinal negativo na pegada exata da
  * célula — os lados `pu` + `du`·t e `pv` + `dv`·t no plano perpendicular ao raio (a posição e a direção da célula, na
  * distância t), levados à superfície ao longo do raio. O meio da atmosfera (`light_transmission`) no ponto de chegada.
  */
 fn caustics_straight(light: u32, o: vec3f, d: vec3f, light_rgb: vec3f, pu: vec3f, pv: vec3f, du: vec3f, dv: vec3f) {
-    let straight = ray_scene_hit(o, d, 1e6);
+    var straight = ray_scene_hit(o, d, 1e6);
     if (straight.instance == NONE || straight.face < 0.0) { return; }
+    // A reta chegou a uma folha que a luz das fontes atravessa em linha reta (a malha de água ampla, spec 050): o
+    // desenho dá a luz dela, com a perda da travessia, no ponto atrás da folha (`ray_light_through`) — a retirada vai
+    // para lá, a primeira superfície depois das folhas.
+    let sheet = ray_scene_light_through(straight.instance);
+    var through = vec3f(1.0);
+    if (sheet) {
+        let crossing = straight;
+        straight = ray_scene_hit_past_sheets(o, d, 1e6);
+        if (straight.instance == NONE || straight.face < 0.0) { return; }
+        // A perda da travessia pela folha que a reta cruzou (a mesma regra de `ray_light_through`, sem outro raio).
+        through = ray_scene_sheet_loss(crossing.instance, abs(dot(crossing.normal, d)), straight.t - crossing.t, true);
+    }
     // A reta cruzou a água: o acerto exato da superfície dela no caminho (`ray_volume_hit`, a marcha do traçado) — o mapa
     // da luz no ponto de chegada é grosso e interpolado: perto da água (o topo do cubo, a borda do tanque, o chão junto a
     // uma gota) ele dizia "água" para retas que não a cruzam, e a retirada ficava sem a reposição. A retirada leva a luz
     // que o desenho dá ali em linha reta (`light_transmission`, pelo mapa).
-    if (!ray_volume_hit(o, d, straight.t, -1).hit) { return; }
+    if (!sheet && !ray_volume_hit(o, d, straight.t, -1).hit) { return; }
     let n = straight.normal;
     let along = d / select(dot(d, n), -1e-6, abs(dot(d, n)) < 1e-6);
     let e1 = pu + du * straight.t;
     let e2 = pv + dv * straight.t;
+    // O resto do meio até o ponto (a atmosfera, as nuvens, a água de partículas) por `light_transmission`; a folha já
+    // está em `through`.
+    ray_scene_sheets_counted = sheet;
+    let medium = light_transmission(light, straight.position);
+    ray_scene_sheets_counted = false;
     caustics_splat(straight.position, n, e1 - along * dot(e1, n), e2 - along * dot(e2, n),
-        -light_rgb * light_transmission(light, straight.position), 0.0);
+        -light_rgb * through * medium, 0.0);
 }
 
 /** A direção da célula (u, v) ∈ [0, 1]² da grade de uma luz pontual: ângulos sólidos iguais (z e φ uniformes). */
@@ -884,7 +914,7 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
         let rgb = color * seg.flux * factor;
         caustics_straight(seg.light, o, d, rgb, vec3f(0.0), vec3f(0.0),
             caustics_point_dir(uv + vec2f(1.0 / size.x, 0.0)) - d, caustics_point_dir(uv + vec2f(0.0, 1.0 / size.y)) - d);
-        caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
+        caustics_photon_start(i, seed, o, d, rgb * caustics_source_medium(seg.light, o));
         return;
     }
     if (src.kind != 0u) {
@@ -927,7 +957,7 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
         let du = normalize(at + b[0] * (seg.cell.x * aim.dist) - o) - d;
         let dv = normalize(at + b[1] * (seg.cell.y * aim.dist) - o) - d;
         caustics_straight(seg.light, o, d, rgb, vec3f(0.0), vec3f(0.0), du, dv);
-        caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
+        caustics_photon_start(i, seed, o, d, rgb * caustics_source_medium(seg.light, o));
         return;
     }
     // Direcional: a célula na projeção da caixa do alvo, recuada para fora; a vazão dividida pelas projeções que cobrem o
@@ -949,7 +979,7 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (volume && cover <= 1.0 && !ray_volume_occupied(o, d, 2.0 * back)) { return; }
     let rgb = color * seg.flux / max(cover, 1.0);
     caustics_straight(seg.light, o, d, rgb, b[0] * seg.cell.x, b[1] * seg.cell.y, vec3f(0.0), vec3f(0.0));
-    caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
+    caustics_photon_start(i, seed, o, d, rgb * caustics_source_medium(seg.light, o));
 }
 
 /** Zera a fila antes da emissão: a lista 0 corrente, as contagens, o bloco e os extras. */
