@@ -118,6 +118,17 @@ function grow(current: number, needed: number): number {
 }
 
 /**
+ * A capacidade de blocos para `needed`: a necessidade arredondada para cima num passo de 1/8 da potência de 2 abaixo
+ * dela — a sobra é de até 1/8, não de até o dobro. Cada bloco da capacidade custa ~27 kB (a página do atlas, os
+ * triângulos da malha, os voxels da construção): com 37 mil blocos pedidos, o dobro seguinte eram 0,6 GB sem uso.
+ */
+function growBricks(current: number, needed: number): number {
+    if (current >= needed) return current;
+    const step = Math.max(1, 2 ** Math.floor(Math.log2(needed)) / 8);
+    return Math.ceil(needed / step) * step;
+}
+
+/**
  * O descritor do reservatório da vista de meio em intervalos (o mapa da luz pela água), alocado no `LightViewAtlas` da
  * cena (spec 042, R17).
  */
@@ -340,11 +351,14 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
         return { bricks: this.rawData.bricks, table: this.rawData.table };
     }
 
-    /** Garante as capacidades pedidas (potências de dois); devolve `true` quando alguma cresceu (buffers realocados). */
+    /**
+     * Garante as capacidades pedidas — os baldes da tabela numa potência de dois (a máscara do hash), os blocos com
+     * folga de até 1/8 (`growBricks`); devolve `true` quando alguma cresceu (buffers realocados).
+     */
     reserve(needed: FluidFieldCapacity): boolean {
         const current = this.rawData;
         const next = {
-            bricks: grow(current.bricks, needed.bricks),
+            bricks: growBricks(current.bricks, needed.bricks),
             table: grow(current.table, needed.table),
         };
         if (next.bricks === current.bricks && next.table === current.table) return false;

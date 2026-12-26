@@ -115,20 +115,24 @@ describe('FluidField (spec 033, R11)', () => {
         expect(source).toContain('field_sorted[t] = vec4f(0.0, 0.0, 0.0, -1.0);');
     });
 
-    it('reserve: as capacidades crescem em potências de dois e o buffer acompanha', () => {
+    it('reserve: a tabela cresce em potências de dois, os blocos com folga de até 1/8, e o buffer acompanha', () => {
         const field = new FluidField();
         expect(field.reserve({ bricks: 10, table: 40 })).toBe(false);
         expect(field.reserve({ bricks: 100, table: 400 })).toBe(true);
-        expect(field.capacity).toEqual({ bricks: 128, table: 512 });
+        // 100 blocos: o passo é 1/8 de 64 — 104, não 128.
+        expect(field.capacity).toEqual({ bricks: 104, table: 512 });
         const data = field.getDescriptors()[1]!;
         expect(data.count).toBe(
-            fieldDataLayout({ bricks: 128, table: 512 }).end
+            fieldDataLayout({ bricks: 104, table: 512 }).end
                 + FIELD_FILM_SLICE_WORDS
                 + FIELD_MAX_BODIES * FIELD_MEDIUM_WORDS
-                // O atlas acompanha: 128 páginas de 12³ no fim do buffer.
-                + 128 * 12 ** 3,
+                // O atlas acompanha: 104 páginas de 12³ no fim do buffer.
+                + 104 * 12 ** 3,
         );
-        expect(field.reserve({ bricks: 128, table: 512 })).toBe(false);
+        expect(field.reserve({ bricks: 104, table: 512 })).toBe(false);
+        // A água de partículas de uma cena grande (37 150 blocos pedidos): 40 960, não 65 536.
+        expect(field.reserve({ bricks: 37150, table: 148600 })).toBe(true);
+        expect(field.capacity).toEqual({ bricks: 40960, table: 262144 });
     });
 
     it('contribuição aos raios, à película e à luz só com fluido: ray_volume_hit, ray_volume_surface, ray_volume_transmittance, scene_wetness, scene_wetness_slope, scene_wetness_moving, ray_volume_bounds, ray_volume_occupied, light_transmission, ray_volume_light, ray_volume_begin e ray_volume_scatter', () => {

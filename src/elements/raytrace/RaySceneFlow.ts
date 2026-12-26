@@ -396,7 +396,7 @@ function throughOf(
             ? source?.fn?.straightLight
             : undefined;
     if (straight === undefined) return {};
-    const [r = 0, g = 0, b = 0] = straight.extinction;
+    const [r, g, b] = straight.extinction;
     return { through: [r, g, b, straight.ior] };
 }
 
@@ -506,6 +506,18 @@ function blasLevel(
     let level = 0;
     for (const id of b.users) level = Math.max(level, levels.get(id) ?? 0);
     return level;
+}
+
+/**
+ * A capacidade de primitivas dos temporários para `needed`: o pedido arredondado para cima num passo de 1/8 da potência
+ * de 2 abaixo dele — folga de até 1/8, não de até o dobro. Cada primitiva custa ~110 B de temporários (as caixas, as
+ * chaves, os contadores, os triângulos e a ordenação): com a malha de 1,16 milhão de triângulos de uma cena, o dobro
+ * seguinte eram 0,1 GB sem uso.
+ */
+function steppedPrims(current: number, needed: number): number {
+    if (current >= needed) return current;
+    const step = Math.max(1, 2 ** Math.floor(Math.log2(needed)) / 8);
+    return Math.ceil(needed / step) * step;
 }
 
 /**
@@ -1512,7 +1524,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         }
     }
 
-    /** Temporários pelo maior conjunto de primitivas, de hierarquias, de nós e de instâncias (crescem por dobra). */
+    /**
+     * Temporários pelo maior conjunto de primitivas, de hierarquias, de nós e de instâncias (as primitivas crescem com
+     * folga de até 1/8; os outros, por dobra).
+     */
     private ensureScratch(): void {
         const scene = this.scene;
         if (scene === undefined) return;
@@ -1536,7 +1551,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             return c;
         };
         const next = {
-            prims: grown(s?.prims ?? 1024, prims),
+            prims: steppedPrims(s?.prims ?? 1024, prims),
             slots: grown(s?.slots ?? 16, slotCount),
             nodes: grown(s?.nodes ?? 4096, nodes),
             instances: grown(s?.instances ?? 64, instances),
