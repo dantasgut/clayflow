@@ -316,6 +316,45 @@ export const shallowWaterFoamResource = wgslResource({
     provider: { consumer: `${ShallowWater.schema.name}.foam` },
 });
 
+/**
+ * A contribuição das águas rasas ao molhado da cena (`scene_wetness`: a película em metros e a saturação): o ponto
+ * debaixo da água está saturado; acima da linha dela, a saturação cai até zero numa faixa de 8 cm mais a altura a que a
+ * correnteza sobe na margem (v² / 2g). Sem película própria (a água em cima é a da malha). Longe da água, nada.
+ */
+export const shallowWaterWetness = wgslModule({
+    name: 'shallow_water_wetness',
+    source: /* wgsl */ `
+// O nível da água (x) e o quadrado da velocidade (y) da célula \`c\` (a espuma guarda os dois em z e w); −3·10³⁸ na
+// seca e fora do domínio.
+fn shallow_wetness_cell(c: vec2i) -> vec2f {
+    if (c.x < 0 || c.y < 0 || c.x >= i32(shallow_water.width) || c.y >= i32(shallow_water.height)) {
+        return vec2f(-3.0e38, 0.0);
+    }
+    return shallow_water_foam[u32(c.y) * shallow_water.width + u32(c.x)].zw;
+}
+
+fn scene_wetness(p: vec3f, n: vec3f, footprint: f32) -> vec2f {
+    let g = (p.xz - shallow_water.origin) / shallow_water.cell;
+    let base = vec2i(floor(g));
+    // A linha da água das células molhadas em volta (a mais alta delas e a correnteza dela).
+    var level = -3.0e38;
+    var speed = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let s = shallow_wetness_cell(base + vec2i(k & 1, k >> 1));
+        if (s.x > level) {
+            level = s.x;
+            speed = s.y;
+        }
+    }
+    if (level < -1.0e38) { return vec2f(0.0); }
+    let run = speed / (2.0 * shallow_water.gravity);
+    return vec2f(0.0, 1.0 - smoothstep(0.0, 0.08 + run, p.y - level));
+}
+`,
+    requires: [shallowWaterParamsResource, shallowWaterFoamResource],
+    structs: [ShallowWater.schema],
+});
+
 /** As células seguradas pela água de partículas (`ShallowWater.held`), leitura. */
 export const shallowWaterHeldResource = wgslResource({
     name: 'shallow_water_held',
@@ -434,29 +473,6 @@ export const waterQueryKernels = Object.freeze({
 });
 
 /** A água de fora da região das partículas para o campo da superfície (o ponto `field_bath`): as águas rasas da cena. */
-/**
- * A contribuição das águas rasas ao molhado da cena (`scene_wetness`: a película em metros e a saturação): o ponto
- * debaixo da água está saturado; acima da linha dela, a saturação cai até zero numa faixa de 8 cm mais a altura a que a
- * correnteza sobe na margem (v² / 2g). Sem película própria (a água em cima é a da malha). Longe da água, nada.
- */
-export const shallowWaterWetness = wgslModule({
-    name: 'shallow_water_wetness',
-    source: /* wgsl */ `
-fn scene_wetness(p: vec3f, n: vec3f, footprint: f32) -> vec2f {
-    let g = (p.xz - shallow_water.origin) / shallow_water.cell;
-    if (any(g < vec2f(0.0)) || any(g > vec2f(f32(shallow_water.width) - 1.0, f32(shallow_water.height) - 1.0))) {
-        return vec2f(0.0);
-    }
-    let water = shallow_water_at(p.xz);
-    if (water.y <= 0.0) { return vec2f(0.0); }
-    let run = dot(water.zw, water.zw) / (2.0 * shallow_water.gravity);
-    let above = p.y - water.x;
-    return vec2f(0.0, 1.0 - smoothstep(0.0, 0.08 + run, above));
-}
-`,
-    requires: [shallowWaterSample],
-});
-
 export const shallowWaterBath = wgslModule({
     name: 'field_bath_level_shallow',
     source: /* wgsl */ `

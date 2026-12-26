@@ -37,14 +37,25 @@ fn coupling_request_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num
         let fall = coupling_fall_of(c, i);
         if (fall > 0.0) { priority = 1u + u32(clamp(100.0 * fall, 0.0, 510.0)); }
     }
-    if (priority == 0u) { return; }
+    let depth = shallow_water_state[i].x;
+    let near = coupling.follow > 0.0 && depth > shallow_water.dry;
+    if (priority == 0u && !near) { return; }
     let at = shallow_water.origin + vec2f(c) * shallow_water.cell;
     let view = ray_reference();
     let eye = vec3f(view.block.xyz) * BLOCK_SIZE + view.origin;
-    let ground = shallow_water_ground[i].x + shallow_water_state[i].x;
-    if (distance(eye, vec3f(at.x, ground, at.y)) > coupling.reach) {
-        // Longe das vistas: a água ampla fica com a onda da esteira e com a lâmina da queda, sem partículas.
-        return;
+    let ground = shallow_water_ground[i].x + depth;
+    let away = distance(eye, vec3f(at.x, ground, at.y));
+    // Longe das vistas: a água ampla fica com a onda da esteira e com a lâmina da queda, sem partículas.
+    if (priority > 0u && away <= coupling.reach) {
+        atomicMax(&coupling_counters[COUPLING_REQUEST], (priority << 22u) | (i & 0x3fffffu));
     }
-    atomicMax(&coupling_counters[COUPLING_REQUEST], (priority << 22u) | (i & 0x3fffffu));
+    // O pedido de proximidade: a célula molhada a menos de `follow` da vista. Vale mais a mais perto no plano (a
+    // distância no plano cresce já ao lado do ponto debaixo da vista; a do espaço, quase nada) e a mais funda — a
+    // profundidade de uma célula de lado vale metade, a água funda vale inteira: o meio do canal perto da câmera.
+    if (near && away < coupling.follow) {
+        let close = 1.0 - min(distance(eye.xz, at) / coupling.follow, 1.0);
+        let deep = depth / (depth + shallow_water.cell);
+        let score = 1u + u32(1022.0 * close * deep);
+        atomicMax(&coupling_counters[COUPLING_NEAR], (score << 22u) | (i & 0x3fffffu));
+    }
 }

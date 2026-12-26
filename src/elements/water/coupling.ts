@@ -23,6 +23,12 @@ export interface ParticleWaterOptions {
     /** O volume (m³) deslocado numa célula num quadro que aciona a região. Padrão 10⁻⁴. */
     readonly trigger?: number;
     /**
+     * A distância da vista (m) até onde a água é de partículas o tempo todo: a região nasce sem toque na água perto da
+     * vista (a célula mais perto e mais funda) e anda atrás dela, uma célula por quadro em cada eixo; a vista além
+     * dessa distância de toda a água, a região se desfaz depois do tempo de calma. Padrão 0: desligado.
+     */
+    readonly follow?: number;
+    /**
      * A maior profundidade (m) da água onde a região pode nascer: dá os subpassos do solver das partículas (a coluna
      * de muitas camadas cede sob o próprio peso com poucos; um subpasso a cada 2,7 camadas). Padrão 1.
      */
@@ -101,6 +107,7 @@ export function particleWater(
         ...(options.reach === undefined ? {} : { reach: options.reach }),
         ...(options.calm === undefined ? {} : { calm: options.calm }),
         ...(options.trigger === undefined ? {} : { trigger: options.trigger }),
+        ...(options.follow === undefined ? {} : { follow: options.follow }),
     });
     // No desenho, a superfície das partículas se junta à das águas rasas: o campo cobre meia célula além das paredes
     // (até onde a malha das águas rasas tem o buraco) com a água de fora.

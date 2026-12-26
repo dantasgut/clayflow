@@ -32,6 +32,12 @@ export interface WaterCouplingOptions {
     readonly trigger?: number;
     /** A âncora do domínio das partículas (o bloco). Padrão a origem. */
     readonly anchor?: readonly [number, number, number];
+    /**
+     * A distância da vista (m) até onde a água é de partículas o tempo todo: a célula molhada a menos dela pede a
+     * região sem toque, e a região viva anda atrás da vista (uma célula por quadro em cada eixo). Padrão 0: desligado
+     * (a região só nasce no toque ou na borda de uma queda).
+     */
+    readonly follow?: number;
 }
 
 /** Dado de um `WaterCoupling` (layout de `WaterCoupling.schema`). */
@@ -47,7 +53,8 @@ export interface WaterCouplingData {
     calm_speed: number;
     trigger: number;
     calm_frames: number;
-    _pad0: number;
+    /** A distância da vista (m) do pedido de proximidade; 0 sem ele. */
+    follow: number;
     _pad1: number;
     _pad2: number;
 }
@@ -62,8 +69,8 @@ const RegionSchema = new StructSchema('WaterCouplingRegion', {
     floor: FieldType.f32,
     /** Os pedidos negados desde o começo (contador). */
     denied: FieldType.f32,
-    _pad1: FieldType.f32,
-    _pad2: FieldType.f32,
+    /** Quanto a caixa andou no quadro (células): a caixa de antes é `lo − shift`, `hi − shift`. */
+    shift: FieldType.vec2i,
 });
 const WordSchema = new StructSchema('WaterCouplingWord', { value: FieldType.u32 });
 const CellSchema = new StructSchema('WaterCouplingCell', {
@@ -82,8 +89,9 @@ export const WATER_REGION_STATE = Object.freeze({ idle: 0, active: 1, dissolving
  * de partículas que as substitui onde um corpo as toca perto de uma vista. O `WaterCouplingFlow` põe a região (uma
  * caixa de células inteiras das águas rasas, do tamanho que o orçamento de partículas enche) no toque, faz a água dela
  * virar partículas, troca água com as células de fora pelo fluxo das águas rasas na borda e, quando o toque cessa e a
- * água acalma, devolve tudo às águas rasas. A água é conservada do começo ao fim. O orçamento é a capacidade do corpo
- * de fluido. Um por cena.
+ * água acalma, devolve tudo às águas rasas. Com `follow`, a água perto da vista é de partículas o tempo todo: a região
+ * nasce sem toque e anda atrás da vista, enchendo as células que entram e devolvendo a água das que saem. A água é
+ * conservada do começo ao fim. O orçamento é a capacidade do corpo de fluido. Um por cena.
  *
  * Descritores escritos na GPU: `region` (a caixa, o estado, as partículas vivas), `cells` (por célula das águas
  * rasas: as partículas, as retiradas pedidas, as devolvidas), `free` (a pilha de vagas) e `counters`.
@@ -102,7 +110,7 @@ export class WaterCoupling extends Entity<WaterCouplingData> implements Resource
             calm_speed: FieldType.f32,
             trigger: FieldType.f32,
             calm_frames: FieldType.u32,
-            _pad0: FieldType.u32,
+            follow: FieldType.f32,
             _pad1: FieldType.u32,
             _pad2: FieldType.u32,
         },
@@ -147,7 +155,7 @@ export class WaterCoupling extends Entity<WaterCouplingData> implements Resource
             trigger: positive('trigger', options.trigger ?? 1e-4),
             // O tempo de calma em passos da física de 60 Hz.
             calm_frames: Math.max(1, Math.round(positive('calm', options.calm ?? 2) * 60)),
-            _pad0: 0,
+            follow: Math.max(0, options.follow ?? 0),
             _pad1: 0,
             _pad2: 0,
         };

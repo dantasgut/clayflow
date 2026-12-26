@@ -84,17 +84,21 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     held.y += f32(returned) * volume;
     if (!coupling_in_region(c)) {
         if (held.x <= 0.0) {
-            // Uma partícula retirada fora da região (passou por cima da borda): a água dela entra na coluna da célula.
-            if (returned > 0) {
+            if (held.w > 0.0) {
+                // A célula que saiu no quadro passado já voltou às águas rasas (o passo delas a soltou); as partículas
+                // dela retiradas então já estavam na água que ela levou.
+                coupling_held[i] = vec4f(0.0);
+            } else if (returned > 0) {
+                // Uma partícula retirada fora da região (passou por cima da borda): a água dela entra na coluna da
+                // célula.
                 coupling_held[i] = vec4f(1.0 + shallow_water_state[i].x + f32(returned) * volume / area, 0.0, 0.0, 1.0);
             }
             return;
         }
-        // A célula saiu da região: neste quadro a profundidade dela é a da água que sobrou (as partículas devolvidas e o
-        // resto); no seguinte, volta às águas rasas.
-        if (held.w > 0.0) {
-            coupling_held[i] = vec4f(0.0);
-        } else {
+        // A célula saiu da região (desfeita, ou a caixa andou): a profundidade dela é a da água que sobrou (as partículas
+        // que a contagem viu nela — retiradas neste quadro, ou devolvidas no passado ao desfazer — e o resto), e o
+        // primeiro passo das águas rasas a solta com essa profundidade (a marca em w). Ainda marcada: o passo não rodou.
+        if (held.w <= 0.0) {
             coupling_held[i] = vec4f(1.0 + max(0.0, f32(count) * volume + held.y) / area, 0.0, 0.0, 1.0);
         }
         return;
@@ -105,8 +109,8 @@ fn coupling_exchange_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     let north = select(0.0, shallow_water_state[i + shallow_water.width].z, c.y + 1 < i32(shallow_water.height));
     let v = 0.5 * vec2f(shallow_water_state[i].y + east, shallow_water_state[i].z + north);
     if (held.x <= 0.0) {
-        // A célula entrou na região: a água dela (sem o volume dos cascos, que as partículas passam a sentir) vira a
-        // coluna de partículas; o que não completa uma partícula fica no resto.
+        // A célula entrou na região (ao nascer, ou com a caixa andando): a água dela (sem o volume dos cascos, que as
+        // partículas passam a sentir) vira a coluna de partículas; o que não completa uma partícula fica no resto.
         let water = max(0.0, shallow_water_state[i].x * area - shallow_water_state[i].w);
         let n = u32(floor(water / volume));
         let born = coupling_spawn(n, centre, bed, true, v);

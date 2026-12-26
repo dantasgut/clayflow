@@ -5,6 +5,9 @@
 //   - massa (SC-010): o ciclo inteiro (acionar, agitar, acalmar, desfazer) conserva a água a menos de 0,5 %; em
 //     repouso, com a região viva, a água das partículas e a de fora ficam no mesmo nível (a menos de 1 cm); desfeita a
 //     região, nenhuma partícula viva.
+//   - segue: com `follow`, a região nasce sem toque na água perto da vista, anda atrás da câmera (20 m em 5 s) sem se
+//     desfazer, a água se conserva com a caixa andando, a junção fica sem degrau depois de parar, e com a vista longe a
+//     região se desfaz e a água volta.
 //   - custo (SC-014): o que a região viva acrescenta ao quadro não passa do que as mesmas partículas custam num
 //     tanque com a mesma física, medido na mesma rodada.
 import {
@@ -112,6 +115,8 @@ interface Scene {
     readonly app: Application;
     readonly water: ShallowWater;
     readonly wet: ParticleWater;
+    /** A posição da câmera. */
+    readonly eye: Transform;
 }
 
 /** O lago, a água de partículas acionada e a câmera a 5 m do ponto `x` (onde a pedra cai). */
@@ -127,6 +132,8 @@ async function scene(
         floor?: number;
         /** Com as partículas secundárias (espuma, borrifo, bolhas). */
         spray?: boolean;
+        /** A distância da vista até onde a água é de partículas o tempo todo. */
+        follow?: number;
     } = {},
 ): Promise<Scene> {
     NX = options.cells ?? 96;
@@ -144,17 +151,14 @@ async function scene(
             : {}),
     });
     app.events.on('engineError', (e) => engineErrors.push(`${e.stage}: ${e.message}`));
-    app.world.insert(
-        new Camera({ fov: 1, near: 0.1, far: 100 }).add(
-            new Transform({
-                position: [
-                    (options.center?.[0] ?? 0) + (options.x ?? 0),
-                    (options.floor ?? 0) + DEPTH + 3,
-                    (options.center?.[1] ?? 0) + 4,
-                ],
-            }),
-        ),
-    );
+    const eye = new Transform({
+        position: [
+            (options.center?.[0] ?? 0) + (options.x ?? 0),
+            (options.floor ?? 0) + DEPTH + 3,
+            (options.center?.[1] ?? 0) + 4,
+        ],
+    });
+    app.world.insert(new Camera({ fov: 1, near: 0.1, far: 100 }).add(eye));
     const long = 0.5 * NX * CELL - 4;
     const water = shallowWater(
         { resolution: [NX, NZ], cell: CELL, ...(options.center ? { center: options.center } : {}) },
@@ -175,11 +179,12 @@ async function scene(
             ? {}
             : { look: freshWater() }),
         ...(options.spray === true ? { spray: true } : {}),
+        ...(options.follow === undefined ? {} : { follow: options.follow }),
     });
     for (const e of wet.entities) app.world.insert(e);
     populate(app);
     await app.whenReady({ timeoutMs: 120_000 });
-    return { app, water, wet };
+    return { app, water, wet, eye };
 }
 
 async function run(app: Application, frames: number): Promise<void> {
@@ -316,6 +321,34 @@ async function caseStone(): Promise<void> {
     s.app.dispose();
 }
 
+/**
+ * O degrau na junção (m): as células da borda da região menos as vizinhas de fora, na média de meio segundo (a contagem
+ * de partículas de uma célula oscila de quadro a quadro: uma partícula são 4 mm de coluna); e as células da borda.
+ */
+async function junctionOf(s: Scene): Promise<{ step: number; cells: number }> {
+    const held = await readBuffer(
+        s.app,
+        s.app.resources.bufferOf(s.water, 'held')!,
+        'shallow_held',
+    );
+    const marks = new Float32Array(held.buffer, held.byteOffset, 4 * NX * NZ).slice();
+    let [inside, cells, outside, around] = [0, 0, 0, 0];
+    for (let read = 0; read < 10; read++) {
+        await run(s.app, 3);
+        const state = await stateOf(s);
+        for (let j = 1; j < NZ - 1; j++)
+            for (let i = 1; i < NX - 1; i++) {
+                const k = j * NX + i;
+                const next = [k - 1, k + 1, k - NX, k + NX];
+                if (marks[4 * k]! > 0 && next.some((n) => marks[4 * n]! <= 0))
+                    [inside, cells] = [inside + state[4 * k]!, cells + 1];
+                else if (marks[4 * k]! <= 0 && next.some((n) => marks[4 * n]! > 0))
+                    [outside, around] = [outside + state[4 * k]!, around + 1];
+            }
+    }
+    return { step: inside / Math.max(cells, 1) - outside / Math.max(around, 1), cells };
+}
+
 async function caseMass(): Promise<void> {
     log('caso massa');
     let stone: RigidBody | undefined;
@@ -334,29 +367,7 @@ async function caseMass(): Promise<void> {
         await run(s.app, 20);
         seen = Math.max(seen, (await regionOf(s)).alive);
     }
-    const held = await readBuffer(
-        s.app,
-        s.app.resources.bufferOf(s.water, 'held')!,
-        'shallow_held',
-    );
-    const marks = new Float32Array(held.buffer, held.byteOffset, 4 * NX * NZ).slice();
-    // A junção: as células da borda da região e as vizinhas de fora, na média de meio segundo (a contagem de
-    // partículas de uma célula oscila de quadro a quadro: uma partícula são 4 mm de coluna).
-    let [inside, cells, outside, around] = [0, 0, 0, 0];
-    for (let read = 0; read < 10; read++) {
-        await run(s.app, 3);
-        const state = await stateOf(s);
-        for (let j = 1; j < NZ - 1; j++)
-            for (let i = 1; i < NX - 1; i++) {
-                const k = j * NX + i;
-                const next = [k - 1, k + 1, k - NX, k + NX];
-                if (marks[4 * k]! > 0 && next.some((n) => marks[4 * n]! <= 0))
-                    [inside, cells] = [inside + state[4 * k]!, cells + 1];
-                else if (marks[4 * k]! <= 0 && next.some((n) => marks[4 * n]! > 0))
-                    [outside, around] = [outside + state[4 * k]!, around + 1];
-            }
-    }
-    const step = inside / Math.max(cells, 1) - outside / Math.max(around, 1);
+    const { step, cells } = await junctionOf(s);
     const active = await regionOf(s);
     const middle = await volumeOf(s);
     // Acalma e desfaz.
@@ -388,6 +399,112 @@ async function caseMass(): Promise<void> {
     check(
         Math.abs(middle / before - 1) < 0.005 && Math.abs(after / before - 1) < 0.005,
         `massa: a água total se conserva no ciclo inteiro (${(100 * (after / before - 1)).toFixed(3)} %; SC-010)`,
+    );
+    s.app.dispose();
+}
+
+async function caseFollow(): Promise<void> {
+    log('caso segue');
+    // Um lago de 64 m, parado; a câmera a 3 m da água anda 20 m ao longo dele em 5 s, com a água a menos de 6 m da
+    // vista sempre de partículas.
+    const [X0, X1, WALK, FOLLOW, HALF] = [-10, 10, 300, 6, 1];
+    const s = await scene(() => undefined, { cells: 256, x: X0, follow: FOLLOW });
+    const [height, z] = [DEPTH + 3, 4];
+    // A água da caixa (m³).
+    const BOX = (2 * HALF) ** 2 * DEPTH;
+    // O centro da caixa no mundo (a célula c fica em origem + c × lado).
+    const centreOf = (r: Region): [number, number] => [
+        (0.5 * (r.lo[0]! + r.hi[0]! - 1) - 0.5 * (NX - 1)) * CELL,
+        (0.5 * (r.lo[1]! + r.hi[1]! - 1) - 0.5 * (NZ - 1)) * CELL,
+    ];
+    await run(s.app, 2);
+    const before = await volumeOf(s);
+    await run(s.app, 8);
+    const born = await regionOf(s);
+    log(
+        `  10 quadros sem toque, a vista a 3 m da água: estado da região ${born.state}, ${born.alive} partículas, o centro em (${centreOf(born)[0].toFixed(2)}; ${centreOf(born)[1].toFixed(2)}) m, a vista em (${X0}; ${z})`,
+    );
+    check(
+        born.state === 1 && born.alive > 10000,
+        `segue: a região nasce sem toque com a vista perto (${born.alive} partículas)`,
+    );
+    await run(s.app, 60);
+    // A caminhada: a cada 5 quadros, a região (o erro do centro, a idade — que só cresce se ela não foi refeita) e a
+    // água total.
+    let [worst, worstAt, drift, low, high, alive] = [0, 0, 0, 1e9, 0, 0];
+    let [kept, age] = [true, (await regionOf(s)).age];
+    for (let f = 1; f <= WALK; f++) {
+        const x = X0 + ((X1 - X0) * f) / WALK;
+        s.eye.data.position = [x, height, z, 1];
+        await run(s.app, 1);
+        if (f % 5 !== 0) continue;
+        const r = await regionOf(s);
+        const c = centreOf(r);
+        const error = Math.max(Math.abs(c[0] - x), Math.abs(c[1] - z));
+        if (error > worst) [worst, worstAt] = [error, f];
+        kept &&= r.state === 1 && r.age > age;
+        age = r.age;
+        [low, high] = [Math.min(low, r.alive), Math.max(high, r.alive)];
+        alive = r.alive;
+        if (f % 20 === 0) drift = Math.max(drift, Math.abs((await volumeOf(s)) - before));
+    }
+    const arrived = await regionOf(s);
+    const walked = await volumeOf(s);
+    log(
+        `  a câmera de x = ${X0} a ${X1} m em ${(WALK / 60).toFixed(1)} s: o centro da caixa a no máximo ${worst.toFixed(2)} m da vista (no quadro ${worstAt}; a meia largura é ${HALF} m), a região ${kept ? 'a mesma do começo ao fim' : 'DESFEITA OU REFEITA no caminho'}, de ${low} a ${high} partículas (${alive} na chegada), o centro na chegada em (${centreOf(arrived)[0].toFixed(2)}; ${centreOf(arrived)[1].toFixed(2)}); a água total (${before.toFixed(1)} m³; a da caixa, ${BOX.toFixed(1)} m³) a no máximo ${(1000 * drift).toFixed(2)} litros da inicial no caminho, ${(1000 * (walked - before)).toFixed(2)} litros na chegada (${(100 * (walked / before - 1)).toFixed(4)} %)`,
+    );
+    check(kept, 'segue: a região anda com a vista sem se desfazer nem ser refeita');
+    check(
+        worst < HALF,
+        `segue: o centro da caixa acompanha a vista (erro máximo ${worst.toFixed(2)} m, menor que a meia largura de ${HALF} m)`,
+    );
+    check(
+        drift / before < 0.005 && Math.abs(walked / before - 1) < 0.005,
+        `segue: a água total se conserva com a caixa andando (${(100 * (walked / before - 1)).toFixed(4)} %)`,
+    );
+    // O lago é grande perto da caixa: a mesma conta contra a água da caixa (a que troca de dono 80 vezes no caminho).
+    check(
+        drift < 0.005 * BOX,
+        `segue: no caminho, a água total não sai da inicial mais que 0,5 % da água da caixa (${(1000 * drift).toFixed(2)} de ${(5 * BOX).toFixed(0)} litros)`,
+    );
+    // Parada: 3 s para a água assentar, e o degrau na junção.
+    await run(s.app, 180);
+    const { step, cells } = await junctionOf(s);
+    const still = await regionOf(s);
+    const middle = await volumeOf(s);
+    log(
+        `  parada há 3,5 s, a região viva (${still.alive} partículas): na borda, a água de dentro ${(100 * Math.abs(step)).toFixed(2)} cm ${step >= 0 ? 'acima' : 'abaixo'} da de fora; a água total a ${(1000 * (middle - before)).toFixed(2)} litros da inicial`,
+    );
+    check(
+        cells > 0 && still.state === 1,
+        'segue: com a vista perto e a água parada, a região segue viva',
+    );
+    check(
+        Math.abs(step) < 0.01,
+        `segue: parada depois de andar, o degrau na junção é menor que 1 cm (${(100 * step).toFixed(2)} cm)`,
+    );
+    // A vista longe (a 50 m da água, além de `follow`): a região se desfaz depois da calma e a água volta.
+    s.eye.data.position = [X1, height + 50, z, 1];
+    let frames = 0;
+    let region = still;
+    while (region.state !== 0 && frames < 900) {
+        await run(s.app, 30);
+        frames += 30;
+        region = await regionOf(s);
+    }
+    await run(s.app, 30);
+    region = await regionOf(s);
+    const after = await volumeOf(s);
+    log(
+        `  a vista levada a 50 m da água: a região desfeita em ${(frames / 60).toFixed(1)} s (estado ${region.state}, ${region.alive} partículas vivas); a água total a ${(1000 * (after - before)).toFixed(2)} litros da inicial`,
+    );
+    check(
+        region.state === 0 && region.alive === 0,
+        'segue: com a vista longe, a região se desfaz e nenhuma partícula fica viva',
+    );
+    check(
+        Math.abs(middle - before) < 0.005 * BOX && Math.abs(after - before) < 0.005 * BOX,
+        `segue: a água volta toda às águas rasas (a ${(1000 * (after - before)).toFixed(2)} litros da inicial, de ${(5 * BOX).toFixed(0)})`,
     );
     s.app.dispose();
 }
@@ -529,6 +646,7 @@ const CASES: Record<string, () => Promise<void>> = {
     pedra: caseStone,
     massa: caseMass,
     cota: caseLevel,
+    segue: caseFollow,
     custo: caseCost,
 };
 

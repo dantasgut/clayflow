@@ -17,3 +17,12 @@ fn coupling_particle_cell(i: u32) -> vec2i {
     if (coupling_region.state == COUPLING_IDLE) { return c; }
     return clamp(c, coupling_region.lo, coupling_region.hi - vec2i(1));
 }
+
+// A célula da partícula `i` na caixa de antes de a região andar neste quadro (`coupling_region.shift`): a célula em que
+// a contagem do quadro a pôs. Depois de `coupling_region_main`.
+fn coupling_particle_cell_before(i: u32) -> vec2i {
+    let c = coupling_cell_of(coupling_world(i).xz);
+    if (coupling_region.state == COUPLING_IDLE) { return c; }
+    return clamp(c, coupling_region.lo - coupling_region.shift,
+        coupling_region.hi - coupling_region.shift - vec2i(1));
+}

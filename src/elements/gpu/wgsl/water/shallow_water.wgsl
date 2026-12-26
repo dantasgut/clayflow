@@ -14,7 +14,8 @@
 // `shallow_seed_main` põe a profundidade inicial, em repouso.
 // A célula segurada pela água de partículas (`shallow_held`, spec 050, US4): a profundidade dela é imposta (a da água
 // que as partículas ali somam) e o passo da profundidade acumula, em vez de aplicar, o volume que os fluxos das faces
-// fariam entrar; a face entre duas células seguradas não tem velocidade (ali a água é das partículas).
+// fariam entrar; a face entre duas células seguradas não tem velocidade (ali a água é das partículas). A célula que
+// saiu da região chega com a marca em w e a água que as partículas deixaram: o primeiro passo a solta.
 // Requer: WORKGROUP_SIZE, shallow (os parâmetros), shallow_in, shallow_out, shallow_ground, shallow_wake, shallow_held,
 // shallow_foam.
 
@@ -161,7 +162,14 @@ fn shallow_depth_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_wo
     if (ground.z > -1.0e30) { h = max(0.0, ground.z - ground.x); }
     // A célula segurada: a profundidade é a imposta, e o volume dos fluxos e da fonte fica acumulado.
     let held = shallow_held[u32(at.z)];
-    if (held.x > 0.0) {
+    if (held.x > 0.0 && held.w > 0.0) {
+        // A célula que saiu da região das partículas (a marca em w): parte da água que elas deixaram, com os fluxos e a
+        // fonte deste passo, e daqui em diante é livre (a marca fica até o acoplamento a apagar).
+        h = max(0.0, held.x - 1.0 + shallow.step / shallow.cell * net);
+        h = max(0.0, h + shallow.step * ground.y);
+        if (ground.z > -1.0e30) { h = max(0.0, ground.z - ground.x); }
+        shallow_held[u32(at.z)] = vec4f(0.0, 0.0, 0.0, 1.0);
+    } else if (held.x > 0.0) {
         h = held.x - 1.0;
         shallow_held[u32(at.z)].y = held.y + shallow.step * shallow.cell * (net + shallow.cell * ground.y);
     }
@@ -382,6 +390,12 @@ fn shallow_foam_swap_main(@builtin(global_invocation_id) gid: vec3u, @builtin(nu
     let at = shallow_cell(gid, nwg);
     if (at.z < 0) { return; }
     let i = u32(at.z);
+    // Para quem só lê a linha da água (o molhado da margem no desenho): o nível da célula (−3·10³⁸ na seca) em z e o
+    // quadrado da velocidade em w — um buffer só no estágio que desenha.
+    let here = shallow_in[i];
+    let v = 0.5 * vec2f(here.y + shallow_u(at.xy + vec2i(1, 0)), here.z + shallow_w(at.xy + vec2i(0, 1)));
+    shallow_foam[i].z = select(-3.0e38, shallow_ground[i].x + here.x, here.x > shallow.dry);
+    shallow_foam[i].w = dot(v, v);
     // Na célula segurada a espuma é a que a água de partículas pôs.
     if (shallow_held[i].x > 0.0) { return; }
     shallow_foam[i].x = shallow_foam[i].y;
