@@ -70,7 +70,13 @@ describe('geometria escrita pela GPU no desenho (spec 008)', () => {
         // As secundárias de um fluido: o raio de cada tipo na chave; o sprite simples: o raio dele.
         const diffuse = world.insert(
             new PointCloudGeometry({ maxPoints: 30 })
-                .add(new DiffuseMaterial({ sprayRadius: 0.01, foamRadius: 0.02, bubbleRadius: 0.03 }))
+                .add(
+                    new DiffuseMaterial({
+                        sprayRadius: 0.01,
+                        foamRadius: 0.02,
+                        bubbleRadius: 0.03,
+                    }),
+                )
                 .add(new Transform()),
         );
         const sprite = world.insert(

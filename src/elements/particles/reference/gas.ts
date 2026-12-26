@@ -60,9 +60,7 @@ export interface GasReferenceState {
 
 /** A chave de um bloco (as três coordenadas em 10 bits cada, módulo 1024, como `brick_key`). */
 export function gasBrickKey(b: readonly number[]): number {
-    return (
-        ((b[0]! + 512) & 1023) | (((b[1]! + 512) & 1023) << 10) | (((b[2]! + 512) & 1023) << 20)
-    );
+    return ((b[0]! + 512) & 1023) | (((b[1]! + 512) & 1023) << 10) | (((b[2]! + 512) & 1023) << 20);
 }
 
 /** O índice do voxel (0..7 por eixo) num bloco (x mais rápido). */

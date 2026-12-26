@@ -1441,7 +1441,11 @@ async function caseGroundShadow(): Promise<void> {
     // A câmera a `H` do chão sobre (x, 0), olhando para baixo.
     const place = (x: number): void => {
         s.eye.data.position = [x, ground + H, 0, 1];
-        s.eye.data.rotation = Transform.lookRotation([x, ground + H, 0], [x, ground, 0], [0, 0, -1]);
+        s.eye.data.rotation = Transform.lookRotation(
+            [x, ground + H, 0],
+            [x, ground, 0],
+            [0, 0, -1],
+        );
     };
     /** A fração dos pixels abaixo de metade da luminância mediana, e a mediana. */
     const dark = (img: ImageData): { fraction: number; median: number } => {
@@ -1481,7 +1485,10 @@ async function caseGroundShadow(): Promise<void> {
     log(
         `  o chão a ${H} m da câmera (a ${ground.toFixed(2)} m): pixels abaixo de metade da mediana, com a sombra ${(100 * shaded.fraction).toFixed(2)} % (mediana ${shaded.median.toFixed(4)}), sem ela ${(100 * plain.fraction).toFixed(2)} % (mediana ${plain.median.toFixed(4)}); andando 8 m, ${(100 * worst).toFixed(2)} % no pior quadro (a menor mediana ${lowest.toFixed(4)}); parada depois de andar ${(100 * after.fraction).toFixed(2)} % (mediana ${after.median.toFixed(4)})`,
     );
-    check(plain.fraction < 0.005, 'chao: sem a sombra o chão não tem manchas escuras (a medida vale)');
+    check(
+        plain.fraction < 0.005,
+        'chao: sem a sombra o chão não tem manchas escuras (a medida vale)',
+    );
     check(
         shaded.fraction < 0.005 && after.fraction < 0.005,
         `chao: com a câmera parada o chão sem nada por cima não faz sombra em si mesmo (${(100 * shaded.fraction).toFixed(2)} % e ${(100 * after.fraction).toFixed(2)} % de pixels escuros)`,

@@ -120,7 +120,10 @@ export function particleWater(
     const spray =
         options.spray === undefined || options.spray === false
             ? undefined
-            : new DiffuseParticles({ ...(options.spray === true ? {} : options.spray), source: particles });
+            : new DiffuseParticles({
+                  ...(options.spray === true ? {} : options.spray),
+                  source: particles,
+              });
     return {
         coupling,
         particles,

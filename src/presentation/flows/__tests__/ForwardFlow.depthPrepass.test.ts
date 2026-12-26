@@ -54,10 +54,15 @@ describe('ForwardFlow — passe de profundidade (spec 033)', () => {
             registerStages(s.scene, { forward: 'scene', depthPrepass: true });
             const world = s.scene.world;
             world.insert(new Camera().add(new Transform({ position: [0, 0, 5, 1] })));
-            world.insert(new PointCloudGeometry({ maxPoints: 10 }).add(material).add(new Transform()));
+            world.insert(
+                new PointCloudGeometry({ maxPoints: 10 }).add(material).add(new Transform()),
+            );
             s.step();
             const draws = s.step().find((p) => p.label === 'ForwardFlow')!.vertexDraws;
-            expect(draws.map((d) => d.pipeline.fragment?.entryPoint)).toEqual(['fs_depth', 'fs_main']);
+            expect(draws.map((d) => d.pipeline.fragment?.entryPoint)).toEqual([
+                'fs_depth',
+                'fs_main',
+            ]);
             expect(draws.map((d) => d.indexCount)).toEqual([60, 60]);
             expect(draws[0]!.pipeline.depthStencil).toMatchObject({
                 depthWriteEnabled: true,
@@ -76,7 +81,9 @@ describe('ForwardFlow — passe de profundidade (spec 033)', () => {
         const world = s.scene.world;
         world.insert(new Camera().add(new Transform({ position: [0, 0, 5, 1] })));
         world.insert(
-            new PointCloudGeometry({ maxPoints: 10 }).add(new DiffuseMaterial()).add(new Transform()),
+            new PointCloudGeometry({ maxPoints: 10 })
+                .add(new DiffuseMaterial())
+                .add(new Transform()),
         );
         s.step();
         const draws = s.step().find((p) => p.label === 'ForwardFlow')!.vertexDraws;

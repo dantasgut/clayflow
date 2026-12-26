@@ -1882,7 +1882,10 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                     dynamic,
                     radius: occluder.radius,
                     // O tipo e a fração de vida no uv do vértice (as palavras 6 e 7).
-                    kinds: occluder.kinds === undefined ? undefined : { offsetWords: 6, of: occluder.kinds },
+                    kinds:
+                        occluder.kinds === undefined
+                            ? undefined
+                            : { offsetWords: 6, of: occluder.kinds },
                 });
         }
         for (const entry of s.sprites.entries) {
@@ -1927,7 +1930,8 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 (src) =>
                     `${this.idOf(src.points)}:${src.first}:${src.count}:${src.strideWords}:`
                     + `${src.posOffsetWords}:${src.instance}:${src.dynamic}:${src.radius}:`
-                    + (src.kinds?.of.map((k) => `${k.radius}/${k.coverage}/${k.fades}`).join(',') ?? ''),
+                    + (src.kinds?.of.map((k) => `${k.radius}/${k.coverage}/${k.fades}`).join(',')
+                        ?? ''),
             ),
         ].join(';');
         if (key === this.spritesKey) return;
