@@ -88,7 +88,7 @@ export function worldInertiaMatrix(q: Quat, inertia: Vec3): Mat3 {
 }
 
 /** Inversa por cofatores. */
-export function inverse3(m: Mat3): Mat3 {
+function inverse3(m: Mat3): Mat3 {
     const [a, b, c] = m;
     const c0 = cross(b, c);
     const c1 = cross(c, a);
@@ -113,7 +113,7 @@ export function bodyDiagonalUnrotated(inertiaInv: Vec3, v: Vec3): Vec3 {
 }
 
 /** Momentos principais a partir da diagonal do inverso (eixo travado, inverso 0, fica 0). */
-export function inertiaOf(inertiaInv: Vec3): Vec3 {
+function inertiaOf(inertiaInv: Vec3): Vec3 {
     return inertiaInv.map((x) => (x > 0 ? 1 / x : 0)) as unknown as Vec3;
 }
 
@@ -147,7 +147,7 @@ export function generalizedMass(
 }
 
 /** Passos de Newton do ponto médio giroscópico (`RB_GYRO_NEWTON_STEPS`). */
-export const GYRO_NEWTON_STEPS = 3;
+const GYRO_NEWTON_STEPS = 3;
 
 /** Matriz por colunas → por linhas. */
 const fromColumns = (c0: Vec3, c1: Vec3, c2: Vec3): Mat3 => [
@@ -249,7 +249,7 @@ function safeInertia(inertiaInv: Vec3): Vec3 {
 }
 
 /** Os oito cantos de uma caixa de meias-arestas `half` na pose dada (a ordem de `box_corners_world`). */
-export function boxCorners(position: Vec3, rotation: Quat, half: Vec3): Vec3[] {
+function boxCorners(position: Vec3, rotation: Quat, half: Vec3): Vec3[] {
     const out: Vec3[] = [];
     for (let k = 0; k < 8; k++) {
         const local: Vec3 = [
