@@ -118,7 +118,8 @@ describe('Refraction (spec 034, T040)', () => {
             allocation: 'onDemand',
             textureShape: {
                 format: 'rgba32uint',
-                width: REFRACTION_FRAME_COUNT.value + 1,
+                // Os meios da câmera, a contagem da fila e a marca dos meios gravados (spec 050).
+                width: REFRACTION_FRAME_COUNT.value + 2,
                 height: 1,
                 access: 'write-only',
             },
@@ -189,7 +190,7 @@ describe('Refraction (spec 034, T040)', () => {
         }
         expect([count.subkind, count.byteSize]).toEqual(['indirect', SetCountSchema.stride]);
         expect([frame.width, frame.height, frame.format]).toEqual([
-            REFRACTION_FRAME_COUNT.value + 1,
+            REFRACTION_FRAME_COUNT.value + 2,
             1,
             'rgba32uint',
         ]);

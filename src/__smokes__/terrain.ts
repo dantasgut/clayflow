@@ -1240,6 +1240,8 @@ async function caseBed(): Promise<void> {
         const l = Math.hypot(a[0], a[1], a[2]);
         return [a[0] / l, a[1] / l, a[2] / l];
     };
+    const sunDir = unit([-0.4, -0.7, -0.3]);
+    const SUN_GLINT_COS = Math.cos((8 * Math.PI) / 180);
     /** Os pixels sobre a água (com a profundidade e o cosseno da vista com a vertical) e sobre o chão seco. */
     const classify = (
         eye: V3,
@@ -1275,6 +1277,11 @@ async function caseBed(): Promise<void> {
                         wet = wet && h > 0.3;
                         dry = dry && h < 1e-3;
                     }
+                // O reflexo do sol na superfície da água (a vista espelhada no plano dela a menos de 8° do sol) é luz
+                // do sol que não passou pelo leito: fica fora da medida (o lobo da interface e a reconstrução o abrem
+                // em ~4° na imagem).
+                const mirrored = -dir[0] * sunDir[0] + dir[1] * sunDir[1] - dir[2] * sunDir[2];
+                if (wet && mirrored > SUN_GLINT_COS) continue;
                 if (wet) out.wet.push({ k: 4 * (py * W + px), d: depth(i, j), cosV: -dir[1] });
                 else if (dry) out.dry.push(4 * (py * W + px));
             }
@@ -1340,7 +1347,6 @@ async function caseBed(): Promise<void> {
         const [a, b] = [(g - cos) / (g + cos), (cos * (g + cos) - 1) / (cos * (g - cos) + 1)];
         return 0.5 * a * a * (1 + b * b);
     };
-    const sunDir = unit([-0.4, -0.7, -0.3]);
     const cosL = -sunDir[1];
     /** A fração do sol que chega ao leito sob `d` metros de água, por canal (a ida). */
     const lightLoss = (d: number): V3 =>

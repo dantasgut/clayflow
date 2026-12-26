@@ -16,8 +16,9 @@ describe('refraction_measure — a janela das medidas na série (spec 042)', () 
         expect(REFRACTION_MEASURE_WORDS).toBe(4 + 2 * REFRACTION_MEASURE_WINDOW);
         expect(source).toContain('for (var k = 0u; k < REFRACTION_MEASURE_WINDOW; k++) {');
         expect(source).toContain('let rounds_now = select(alive, NONE, alive >= p.rounds.y);');
+        // Com os representantes de folha de água ampla do quadro (spec 050: fora da fila).
         expect(source).toContain(
-            'refraction_decision[0] = RefractionDecision(queue_max, rounds_max, p.sizes.x, p.rounds.x);',
+            'refraction_decision[0] = RefractionDecision(queue_max, rounds_max, p.sizes.x, p.rounds.x,\n        refraction_queue_count_read[11]);',
         );
         // A fatia anterior só entra se a série a diz contínua.
         expect(source).toContain(
@@ -35,6 +36,7 @@ describe('refraction_measure — a janela das medidas na série (spec 042)', () 
             'rounds',
             'blocks',
             'full',
+            'sheets',
         ]);
     });
 });

@@ -42,5 +42,7 @@ fn refraction_measure_main() {
     refraction_measure[2] = queue_max;
     refraction_measure[3] = rounds_max;
 
-    refraction_decision[0] = RefractionDecision(queue_max, rounds_max, p.sizes.x, p.rounds.x);
+    // Os representantes de folha de água ampla do quadro (a palavra 11 da contagem, `REFRACTION_QUEUE_SHEETS`).
+    refraction_decision[0] = RefractionDecision(queue_max, rounds_max, p.sizes.x, p.rounds.x,
+        refraction_queue_count_read[11]);
 }

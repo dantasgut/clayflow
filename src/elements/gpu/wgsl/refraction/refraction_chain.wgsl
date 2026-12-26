@@ -14,9 +14,9 @@
 // lista corrente; [3] e [4] as contagens das duas listas; [5] as rodadas feitas no bloco; as listas a partir de
 // `REFRACTION_CHAIN_HEADER`.
 // Requer: WORKGROUP_SIZE, NONE, REFRACTION_FRAME_COUNT, refraction, refraction_path, refraction_queue_in,
-// refraction_frame, refraction_request, REFRACTION_REQUEST_VALID, REFRACTION_REQUEST_REFLECT, refraction_block, ray_volume_begin, ray_wave, RefractionChainState, refraction_paths, refraction_path_queue, refraction_round_count, refraction_radiance_out,
+// refraction_frame, refraction_request, REFRACTION_REQUEST_VALID, REFRACTION_REQUEST_REFLECT, REFRACTION_REQUEST_SHEET, refraction_block, ray_volume_begin, ray_wave, RefractionChainState, refraction_paths, refraction_path_queue, refraction_round_count, refraction_radiance_out,
 // refraction_hit_out, refraction_hit_previous, refraction_albedo_out, refraction_noise_out, refraction_radiance_previous,
-// refraction_albedo_previous, refraction_noise_previous, refraction_blocks,
+// refraction_albedo_previous, refraction_noise_previous, refraction_block_records,
 // refraction_stamps (série por páginas: refraction_stamp_pages, refraction_stamp_clock), refraction_splits,
 // refraction_ends, cameras, light_state_read.
 
@@ -33,19 +33,6 @@ override REFRACTION_CHAIN_SLOTS: u32 = 8u;
 fn refraction_stamp_get(i: u32) -> vec4u {
     if (refraction_stamp_pages[i] != refraction_stamp_clock.x) { return vec4u(0u); }
     return refraction_stamps[i];
-}
-
-/** O registro do bloco `b`: vazio (o quadro 0) quando a página dele não é da época corrente da série. */
-fn refraction_block_get(b: u32) -> RefractionBlock {
-    var empty: RefractionBlock;
-    if (refraction_block_pages[b] != refraction_block_clock.x) { return empty; }
-    return refraction_blocks[b];
-}
-
-/** Grava o registro `v` do bloco `b` e carimba a página dele com a época corrente. */
-fn refraction_block_set(b: u32, v: RefractionBlock) {
-    refraction_blocks[b] = v;
-    refraction_block_pages[b] = refraction_block_clock.x;
 }
 
 /** Grava o carimbo `v` do pixel `i` e carimba a página dele com a época corrente. */
@@ -1112,13 +1099,6 @@ fn refraction_upsample_weight(c: vec2i, q: vec2u) -> f32 {
     return tent.x * tent.y + 1e-4 * exp(-dot(o, o) / 8.0);
 }
 
-/** O índice do bloco 2×2 do pixel `p` numa tela `size`. */
-fn refraction_blocks_index(p: vec2u, size: vec2u) -> u32 {
-    let blocks = (size + vec2u(1u)) / 2u;
-    let b = p / 2u;
-    return b.x + b.y * blocks.x;
-}
-
 /**
  * A variação da distância do pedido entre duas amostras dentro do pixel `q` (marcas `flags`, distância `d`): a amostra
  * anda até um pixel em x e em y ao mesmo tempo (o jitter em [-½, ½]² nos dois quadros), então a variação é a soma da
@@ -1516,7 +1496,9 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     // guardados (a página do ladrilho dele, `refraction_ends.wgsl`), que recalcula a luz deles com as de agora — e com a
     // câmera parada, a condição do valor que fica; senão, como onde algo se moveu.
     let lit = refraction_lights_changed();
-    let entry = refraction_ends_entry(q, size);
+    // A folha de água ampla traçada pela óptica de orçamento fixo não guarda fins de caminho (spec 050): a página do
+    // ladrilho, pedida por um pixel da fila ao lado, não tem registro dela.
+    let entry = select(refraction_ends_entry(q, size), 0u, (own.y & REFRACTION_REQUEST_SHEET) != 0u);
     let still = refraction_camera_still();
     var moving = changed || (lit && (entry == 0u || !still));
     // A faixa da luminância dos representantes de agora da mesma superfície (`REFRACTION_KEEP_RANGE`).

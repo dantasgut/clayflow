@@ -47,6 +47,7 @@ import {
     refractionSignalSlots,
     refractionTraceSlots,
     refractionChain,
+    refractionSheet,
     refractionChainArgs,
     refractionMeasure,
     refractionMeasureResources,
@@ -56,6 +57,7 @@ import {
     REFRACTION_MEASURE_WORDS,
     RefractionBlockSchema,
     RefractionChainSchema,
+    RefractionSheetSchema,
     RefractionDecisionSchema,
     RefractionMeasureParamsSchema,
     RefractionSplitSchema,
@@ -159,9 +161,9 @@ const CHAIN_ARGS: PipelineDescriptor = {
     ...compute('refraction_chain_args', refractionChainArgs, 'refraction_chain_args_main'),
     constants: { REFRACTION_CHAIN_GROUPS: RAY_WAVE_GRID_GROUPS },
 };
-/** A refração com trabalho fixo por pixel (spec 039 refeita, D1): o quadro, o bloco, as vagas, a rodada e o fechamento. */
-const CHAIN_FIXED = [CAMERA_HITS, CAMERA, CHAIN_ARGS];
-/** Os kernels da cadeia (com o tamanho do bloco: `REFRACTION_CHAIN_PIXELS`). */
+/** Os kernels dos meios da câmera: todo traçado os usa (a cadeia e a óptica da água ampla). */
+const CAMERA_FIXED = [CAMERA_HITS, CAMERA];
+/** Os kernels da cadeia (com o tamanho do bloco: `REFRACTION_CHAIN_PIXELS`): só com pixel na fila de caminhos. */
 const CHAIN_KERNELS = [
     'reset',
     'chunk',
@@ -171,14 +173,35 @@ const CHAIN_KERNELS = [
     'follow',
     'swap',
     'resolve',
-    'change',
     'relight_mark',
     'relight_put',
     'relight_gather',
     'relight_next',
-    'upsample',
 ] as const;
 type ChainKernel = (typeof CHAIN_KERNELS)[number];
+/**
+ * Os kernels da tela (a mudança de cada bloco traçado e a reconstrução da meia resolução): não dependem do tamanho do
+ * bloco da cadeia e servem também aos blocos da óptica da água ampla.
+ */
+const SCREEN_KERNELS = ['change', 'upsample'] as const;
+type ScreenKernel = (typeof SCREEN_KERNELS)[number];
+/** Os kernels da óptica da água ampla de orçamento fixo (spec 050; `refraction_sheet.wgsl`). */
+const SHEET_KERNELS = [
+    'reset',
+    'next',
+    'roots',
+    'light_first',
+    'branch',
+    'trace',
+    'light_ends',
+    'resolve',
+] as const;
+type SheetKernel = (typeof SHEET_KERNELS)[number];
+/**
+ * Em quantos blocos a tela é traçada pela óptica da água ampla: o registro por bloco 2 × 2 e as duas entradas da onda
+ * dele (~1 kB) são alocados para a tela sobre este número — memória fixa pela tela, com ou sem água nela.
+ */
+const SHEET_SCREEN_CHUNKS = 4;
 
 /** O valor de um campo de um registro lido de volta (o campo vem como lista de um valor, por ter `count`). */
 function wordOf(value: unknown): number {
@@ -223,6 +246,43 @@ function chainPixelsBudget(blocks: number): number {
     return Math.max(CHAIN_PIXELS_FLOOR, Math.ceil(blocks / CHAIN_SCREEN_CHUNKS));
 }
 
+/** As passadas de um bloco da tela pela óptica da água ampla (função de módulo: o estágio só a chama). */
+function recordSheets(
+    pass: ComputePass,
+    bind: (pass: ComputePass, kernel: Kernel) => void,
+    wave: RayWave,
+    bound: BoundFlow,
+    plan: TracePlan,
+): void {
+    const W = WORKGROUP_SIZE.value;
+    const k = plan.sheet;
+    const n = plan.sheetBlocks;
+    bind(pass, k.reset);
+    pass.dispatch.workgroups(1);
+    for (let c = 0; c < plan.sheetChunks; c++) {
+        bind(pass, k.next);
+        pass.dispatch.workgroups(1);
+        // O acerto do raio da câmera na folha, o material dele e a luz da parte que não atravessa (a espuma).
+        wave.reset(pass, bound);
+        bind(pass, k.roots);
+        pass.dispatch.invocations(n, W);
+        wave.shade(pass, bound);
+        bind(pass, k.light_first);
+        pass.dispatch.invocations(n, W);
+        // A interface: os dois lobos e a luz das fontes nela; depois os dois raios, o material e a luz nos acertos.
+        bind(pass, k.branch);
+        pass.dispatch.invocations(n, W);
+        wave.reset(pass, bound);
+        bind(pass, k.trace);
+        pass.dispatch.invocations(n, W);
+        wave.shade(pass, bound);
+        bind(pass, k.light_ends);
+        pass.dispatch.invocations(2 * n, W);
+        bind(pass, k.resolve);
+        pass.dispatch.invocations(n, W);
+    }
+}
+
 /** Os buffers de um bloco. */
 interface ChainBuffers {
     readonly pixels: number;
@@ -239,6 +299,8 @@ type Compute = ReturnType<BoundFlow['compute']>;
 /** Um kernel do plano: o nome e o pipeline pronto no quadro (buscado a cada `dispatch`). */
 interface Kernel {
     readonly id: string;
+    /** É da cadeia de caminhos (sem ele pronto, a óptica da água ampla ainda traça). */
+    readonly chain: boolean;
     pipeline: Compute | undefined;
 }
 
@@ -249,11 +311,20 @@ interface Kernel {
  * pelo nome e confere a prontidão a cada quadro.
  */
 interface TracePlan {
+    /**
+     * Os kernels do traçado: os que todo traçado usa (os da câmera, os da tela e os da óptica da água ampla) e, com
+     * pixel na fila, os da cadeia de caminhos (`Kernel.chain`).
+     */
     readonly all: readonly Kernel[];
     readonly cameraHits: Kernel;
     readonly camera: Kernel;
     readonly chainArgs: Kernel;
-    readonly kernels: Readonly<Record<ChainKernel, Kernel>>;
+    readonly kernels: Readonly<Record<ChainKernel, Kernel>> | undefined;
+    readonly screens: Readonly<Record<ScreenKernel, Kernel>>;
+    readonly sheet: Readonly<Record<SheetKernel, Kernel>>;
+    /** Os blocos 2 × 2 de um bloco da óptica da água ampla e quantos blocos cobrem a tela. */
+    readonly sheetBlocks: number;
+    readonly sheetChunks: number;
     readonly args: IndirectBufferSpec;
     readonly grid: number;
     /** Os blocos do recálculo dos fins opacos: os registros das páginas, tantos por bloco quantos pixels a cadeia tem. */
@@ -272,6 +343,8 @@ interface Measured {
     readonly rounds: number;
     readonly blocks: number;
     readonly full: number;
+    /** Há representante de folha de água ampla no quadro (traçado fora da fila). */
+    readonly sheets: boolean;
 }
 
 /** O kernel da mudança da cena por bloco (só lê as marcas de movimento do traçado anterior). */
@@ -317,9 +390,22 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
     private chainPixels = 0;
     /** Os kernels da cadeia a preparar (o bloco ou os orçamentos mudaram). */
     private chainPending = false;
+    /** Algum pixel já entrou na fila de caminhos (as medidas): a cadeia tem tamanho e kernels. Não volta atrás. */
+    private chainUsed = false;
+    /** Os kernels da cadeia do tamanho atual foram declarados (os a liberar quando o bloco ou os orçamentos mudam). */
+    private chainPrepared = false;
+    private argsPrepared = false;
+    /** Os orçamentos com que os kernels da tela foram declarados ('' = nenhum). */
+    private screenKey = '';
+    /** Os kernels da cadeia prontos no quadro (sem eles, só a óptica da água ampla traça). */
+    private chainReady = false;
+    /** Blocos 2 × 2 de um bloco da óptica da água ampla (0 = nada alocado). */
+    private sheetBlocks = 0;
     /** Os orçamentos do transporte com que os kernels da cadeia foram nomeados (spec 042, T068). */
     private budgetKey = '';
     private budget: Readonly<Record<string, number>> = {};
+    /** Os orçamentos da luz que o módulo da óptica da água ampla declara. */
+    private sheetBudget: Readonly<Record<string, number>> = {};
     private prepared = false;
     /** Fontes ligadas (outras = religa). */
     private bound: readonly unknown[] = [];
@@ -503,8 +589,8 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         )
             return;
         frame.clear(count, 0, 4);
-        // Os representantes e os outros pixels da fila (as palavras 9 e 10 da contagem).
-        frame.clear(count, 36, 8);
+        // Os representantes e os outros pixels da fila e os representantes de folha (as palavras 9 a 11 da contagem).
+        frame.clear(count, 36, 12);
         frame.compute('RefractionFlow.queue', (pass) => {
             pass.bind.setPipeline(queue.spec);
             queue.bindTo(pass.bind);
@@ -538,7 +624,8 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             pass.bind.setPipeline(p.spec);
             p.bindTo(pass.bind);
         };
-        const k = plan.kernels;
+        // A cadeia de caminhos só com os kernels dela prontos (com pixel na fila); a óptica da água ampla, sempre.
+        const k = this.chainReady ? plan.kernels : undefined;
         // O gradiente temporal, quando um consumidor o alocou e o kernel dele está pronto.
         const measure =
             this.gradient === undefined ? undefined : bound.pipelines.get(this.gradient);
@@ -564,9 +651,11 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             }
             // Os blocos de pixels da fila: as vagas, as rodadas fixas (um acerto por vaga, o material por classe e a
             // continuação) e o fechamento por pixel. O bloco além da fila do quadro só passa pelos laços vazios.
-            bind(pass, k.reset);
-            pass.dispatch.workgroups(1);
-            for (let c = 0; c < chunks; c++) {
+            if (k !== undefined) {
+                bind(pass, k.reset);
+                pass.dispatch.workgroups(1);
+            }
+            for (let c = 0; k !== undefined && c < chunks; c++) {
                 bind(pass, k.chunk);
                 pass.dispatch.workgroups(1);
                 bind(pass, k.roots);
@@ -593,13 +682,15 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                 bind(pass, k.resolve);
                 pass.dispatch.invocations(plan.grid, W);
             }
+            // A água ampla (spec 050): por bloco da tela, uma interface, um raio refletido e um refratado.
+            recordSheets(pass, bind, this.wave, bound, plan);
             // A mudança de cada bloco traçado (o gradiente temporal da reconstrução), com todos os blocos fechados.
-            bind(pass, k.change);
+            bind(pass, plan.screens.change);
             pass.dispatch.invocations(this.blocks, W);
             // O recálculo dos fins opacos guardados (spec 042, T049), com todos os registros do quadro fechados: em
             // blocos de registros pelas páginas, os acertos na onda, o material, a luz do ponto opaco e a soma no
             // registro. Sem as luzes mudando, os kernels saem sem gravar (a onda fica vazia).
-            for (let c = 0; c < relights; c++) {
+            for (let c = 0; k !== undefined && c < relights; c++) {
                 bind(pass, k.relight_mark);
                 pass.dispatch.invocations(plan.grid, W);
                 this.wave.reset(pass, bound);
@@ -614,7 +705,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                 pass.dispatch.workgroups(1);
             }
             // A meia resolução: cada pixel pedido pelos representantes do quadro em volta.
-            bind(pass, k.upsample);
+            bind(pass, plan.screens.upsample);
             pass.dispatch.invocations(this.pixels, W);
         });
         this.written(bound);
@@ -648,8 +739,14 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         if (blocks !== this.blocks || full !== this.fullRounds) return;
         const queue = wordOf(m.queue);
         const rounds = wordOf(m.rounds);
-        if (this.measured?.queue === queue && this.measured.rounds === rounds) return;
-        this.measured = { queue, rounds, blocks, full };
+        const sheets = wordOf(m.sheets) > 0;
+        if (
+            this.measured?.queue === queue
+            && this.measured.rounds === rounds
+            && this.measured.sheets === sheets
+        )
+            return;
+        this.measured = { queue, rounds, blocks, full, sheets };
         this.setupDirty = true;
     }
 
@@ -711,6 +808,18 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                     (CHAIN_HEADER + 2 * CHAIN_SLOTS * px + px) * 4,
                 ),
                 wordBuffer('refraction_chain_args', 16, 'indirect'),
+            );
+        // A óptica da água ampla: o registro de cada bloco 2 × 2 de um bloco da tela e o cabeçalho (o bloco corrente).
+        if (this.sheetBlocks > 0)
+            out.push(
+                {
+                    id: 'refraction_sheets',
+                    role: 'storage-rw',
+                    schema: RefractionSheetSchema,
+                    upload: 'never',
+                    count: this.sheetBlocks,
+                },
+                wordBuffer('refraction_sheet_header', 16),
             );
         if (this.blocksAllocated > 0)
             out.push(
@@ -787,6 +896,16 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         return `refraction_chain_${k}:${b.pixels}:${this.budgetKey}`;
     }
 
+    /** O kernel `k` da tela para os orçamentos atuais. */
+    private screenId(k: ScreenKernel): string {
+        return `refraction_chain_${k}:${this.budgetKey}`;
+    }
+
+    /** O kernel `k` da óptica da água ampla para os orçamentos atuais. */
+    private sheetId(k: SheetKernel): string {
+        return `refraction_sheet_${k}:${this.budgetKey}`;
+    }
+
     /**
      * Os orçamentos do transporte (spec 042, T068): constantes de preparação dos kernels da cadeia. Mudaram (o perfil, um
      * ajuste): os kernels de antes saem e os novos são preparados.
@@ -796,11 +915,22 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         const key = `${d.path_slots}.${d.scatter_steps}.${d.exact_lights}.${d.light_candidates}`;
         if (key === this.budgetKey) return;
         const b = this.paths;
-        if (b !== undefined && this.budgetKey !== '')
+        if (b !== undefined && this.chainPrepared)
             for (const k of CHAIN_KERNELS) c.release(this.chainId(b, k));
+        this.chainPrepared = false;
+        if (this.screenKey !== '') {
+            for (const k of SCREEN_KERNELS) c.release(this.screenId(k));
+            for (const k of SHEET_KERNELS) c.release(this.sheetId(k));
+        }
+        this.screenKey = '';
         this.budgetKey = key;
         this.budget = {
             REFRACTION_CHAIN_SLOTS: d.path_slots,
+            REFRACTION_SCATTER_STEPS: d.scatter_steps,
+            RAY_EXACT_LIGHTS: d.exact_lights,
+            RAY_LIGHT_CANDIDATES: d.light_candidates,
+        };
+        this.sheetBudget = {
             REFRACTION_SCATTER_STEPS: d.scatter_steps,
             RAY_EXACT_LIGHTS: d.exact_lights,
             RAY_LIGHT_CANDIDATES: d.light_candidates,
@@ -913,6 +1043,9 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena (só emissores ou só o céu).
             this.resources.ensurePool(Light.frameSchema, true);
             this.syncBudget(c, refraction);
+            this.syncSheets(c);
+            // A cadeia só ganha tamanho e kernels com pixel na fila (as medidas lidas de volta): a água ampla
+            // cobrindo a tela não a aloca.
             this.syncPaths(c);
             this.syncWave(c, rays);
             this.prepareChain(c);
@@ -951,13 +1084,21 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         this.queuePlan = true;
         const b = this.paths;
         if (!this.tracing || b === undefined) return;
-        const kernel = (id: string): Kernel => ({ id, pipeline: undefined });
+        const kernel = (id: string, chain = false): Kernel => ({ id, chain, pipeline: undefined });
         const cameraHits = kernel(CAMERA_HITS.id);
         const camera = kernel(CAMERA.id);
-        const chainArgs = kernel(CHAIN_ARGS.id);
-        const kernels = Object.fromEntries(
-            CHAIN_KERNELS.map((k) => [k, kernel(this.chainId(b, k))]),
-        ) as Record<ChainKernel, Kernel>;
+        const chainArgs = kernel(CHAIN_ARGS.id, true);
+        const kernels = this.chainPrepared
+            ? (Object.fromEntries(
+                  CHAIN_KERNELS.map((k) => [k, kernel(this.chainId(b, k), true)]),
+              ) as Record<ChainKernel, Kernel>)
+            : undefined;
+        const screens = Object.fromEntries(
+            SCREEN_KERNELS.map((k) => [k, kernel(this.screenId(k))]),
+        ) as Record<ScreenKernel, Kernel>;
+        const sheet = Object.fromEntries(
+            SHEET_KERNELS.map((k) => [k, kernel(this.sheetId(k))]),
+        ) as Record<SheetKernel, Kernel>;
         // Os blocos do quadro: os que cobrem a fila medida, com folga de um quarto (a fila cresce entre a leitura e o
         // uso), no máximo os que cobrem a tela — todos os pixels: com as luzes mudando a fila leva os quatro de cada
         // bloco 2×2 (`refraction_queue.wgsl`). As rodadas (spec 011, T114): as que os caminhos usaram mais uma e a
@@ -973,13 +1114,22 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             m === undefined || m.rounds === NONE.value
                 ? this.fullRounds
                 : Math.min(this.fullRounds, m.rounds + 1 + ROUND_MARGIN);
-        const all = [cameraHits, camera, chainArgs, ...Object.values(kernels)];
         this.plan = {
-            all,
+            all: [
+                cameraHits,
+                camera,
+                ...Object.values(screens),
+                ...Object.values(sheet),
+                ...(kernels === undefined ? [] : [chainArgs, ...Object.values(kernels)]),
+            ],
             cameraHits,
             camera,
             chainArgs,
             kernels,
+            screens,
+            sheet,
+            sheetBlocks: this.sheetBlocks,
+            sheetChunks: Math.ceil(this.blocks / Math.max(1, this.sheetBlocks)),
             args: b.args,
             grid: this.wave.gridInvocations(),
             relights: Math.ceil((this.endPages * ENDS_PAGE_RECORDS) / b.pixels),
@@ -992,15 +1142,30 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
      */
     private resolveKernels(bound: BoundFlow<RefractionSlots>): boolean {
         const plan = this.plan;
+        this.chainReady = false;
         if (!this.tracing || this.pixels === 0 || plan === undefined) return false;
         if (bound.pipelines.get(QUEUE.id)?.ready !== true) return false;
         if (bound.pipelines.get(QUEUE_COUNT.id)?.ready !== true) return false;
+        let chain = plan.kernels !== undefined;
         for (const kernel of plan.all) {
             const p = bound.pipelines.get(kernel.id);
-            if (p?.role !== 'compute' || !p.ready) return false;
-            kernel.pipeline = p;
+            if (p?.role === 'compute' && p.ready) kernel.pipeline = p;
+            else if (kernel.chain) chain = false;
+            else return false;
         }
-        return this.wave.ready(bound);
+        if (!this.wave.ready(bound)) return false;
+        this.chainReady = chain;
+        return chain || this.tracesWithoutChain;
+    }
+
+    /**
+     * O traçado roda sem os kernels da cadeia: lida a fila, sem pixel nela até agora, ou com água ampla na tela — ela
+     * segue traçada enquanto os kernels da cadeia compilam (um vidro que entra na cena não apaga a água). Sem leitura
+     * da fila ainda, não (não se sabe se a cadeia vai ser precisa).
+     */
+    private get tracesWithoutChain(): boolean {
+        const m = this.measured;
+        return m !== undefined && (!this.chainUsed || m.sheets);
     }
 
     /**
@@ -1016,24 +1181,33 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         const binding =
             limits.maxStorageBufferBindingSize
             ?? CHAIN_PIXELS_FIRST * CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride;
-        // Os pixels de um bloco: a potência de 2 acima da fila medida com folga; sem leitura ainda, o primeiro tamanho.
+        // Os pixels de um bloco: sem pixel na fila até agora, um (as ligações existem; nenhum kernel da cadeia); com
+        // algum, o primeiro tamanho ou a potência de 2 acima da fila medida com folga, o maior.
         const m = this.measured;
-        const wanted =
-            m === undefined
-                ? CHAIN_PIXELS_FIRST
-                : 2 ** Math.ceil(Math.log2(Math.max(1, Math.ceil(1.25 * m.queue))));
+        this.chainUsed ||= m !== undefined && m.queue > 0;
+        const wanted = this.chainUsed
+            ? Math.max(
+                  CHAIN_PIXELS_FIRST,
+                  2 ** Math.ceil(Math.log2(Math.max(1, Math.ceil(1.25 * (m?.queue ?? 0))))),
+              )
+            : 1;
         const pixels = Math.max(
             1,
             Math.min(
                 this.blocks,
                 wanted,
-                chainPixelsBudget(this.blocks),
+                this.chainUsed ? chainPixelsBudget(this.blocks) : 1,
                 Math.floor(binding / (CHAIN_SLOTS * RefractionChainSchema.stride)),
                 Math.floor(binding / (CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride)),
             ),
         );
-        if (this.paths !== undefined && this.paths.pixels >= pixels) return;
-        const previous = this.paths;
+        if (this.paths !== undefined && this.paths.pixels >= pixels) {
+            // O primeiro pixel na fila com a cadeia já no tamanho: só faltam os kernels.
+            if (this.chainUsed && !this.chainPrepared) this.chainPending = true;
+            return;
+        }
+        const previous = this.chainPrepared ? this.paths : undefined;
+        this.chainPrepared = false;
         // A C2 realoca a cadeia no tamanho novo (o Resource de trabalho se redescreve).
         this.chainPixels = pixels;
         this.work.work.refresh();
@@ -1102,11 +1276,61 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         this.work.work.refresh();
     }
 
-    /** Os kernels da cadeia do tamanho de bloco atual, depois que a onda está ligada (eles a leem). */
+    /**
+     * A óptica da água ampla (spec 050): o registro por bloco 2 × 2 de um bloco da tela (a tela em
+     * `SHEET_SCREEN_CHUNKS` blocos, no máximo o que uma ligação de storage comporta dos registros e das duas entradas
+     * da onda de cada um), refeito quando a tela muda de tamanho.
+     */
+    private syncSheets(c: Ctx): void {
+        const binding = this.core.capabilities().limits.maxStorageBufferBindingSize;
+        const fits =
+            binding === undefined
+                ? this.blocks
+                : Math.floor(
+                      binding
+                          / Math.max(RefractionSheetSchema.stride, 2 * RayWaveEntrySchema.stride),
+                  );
+        const blocks = Math.max(1, Math.min(fits, Math.ceil(this.blocks / SHEET_SCREEN_CHUNKS)));
+        if (blocks !== this.sheetBlocks) {
+            this.sheetBlocks = blocks;
+            this.work.work.refresh();
+            const R = refractionResources;
+            c.bind(
+                new Map<WgslResource, BindingSource>([
+                    [R.sheets, this.own<BindingSource>('refraction_sheets')],
+                    [R.sheetHeader, this.own<BindingSource>('refraction_sheet_header')],
+                ]),
+            );
+        }
+    }
+
+    /**
+     * Os kernels da tela e os da óptica da água ampla (para os orçamentos atuais) e, com pixel na fila, os da cadeia do tamanho de bloco atual —
+     * depois que a onda está ligada (eles a leem).
+     */
     private prepareChain(c: Ctx): void {
         const b = this.paths;
-        if (!this.chainPending || b === undefined) return;
+        if (b === undefined) return;
+        if (this.screenKey !== this.budgetKey) {
+            this.screenKey = this.budgetKey;
+            for (const k of SCREEN_KERNELS)
+                c.prepare({
+                    ...compute(this.screenId(k), refractionChain, `refraction_chain_${k}_main`),
+                    constants: this.budget,
+                });
+            // Os da óptica da água ampla, com os orçamentos da luz (os que o módulo dela declara).
+            for (const k of SHEET_KERNELS)
+                c.prepare({
+                    ...compute(this.sheetId(k), refractionSheet, `refraction_sheet_${k}_main`),
+                    constants: this.sheetBudget,
+                });
+        }
+        if (!this.chainPending || !this.chainUsed) return;
         this.chainPending = false;
+        this.chainPrepared = true;
+        // Os argumentos indiretos das rodadas (um kernel só, para qualquer tamanho de bloco), na primeira vez.
+        if (!this.argsPrepared) c.prepare(CHAIN_ARGS);
+        this.argsPrepared = true;
         const constants = { REFRACTION_CHAIN_PIXELS: b.pixels, ...this.budget };
         for (const k of CHAIN_KERNELS) {
             c.prepare({
@@ -1121,7 +1345,11 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
      * das funções `material` da estrutura de raios; os kernels da câmera na primeira vez.
      */
     private syncWave(c: Ctx, scene: RayScene): void {
-        const capacity = Math.max(CAMERA_WAVE, 2 * CHAIN_SLOTS * (this.paths?.pixels ?? 1));
+        const capacity = Math.max(
+            CAMERA_WAVE,
+            2 * CHAIN_SLOTS * (this.paths?.pixels ?? 1),
+            2 * this.sheetBlocks,
+        );
         if (this.wave.capacity >= capacity && scene.materialRevision === this.materialRevision)
             return;
         this.materialRevision = scene.materialRevision;
@@ -1130,7 +1358,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         for (const id of w.released) c.release(id);
         for (const p of w.pipelines) c.prepare(p);
         if (!this.prepared) {
-            for (const d of CHAIN_FIXED) c.prepare(d);
+            for (const d of CAMERA_FIXED) c.prepare(d);
             this.prepared = true;
         }
     }

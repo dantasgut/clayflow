@@ -23,6 +23,8 @@ import refractionEndsSource from '../../gpu/wgsl/refraction/refraction_ends.wgsl
 import refractionBlockSource from '../../gpu/wgsl/refraction/refraction_block.wgsl?raw';
 import { transmissionResources } from '../../material/shaders';
 import refractionChainSource from '../../gpu/wgsl/refraction/refraction_chain.wgsl?raw';
+import refractionSheetSource from '../../gpu/wgsl/refraction/refraction_sheet.wgsl?raw';
+import refractionBlockRecordsSource from '../../gpu/wgsl/refraction/refraction_block_records.wgsl?raw';
 import refractionChainArgsSource from '../../gpu/wgsl/refraction/refraction_chain_args.wgsl?raw';
 import refractionGradientSource from '../../gpu/wgsl/refraction/refraction_gradient.wgsl?raw';
 import refractionMeasureSource from '../../gpu/wgsl/refraction/refraction_measure.wgsl?raw';
@@ -56,6 +58,7 @@ import {
     RefractionBlockSchema,
     RefractionMediumSchema,
     RefractionChainSchema,
+    RefractionSheetSchema,
     RefractionSplitSchema,
     RefractionStackSchema,
     REFRACTION_MEASURE_WINDOW,
@@ -96,6 +99,7 @@ import { RenderableSchema } from '../../scene/Renderable';
 import {
     Refraction,
     REFRACTION_ALBEDO_FORMAT,
+    REFRACTION_FRAME_CAMERA,
     REFRACTION_FRAME_COUNT,
     REFRACTION_HIT_FORMAT,
     REFRACTION_TRACE_FORMAT,
@@ -105,6 +109,7 @@ import {
     REFRACTION_RADIANCE_FORMAT,
     REFRACTION_REQUEST_BACK_FACE,
     REFRACTION_REQUEST_REFLECT,
+    REFRACTION_REQUEST_SHEET,
     REFRACTION_REQUEST_VALID,
 } from './Refraction';
 
@@ -298,6 +303,12 @@ export const refractionResources = Object.freeze({
     pathQueue: priv('refraction_path_queue', 'read_write', { wgsl: 'atomic<u32>', array: true }),
     /** Os argumentos do despacho indireto da rodada (grupos x, y, z). */
     pathArgs: priv('refraction_path_args', 'read_write', { wgsl: 'u32', array: true }),
+    /** A óptica da água ampla (spec 050): o registro de cada bloco do bloco corrente e o cabeçalho (o primeiro bloco). */
+    sheets: priv('refraction_sheets', 'read_write', { schema: RefractionSheetSchema, array: true }),
+    sheetHeader: priv('refraction_sheet_header', 'read_write', {
+        wgsl: 'atomic<u32>',
+        array: true,
+    }),
     /** O registro de cada bloco 2×2 traçado no quadro (o representante), para a reconstrução. */
     blocks: pagedSeriesArena({
         name: 'refraction_blocks',
@@ -404,7 +415,9 @@ export const refractionQueue = wgslModule({
         WORKGROUP_SIZE.module,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
+        REFRACTION_REQUEST_SHEET.module,
         REFRACTION_FRAME_COUNT.module,
+        REFRACTION_FRAME_CAMERA.module,
         refractionParamsResource,
         refractionBlock,
         refractionEnds,
@@ -412,6 +425,7 @@ export const refractionQueue = wgslModule({
         R.queueOut,
         R.queueCount,
         R.frameOut,
+        R.framePrevious,
     ],
 });
 
@@ -457,6 +471,7 @@ export const refractionCamera = wgslModule({
         activeCameraResource,
         NONE.module,
         REFRACTION_MAX_MEDIA.module,
+        REFRACTION_FRAME_CAMERA.module,
         refractionParamsResource,
         refractionMedia,
         refractionScene,
@@ -501,6 +516,43 @@ export const refractionPath = wgslModule({
     ],
 });
 
+/** O registro de cada bloco 2 × 2 traçado (`refraction_block_records.wgsl`): quem traça o grava, a reconstrução o lê. */
+const refractionBlockRecords = wgslModule({
+    name: 'refraction_block_records',
+    source: refractionBlockRecordsSource,
+    requires: [R.blocks, R.blockPages, R.blockClock],
+});
+
+/**
+ * A óptica da água ampla com orçamento fixo (spec 050; `refraction_sheet.wgsl`): por bloco 2 × 2 cujo pedido é uma
+ * folha vista de cima, uma interface, um raio refletido e um refratado, com o espalhamento do meio em forma fechada —
+ * fora da fila de caminhos. Nenhuma função `material` (os fechamentos vêm da onda).
+ */
+export const refractionSheet = wgslModule({
+    name: 'refraction_sheet',
+    source: refractionSheetSource,
+    requires: [
+        activeCameraResource,
+        WORKGROUP_SIZE.module,
+        REFRACTION_REQUEST_VALID.module,
+        REFRACTION_REQUEST_SHEET.module,
+        R.request,
+        refractionBlock,
+        refractionBlockRecords,
+        camerasResource,
+        timeResource,
+        rayVolumeBeginReady,
+        NONE.module,
+        REFRACTION_FRAME_COUNT.module,
+        refractionParamsResource,
+        refractionPath,
+        rayWave,
+        R.frame,
+        R.sheets,
+        R.sheetHeader,
+    ],
+});
+
 /**
  * A refração com trabalho fixo por pixel (spec 039 refeita): as vagas de cada pixel da fila, as rodadas (o acerto de cada
  * vaga na onda e a continuação pelo fechamento avaliado fora) e o fechamento por pixel. Nenhuma função `material`.
@@ -513,6 +565,7 @@ export const refractionChain = wgslModule({
         WORKGROUP_SIZE.module,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
+        REFRACTION_REQUEST_SHEET.module,
         R.request,
         refractionBlock,
         refractionEnds,
@@ -541,9 +594,7 @@ export const refractionChain = wgslModule({
         R.splits,
         R.pathQueue,
         R.roundCount,
-        R.blocks,
-        R.blockPages,
-        R.blockClock,
+        refractionBlockRecords,
         R.stamps,
         R.stampPages,
         R.stampClock,
