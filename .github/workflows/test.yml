@@ -19,8 +19,12 @@ jobs:
             - name: Install
               run: npm ci
             # Static-analysis gates rodam primeiro: feedback rápido se algo viola.
+            # O lint com tipos do projeto inteiro passa dos 2 GB de memória padrão do Node (3,5 GB medidos): sem o
+            # limite maior, a etapa morre por falta de memória conforme o projeto cresce.
             - name: Lint
               run: npm run lint
+              env:
+                  NODE_OPTIONS: --max-old-space-size=4096
             - name: Format check
               run: npm run format:check
             - name: Circular dependencies
