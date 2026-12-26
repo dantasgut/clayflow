@@ -122,6 +122,26 @@ fn field_mesh_tet(c: array<vec4f, 4>, g: array<vec3f, 4>) {
     field_mesh_emit(array<vec3f, 3>(e00[0], e11[0], e10[0]), array<vec3f, 3>(e00[1], e11[1], e10[1]));
 }
 
+/**
+ * A coordenada `x` (em voxels) de um canto da célula de canto `corner` num eixo do plano com os limites `low` e `high`
+ * do campo: as células ficam entre os centros dos voxels, de `low` + ½ a `high` − ½ — a primeira e a última do eixo se
+ * esticam meio voxel, até o limite. A malha cobre os limites inteiros com os voxels de dentro deles: acaba onde a malha
+ * da água de fora começa (spec 050, T076), sem fresta (com as células de `low` a `high` − 1, a malha ficava meio voxel
+ * aquém do limite de baixo — uma fresta por onde se via o fundo sem água, a linha clara na junção — e meio voxel além
+ * do de cima, sobre a malha de fora e com o voxel de fora dos limites).
+ */
+fn field_mesh_span(x: f32, corner: i32, low: i32, high: i32) -> f32 {
+    if (corner == low) {
+        let far = f32(low) + 1.5;
+        return far - 1.5 * (far - x);
+    }
+    if (corner == high - 2) {
+        let near = f32(high) - 1.5;
+        return near + 1.5 * (x - near);
+    }
+    return x;
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn field_mesh_main(
     @builtin(workgroup_id) wid: vec3u,
@@ -139,14 +159,16 @@ fn field_mesh_main(
     for (var cell = lid; cell < BRICK_VOXELS; cell += WORKGROUP_SIZE) {
         let v0 = vec3i(i32(cell % 8u), i32((cell / 8u) % 8u), i32(cell / 64u));
         let corner = (b * BRICK_SIDE + v0).xz;
-        if (any(corner < low) || any(corner + vec2i(1) > high)) { continue; }
+        if (any(corner < low) || any(corner + vec2i(2) > high)) { continue; }
         var c: array<vec4f, 8>;
         var any_in = false;
         var any_out = false;
         for (var k = 0u; k < 8u; k++) {
             let v = v0 + vec3i(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u));
             let phi = field_mesh_phi(brick, v);
-            c[k] = vec4f((vec3f(b * BRICK_SIDE + v) + 0.5) * voxel, phi);
+            let at = vec3f(b * BRICK_SIDE + v) + 0.5;
+            c[k] = vec4f(vec3f(field_mesh_span(at.x, corner.x, low.x, high.x), at.y,
+                field_mesh_span(at.z, corner.y, low.y, high.y)) * voxel, phi);
             any_in = any_in || phi < 0.0;
             any_out = any_out || phi >= 0.0;
         }
