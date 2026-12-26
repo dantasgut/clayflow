@@ -171,7 +171,7 @@ começa não levanta onda.
 ## A queda e a espuma
 
 Onde o leito cai de uma vez, a água sai pela borda na velocidade crítica, √(g h), e a vazão acima e abaixo da queda é a
-mesma. A malha da superfície liga as duas alturas com a lâmina da queda.
+mesma. A malha da superfície não tem face no degrau: a água que cai é a das partículas (`particleWater`, que a borda da queda aciona perto da vista).
 
 A espuma é uma cobertura por célula das águas rasas: nasce na frente íngreme (a onda que arrebenta), na borda e na
 base de uma queda e na água agitada da região de partículas; a correnteza a leva e ela se desfaz em uns 4 s. Para
@@ -244,7 +244,6 @@ um por cena: a cena com esta água não declara outro `ParticlePhysics`.
   a quebra de onda e a base da queda ainda não a acionam. O momento das partículas devolvidas não volta às águas rasas.
 - Com `spray`, as bolhas das partículas secundárias seguem subindo depois de a região se desfazer (uma coluna sobre
   o toque): por isso vem desligado.
-- A lâmina da queda é a malha da água entre a borda e a base; o pé dela fica atrás do paredão quando o relevo está
-  num nível grosso.
+- Longe da vista (além do `reach` da água de partículas) a água que cai da queda ainda não é desenhada: a malha acaba na borda e recomeça na base.
 - Com a água ampla na cena o quadro é dominado pela óptica dela (82 ms de 125 ms na cena `pedra-no-lago` a 1280 × 720,
   perfil alto, com ou sem a região viva).

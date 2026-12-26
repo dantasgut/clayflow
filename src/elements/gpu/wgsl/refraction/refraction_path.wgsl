@@ -122,7 +122,9 @@ fn refraction_light_through(i: u32, x: vec3f, m: RefractionMedium, l: vec3f, dis
     var e = vec3f(1.0);
     var start = x;
     var left = min(dist, 1e6);
-    if (m.instance != NONE && !refraction_is_volume(m.instance)) {
+    // A folha que a luz das fontes atravessa em linha reta (a água ampla) já tem a perda da travessia em
+    // `light_transmission` (`ray_light_through`), que quem chama aplica, e não tapa o raio de sombra.
+    if (m.instance != NONE && !refraction_is_volume(m.instance) && !ray_scene_light_through(m.instance)) {
         let exit = ray_scene_hit(x, l, left);
         if (exit.instance == m.instance) {
             let cos_i = abs(dot(exit.normal, l));

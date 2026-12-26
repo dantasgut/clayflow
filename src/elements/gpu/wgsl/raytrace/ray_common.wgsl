@@ -18,7 +18,7 @@ const RAY_TRIANGLE_WORDS: u32 = 1u;
 const RAY_SPHERE_WORDS: u32 = 2u;
 const RAY_NODE_WORDS: u32 = 2u;
 const RAY_BLAS_WORDS: u32 = 2u;
-const RAY_INSTANCE_WORDS: u32 = 11u;
+const RAY_INSTANCE_WORDS: u32 = 12u;
 /** Marca da instância (`ids.w`): o material não projeta sombra — os raios de sombra passam por ela (spec 042, T084). */
 const RAY_INSTANCE_NO_SHADOW: u32 = 0x20000000u;
 /**
@@ -34,6 +34,12 @@ const RAY_INSTANCE_EMITTER: u32 = 0x08000000u;
 // A instância emite só pelos pontos sorteados (spec 047, T074: as esferas das partículas que emitem luz — pequenas e
 // muitas): os raios de quem junta luz passam por ela (`ray_scene_gather`), e a luz dela chega inteira pelos pontos.
 const RAY_INSTANCE_POINT_EMITTER: u32 = 0x04000000u;
+/**
+ * Marca da instância (`ids.w`): a luz das fontes a atravessa em linha reta (spec 050: a folha de água ampla, a função
+ * `material` com `straightLight`). Leva também `RAY_INSTANCE_NO_SHADOW`; quem ilumina um ponto do outro lado aplica a
+ * perda da travessia (`ray_light_through`: o meio na última palavra da instância).
+ */
+const RAY_INSTANCE_LIGHT_THROUGH: u32 = 0x02000000u;
 /** Distância de "sem acerto". */
 const RAY_MISS: f32 = 3.0e38;
 

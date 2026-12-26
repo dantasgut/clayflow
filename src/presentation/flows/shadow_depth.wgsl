@@ -2,10 +2,12 @@
 // indireto por grupo (geometria, orientação) com uma instância por par (instância do grupo × página suja, `sp_pairs`, a
 // partir do trecho do grupo `shadow_group.group`, repartido na GPU); o vértice vai do mundo ao plano da luz e à página
 // suja: o desenho é do tamanho de uma página com a borda (130²), e o recorte da janela prende o triângulo a ela. O
-// fragmento guarda a profundidade na página física pelo mínimo atômico (os bits de um `f32` positivo seguem a ordem dos
-// inteiros). A profundidade é a distância ao longo da luz em torno da referência da página (`z0`), presa em 0 do lado da
-// luz (quem está antes da faixa ainda faz sombra). Antes, `sp_fill_main` (as etapas das páginas) preenche cada página
-// suja com o fundo (1); as demais seguem no atlas (a série por páginas).
+// fragmento guarda a profundidade na página física pelo mínimo atômico (a palavra de `sv_depth_word` segue a ordem dos
+// inteiros). A profundidade é a distância ao longo da luz a partir da referência da página (`z0`, `sv_depth`), presa do
+// lado da luz (quem está antes da faixa ainda faz sombra); vai ao fragmento como atributo — a posição z do recorte fica
+// em [0, 1] (somada de ½) só para o corte do fundo da faixa, e não tem o passo fino do `f32` perto da referência.
+// Antes, `sp_fill_main` (as etapas das páginas) preenche cada página suja com o fundo (`SV_DEPTH_EMPTY`); as demais
+// seguem no atlas (a série por páginas).
 // Um passe para todas as vistas de sombra (spec 013): a página suja leva a vista dela (o referencial do vértice), e o
 // atlas é um só.
 // Recursos declarados no módulo (`shadow_matrices`, `worlds`, `instances`, `sp_scratch_read`, `sp_pairs_read`,
@@ -48,8 +50,8 @@ struct ShadowVsOut {
     @builtin(position) position: vec4f,
     /** A página física. */
     @location(0) @interpolate(flat) phys: u32,
-    /** Na vista em perspectiva (y = 1): a profundidade linear guardada (x), interpolada com a correção de perspectiva. */
-    @location(1) depth: vec2f,
+    /** A profundidade guardada (`sv_depth`), interpolada com a correção de perspectiva (linear na vista ortográfica). */
+    @location(1) depth: f32,
 }
 
 /** O ponto `p` (espaço do objeto) do par `pair` (instância × página suja) na página do desenho. */
@@ -74,12 +76,13 @@ fn shadow_depth_place(p: vec3f, pair: u32) -> ShadowVsOut {
         let cy = shadow_page_clip((vec2f(0.0, 1.0) - origin) / t) - c0;
         let qw = v.xy / m.origin.w;
         out.position = vec4f(c0 * v.z + cx * qw.x + cy * qw.y, (v.z - m.near) * m.far / (m.far - m.near), v.z);
-        out.depth = vec2f(sv_depth(m, v.z, page.z0), 1.0);
+        out.depth = sv_depth(m, v.z, page.z0);
         return out;
     }
     let l = sv_light(m, world.xyz);
-    out.position = vec4f(shadow_page_clip((l.xy - origin) / t), max(sv_depth(m, l.z, page.z0), 0.0), 1.0);
-    out.depth = vec2f(0.0);
+    let depth = max(sv_depth(m, l.z, page.z0), SV_DEPTH_NEAR);
+    out.position = vec4f(shadow_page_clip((l.xy - origin) / t), depth - SV_DEPTH_NEAR, 1.0);
+    out.depth = depth;
     return out;
 }
 
@@ -100,7 +103,7 @@ fn shadow_cluster_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) ins
     var out: ShadowVsOut;
     out.position = vec4f(0.0, 0.0, 2.0, 1.0);
     out.phys = 0u;
-    out.depth = vec2f(0.0);
+    out.depth = 0.0;
     if (instance >= shadow_group.listCap) { return out; }
     let entry = sp_scratch_read[shadow_group.listBase + instance];
     let i = (entry & SP_CLUSTER_MASK) * SP_CLUSTER_TRIS * 3u + v;
@@ -118,8 +121,7 @@ fn shadow_cluster_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) ins
 @fragment
 fn shadow_depth_fs(in: ShadowVsOut) {
     let w = sp_atlas_word(in.phys, vec2u(in.position.xy));
-    let depth = select(in.position.z, in.depth.x, in.depth.y > 0.5);
-    atomicMin(&sp_atlas_depth[w], bitcast<u32>(clamp(depth, 0.0, 1.0)));
+    atomicMin(&sp_atlas_depth[w], sv_depth_word(in.depth));
 }
 
 // ---- os sprites que projetam (esferas impostoras; a lista de `ss_pairs_main`) ----
@@ -181,7 +183,7 @@ fn shadow_sprite_fs(in: ShadowSpriteOut) {
     if (rho > in.disk.z) { discard; }
     let h = sqrt(max(in.disk.z * in.disk.z - rho * rho, 0.0)) * in.scale.x;
     // A profundidade guardada (`sv_depth`) pela meia faixa da vista.
-    let depth = clamp((in.depth.x - h - in.depth.y) / (2.0 * in.scale.y) + 0.5, 0.0, 1.0);
+    let depth = (in.depth.x - h - in.depth.y) / (2.0 * in.scale.y);
     let w = sp_atlas_word(in.phys, vec2u(in.position.xy));
-    atomicMin(&sp_atlas_depth[w], bitcast<u32>(depth));
+    atomicMin(&sp_atlas_depth[w], sv_depth_word(depth));
 }

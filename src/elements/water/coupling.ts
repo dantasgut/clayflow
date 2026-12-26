@@ -1,6 +1,6 @@
 import type { Entity } from '../../scene/contracts/Entity';
 import { FieldBath } from '../fields/FieldBath';
-import { DiffuseParticles } from '../particles/DiffuseParticles';
+import { DiffuseParticles, type DiffuseParticlesOptions } from '../particles/DiffuseParticles';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { ParticlePhysics } from '../physics/ParticlePhysics';
 import { ParticleRegion } from '../physics/ParticleRegion';
@@ -23,21 +23,29 @@ export interface ParticleWaterOptions {
     /** O volume (m³) deslocado numa célula num quadro que aciona a região. Padrão 10⁻⁴. */
     readonly trigger?: number;
     /**
+     * A distância da vista (m) até onde a água é de partículas o tempo todo: a região nasce sem toque na água perto da
+     * vista (a célula mais perto e mais funda) e anda atrás dela, uma célula por quadro em cada eixo; a vista além
+     * dessa distância de toda a água, a região se desfaz depois do tempo de calma. Padrão 0: desligado.
+     */
+    readonly follow?: number;
+    /**
      * A maior profundidade (m) da água onde a região pode nascer: dá os subpassos do solver das partículas (a coluna
      * de muitas camadas cede sob o próprio peso com poucos; um subpasso a cada 2,7 camadas). Padrão 1.
      */
     readonly depth?: number;
-    /** As cotas (m) entre as quais as partículas podem existir: [a mais baixa, a mais alta]. Padrão [−32, 96]. */
+    /**
+     * As cotas (m) entre as quais as partículas podem existir: [a mais baixa, a mais alta]. Padrão [−12 000, 12 000] —
+     * qualquer água do relevo; a altura do domínio não custa memória (a tabela de vizinhos se repete nele).
+     */
     readonly vertical?: readonly [number, number];
     /** A aparência da água de partículas (uma `MaterialFunction`, a mesma da água ampla); sem ela não é desenhada. */
     readonly look?: Entity<object>;
     /**
      * A espuma, o borrifo e as bolhas da água de partículas (as partículas secundárias, `DiffuseParticles`, com o corpo
-     * da região como origem): nascem onde a água prende ar, na crista e no impacto. Padrão: não — com a região as
-     * bolhas ainda sobem sem parar depois de ela se desfazer (uma coluna no céu sobre o toque, vista na cena
-     * `pedra-no-lago`).
+     * da região como origem): nascem onde a água prende ar, na crista e no impacto. `true`: com os padrões; ou as opções
+     * de `DiffuseParticles` (as faixas dos potenciais, as taxas, a vida, a aparência — na escala da cena). Padrão: não.
      */
-    readonly spray?: boolean;
+    readonly spray?: boolean | Omit<DiffuseParticlesOptions, 'source'>;
 }
 
 /** O que `particleWater` cria, para inserir na cena. */
@@ -71,7 +79,7 @@ export function particleWater(
     const spacing = water.cell / perSide;
     const [nx, nz] = water.resolution;
     const [x0, z0] = water.origin;
-    const [low, high] = options.vertical ?? [-32, 96];
+    const [low, high] = options.vertical ?? [-12000, 12000];
     const physics = new ParticlePhysics({
         particleSpacing: spacing,
         // O PBF propaga a pressão cerca de um raio do núcleo por iteração: com um subpasso, a coluna de 16 camadas
@@ -98,6 +106,7 @@ export function particleWater(
         ...(options.reach === undefined ? {} : { reach: options.reach }),
         ...(options.calm === undefined ? {} : { calm: options.calm }),
         ...(options.trigger === undefined ? {} : { trigger: options.trigger }),
+        ...(options.follow === undefined ? {} : { follow: options.follow }),
     });
     // No desenho, a superfície das partículas se junta à das águas rasas: o campo cobre meia célula além das paredes
     // (até onde a malha das águas rasas tem o buraco) com a água de fora.
@@ -108,7 +117,13 @@ export function particleWater(
         radius: options.radius ?? 1.5,
         depth: options.depth ?? 1,
     });
-    const spray = options.spray === true ? new DiffuseParticles({ source: particles }) : undefined;
+    const spray =
+        options.spray === undefined || options.spray === false
+            ? undefined
+            : new DiffuseParticles({
+                  ...(options.spray === true ? {} : options.spray),
+                  source: particles,
+              });
     return {
         coupling,
         particles,

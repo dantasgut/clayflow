@@ -227,17 +227,32 @@ fn water_network_river(xz: vec2f) -> WaterNetworkRiver {
 // longo do rio, mais raso junto às margens); na margem (uma faixa da largura do leito, pelo menos 2 m), do nível da
 // água até o chão `ground` de fora. Devolve (o chão, a marca: 1 no leito, de 1 a 0 pela margem, 0 no seco; o nível da
 // água do rio ou −3e38 longe dele).
+// Numa queda (o trecho de declividade acima de `fall_slope`) o leito só escava: o nível da rede desce ali numa rampa
+// entre os centros de duas células, e a rampa posta como chão enchia de rocha o pé do paredão (um monte de vários
+// metros debaixo da queda, onde a água batia em vez de cair no poço). Antes da face do paredão a rampa corta a rocha
+// (o nicho da queda); depois dela o chão é o do relevo, e a água cai livre.
 fn water_network_channel(xz: vec2f, ground: f32) -> vec3f {
     let river = water_network_river(xz);
     let bank = max(2.0, river.width);
-    if (river.edge >= bank) { return vec3f(ground, 0.0, -3.0e38); }
+    if (river.edge >= bank) {
+        // Longe do rio, o fundo de um lago (o chão abaixo da água parada da rede) também é leito: a marca cresce nos
+        // primeiros 30 cm de água (sem ela o fundo do lago saía pintado de capim).
+        let lake = water_network_standing(xz);
+        if (lake.y > 0.0 && lake.x > water_network.sea + 1e-3 && lake.x > ground) {
+            return vec3f(ground, smoothstep(0.0, 0.3, lake.x - ground), lake.x);
+        }
+        return vec3f(ground, 0.0, -3.0e38);
+    }
+    let falls = river.slope > water_network.fall_slope;
     if (river.edge <= 0.0) {
         // O fundo: plano no meio, subindo até o nível da água no último quarto de cada lado.
         let inward = min(1.0, -river.edge / max(0.25 * river.width, 1e-3));
-        return vec3f(river.level - river.depth * smoothstep(0.0, 1.0, inward), 1.0, river.level);
+        let bed = river.level - river.depth * smoothstep(0.0, 1.0, inward);
+        return vec3f(select(bed, min(bed, ground), falls), 1.0, river.level);
     }
     let out = smoothstep(0.0, 1.0, river.edge / bank);
-    return vec3f(mix(river.level, ground, out), 1.0 - river.edge / bank, river.level);
+    let brim = select(river.level, min(river.level, ground), falls);
+    return vec3f(mix(brim, ground, out), 1.0 - river.edge / bank, river.level);
 }
 
 // A superfície da água doce no ponto (rios e lagos): (a altura da superfície, a profundidade da água ali ou 0 onde não
@@ -263,6 +278,23 @@ fn water_network_surface(xz: vec2f) -> vec4f {
         out = vec4f(lake.x, lake.y, 0.0, 0.0);
     }
     return out;
+}
+
+// A profundidade (m) da água da rede sobre o chão `ground` (o chão com o leito, de `water_network_channel`): o nível
+// (o do rio dentro do leito, o da água parada) menos o chão; zero sem água. Numa queda, no máximo a profundidade do
+// leito: o nível da rede desce ali numa rampa entre duas células e o chão, depois da face do degrau, é o do relevo (a
+// água cai livre) — a diferença inteira seria uma coluna de vários metros de água parada no ar ao pé do paredão.
+fn water_network_over(xz: vec2f, ground: f32) -> f32 {
+    if (!water_network_ready()) { return 0.0; }
+    var depth = 0.0;
+    let river = water_network_river(xz);
+    if (river.edge <= 0.0) {
+        depth = river.level - ground;
+        if (river.slope > water_network.fall_slope) { depth = min(depth, river.depth); }
+    }
+    let still = water_network_standing(xz);
+    if (still.y > 0.0) { depth = max(depth, still.x - ground); }
+    return max(depth, 0.0);
 }
 
 // O nível da água no ponto (m), ou −3e38 onde não há água: o do rio dentro do leito, o do lago ou do mar onde a água

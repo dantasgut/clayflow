@@ -543,9 +543,31 @@ async function caseRiver(drop = 0): Promise<void> {
         'shallow_surface',
     );
     const vertices = new Float32Array(raw.buffer, raw.byteOffset, 8 * NX * NZ);
+    // A malha só tem os vértices da água e da primeira célula da margem (os do seco saem dela): os que valem neste
+    // quadro são os que os índices usam — o que fica além deles no buffer é de quadros passados.
+    const args = new Uint32Array(
+        (
+            await readBuffer(app, app.resources.bufferOf(geometry, 'indirect')!, 'shallow_args')
+        ).slice().buffer,
+    );
+    const indexBytes = await readBuffer(
+        app,
+        app.resources.bufferOf(geometry, 'indices')!,
+        'shallow_indices',
+    );
+    const wide = new Uint32Array(indexBytes.slice().buffer);
+    const used = args[0]!;
+    let live = 0;
+    for (let k = 0; k < used; k++) live = Math.max(live, wide[k]! + 1);
+    if (live > NX * NZ) {
+        // Índices de 16 bits.
+        const narrow = new Uint16Array(indexBytes.slice().buffer);
+        live = 0;
+        for (let k = 0; k < used; k++) live = Math.max(live, narrow[k]! + 1);
+    }
     let [worst, wet] = [0, 0];
-    // Cada vértice da malha está sobre o centro de uma célula: a altura dele é a da água dela.
-    for (let k = 0; k < NX * NZ; k++) {
+    // Cada vértice da malha está sobre o centro de uma célula: sobre a molhada, a altura dele é a da água dela.
+    for (let k = 0; k < live; k++) {
         const [vx, vy, vz] = [vertices[8 * k]!, vertices[8 * k + 1]!, vertices[8 * k + 2]!];
         const i = Math.round(vx / CELL + 0.5 * (NX - 1));
         const j = Math.round(vz / CELL + 0.5 * (NZ - 1));
@@ -555,7 +577,7 @@ async function caseRiver(drop = 0): Promise<void> {
         worst = Math.max(worst, Math.abs(vy - (bedAt(x(i), z(j)) + h)));
     }
     log(
-        `  a malha da superfície: ${wet} vértices sobre a água, a ${worst.toExponential(2)} m da altura dela no mesmo quadro`,
+        `  a malha da superfície: ${live} vértices em uso, ${wet} sobre a água, a ${worst.toExponential(2)} m da altura dela no mesmo quadro`,
     );
     check(wet > 1000 && worst < 1e-4, 'rio: a malha da superfície tem a altura da água do quadro');
     app.dispose();

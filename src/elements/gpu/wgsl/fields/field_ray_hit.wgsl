@@ -19,6 +19,11 @@ fn ray_volume_hit(origin_frame: vec3f, dir: vec3f, t_max: f32, side: i32) -> Ray
     let start = span.x <= 0.0;
     var inside = start && field_phi_at(origin) < 0.0;
     if (side >= 0) { inside = start && side == 1; }
+    // O raio que entra na caixa do campo pelo lado já dentro da água (a água de fora em volta da região das partículas,
+    // spec 050, T076: a água continua além dos lados, que não são superfície) está dentro: o cruzamento é a saída dele.
+    // Como entrada, o lado virava uma interface ar–água no meio da água: os fótons que vinham pela água de fora
+    // desviavam nela (uma faixa escura no fundo de dentro junto às paredes do lado do sol, e uma clara fora).
+    if (!start && field_phi_at(origin + dir * (span.x + 1e-4)) < 0.0) { inside = true; }
     let h = field_march(origin, dir, span.x, span.y, inside, true, start && side >= 0);
     if (!h.hit) { return none; }
     // Com a origem dentro, o corpo em que ela está; partindo da superfície, ela pode cair num bloco vazio (o Newton leva o

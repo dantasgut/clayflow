@@ -62,6 +62,12 @@ fn fs_motion(in: PointOut) -> @location(0) vec4f {
     return motion_from_clips(in.motion_previous, in.motion_current);
 }
 
+// Passe de profundidade (spec 033): o disco do sprite, o mesmo recorte da cor — depois dele a cor sombreia só o
+// fragmento visível de cada pixel (teste igual), não cada sprite empilhado.
+@fragment
+fn fs_depth(in: PointOut) {
+    if (dot(in.corner, in.corner) > 1.0) { discard; }
+}
 
 @fragment
 fn fs_main(in: PointOut) -> @location(0) vec4f {

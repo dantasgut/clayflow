@@ -13,6 +13,7 @@ import { Camera } from '../../../elements/scene/Camera';
 import { DirectionalLight } from '../../../elements/scene/DirectionalLight';
 import { Transform } from '../../../elements/scene/Transform';
 import { Geometry } from '../../../elements/geometry/Geometry';
+import { MaterialFunction } from '../../../elements/extension/MaterialFunction';
 import { registerStages, renderScene, type DrawCall } from './helpers/renderHarness';
 
 async function scene() {
@@ -59,6 +60,27 @@ describe('topologia do material (spec 008)', () => {
         // Mesma geometria e material: um grupo, um desenho com duas instâncias.
         const forward = s.step().find((p) => p.label === 'ForwardFlow')!;
         expect(forward.vertexDraws.map((d) => d.instanceCount)).toEqual([2]);
+    });
+
+    it('a malha com a função de folha que a luz atravessa em linha reta não projeta sombra (spec 050)', async () => {
+        // Arrange: duas caixas de triângulos, uma com a função `material` que declara o meio da folha.
+        const s = await scene();
+        s.scene.world.insert(new BoxGeometry().add(new StandardMaterial()).add(new Transform()));
+        s.scene.world.insert(
+            new BoxGeometry({ size: [2, 0.1, 2] })
+                .add(new StandardMaterial())
+                .add(new Transform({ position: [0, 2, 0, 1] }))
+                .add(
+                    new MaterialFunction({
+                        code: 'fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) -> SurfaceParams {\n    return SurfaceParams(m.albedo, 0.5, 0.0, vec3f(0.0));\n}',
+                        straightLight: { ior: 1.333, extinction: [0.6, 0.25, 0.48] },
+                    }),
+                ),
+        );
+        // Act
+        s.step();
+        // Assert: só a caixa opaca é desenhada no mapa de sombra.
+        expect(instances(s.draws('ShadowFlow'))).toEqual([1]);
     });
 
     it('castsShadow do material vale sobre a topologia', async () => {

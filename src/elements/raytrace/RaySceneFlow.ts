@@ -226,6 +226,8 @@ interface Blas {
     written: boolean;
     /** O que gravar neste quadro (decidido no `framePrepare`). */
     action: 'build' | 'refit' | 'none';
+    /** A geração dos parâmetros da construção com que os programas de cópia foram ligados. */
+    buildGeneration?: number;
     /**
      * Topologia nova no próximo quadro (esferas: marcada quando a espera do relógio vence, a cada
      * `REFIT_FRAMES` reajustes).
@@ -292,6 +294,8 @@ interface Instance {
     readonly color: readonly [number, number, number];
     /** A âncora das esferas de partículas (spec 044, `vec4i`); sem ela, 0. */
     readonly anchor?: readonly number[];
+    /** O meio da folha que a luz atravessa em linha reta (a extinção por metro e o índice); sem ele, 0. */
+    readonly through?: readonly [number, number, number, number];
 }
 
 /** Material de uma entidade: `StandardMaterial` (o slot aponta o pool dele) e a função `material`, se houver. */
@@ -332,19 +336,30 @@ const MATERIAL_EMITTER = 0x08000000;
  * partículas que emitem luz — os raios de quem junta luz passam por elas.
  */
 const MATERIAL_POINT_EMITTER = 0x04000000;
-/** As marcas da instância de uma malha com o material `material` (lidas na inserção, como os grupos de desenho). */
-function materialMarks(material: Material): number {
+/**
+ * Bit das instâncias que a luz das fontes atravessa em linha reta (o `RAY_INSTANCE_LIGHT_THROUGH` do WGSL; a função
+ * `material` com `straightLight`: a folha de água ampla): não projetam sombra (levam também `MATERIAL_NO_SHADOW`) e
+ * quem ilumina um ponto do outro lado aplica a perda da travessia (`ray_light_through`, o meio na última palavra).
+ */
+const MATERIAL_LIGHT_THROUGH = 0x02000000;
+/**
+ * As marcas da instância de uma malha com o material `material` e a função `fn` (lidas na inserção, como os grupos de
+ * desenho).
+ */
+function materialMarks(material: Material, fn: MaterialFunction | undefined): number {
+    const straight = fn?.straightLight !== undefined && material.topology === 'triangle-list';
     return (
         ((material instanceof StandardMaterial ? MATERIAL_STANDARD : 0)
-            | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)
+            | (material.castsShadow && !straight ? 0 : MATERIAL_NO_SHADOW)
+            | (straight ? MATERIAL_LIGHT_THROUGH : 0)
             | (material.topology === 'triangle-list' ? 0 : MATERIAL_SHADOW_ONLY))
         >>> 0
     );
 }
 
 /** As marcas da instância de uma malha cuja função `material` pode emitir; `undefined` na que só tapa luz. */
-function emitterMarks(material: Material): number | undefined {
-    const marks = materialMarks(material);
+function emitterMarks(material: Material, fn: MaterialFunction | undefined): number | undefined {
+    const marks = materialMarks(material, fn);
     return (marks & MATERIAL_SHADOW_ONLY) !== 0 ? undefined : (marks | MATERIAL_EMITTER) >>> 0;
 }
 
@@ -363,6 +378,41 @@ function sphereEmission(material: Pick<Material, 'particleEmitter'>): number[] {
 
 /** O layout sem atributos: o desenho dos corpos que não são sistemas de partículas de efeito (a cor do registro). */
 const NO_ATTRIBUTES = particleAttributes(undefined);
+
+/** A função `material` entre os recursos da entidade, se há. */
+function materialFunctionOf(resources: readonly unknown[]): MaterialFunction | undefined {
+    return resources.find((r): r is MaterialFunction => r instanceof MaterialFunction);
+}
+
+/**
+ * O meio da folha que a luz atravessa em linha reta (a extinção e o índice), como campo da instância: o da função
+ * `material` da malha marcada como folha; sem a marca, nada.
+ */
+function throughOf(
+    source: { readonly marks?: number; readonly fn?: MaterialFunction | undefined } | undefined,
+): { through?: readonly [number, number, number, number] } {
+    const straight =
+        ((source?.marks ?? 0) & MATERIAL_LIGHT_THROUGH) !== 0
+            ? source?.fn?.straightLight
+            : undefined;
+    if (straight === undefined) return {};
+    const [r, g, b] = straight.extinction;
+    return { through: [r, g, b, straight.ior] };
+}
+
+/** Há alguma folha que a luz atravessa entre as instâncias? */
+function anyThrough(instances: readonly { readonly through?: unknown }[]): boolean {
+    return instances.some((inst) => inst.through !== undefined);
+}
+
+/** Grava o meio da folha da instância (se ela tem) na última palavra do registro que começa em `base`. */
+function putThrough(
+    floats: Float32Array,
+    inst: { readonly through?: readonly [number, number, number, number] },
+    base: number,
+): void {
+    if (inst.through !== undefined) floats.set(inst.through, base + 12);
+}
 
 /** As marcas da instância das esferas de um corpo de partículas desenhado com `material`. */
 function sphereMarks(material: Pick<Material, 'castsShadow' | 'particleEmitter'>): number {
@@ -456,6 +506,18 @@ function blasLevel(
     let level = 0;
     for (const id of b.users) level = Math.max(level, levels.get(id) ?? 0);
     return level;
+}
+
+/**
+ * A capacidade de primitivas dos temporários para `needed`: o pedido arredondado para cima num passo de 1/8 da potência
+ * de 2 abaixo dele — folga de até 1/8, não de até o dobro. Cada primitiva custa ~110 B de temporários (as caixas, as
+ * chaves, os contadores, os triângulos e a ordenação): com a malha de 1,16 milhão de triângulos de uma cena, o dobro
+ * seguinte eram 0,1 GB sem uso.
+ */
+function steppedPrims(current: number, needed: number): number {
+    if (current >= needed) return current;
+    const step = Math.max(1, 2 ** Math.floor(Math.log2(needed)) / 8);
+    return Math.ceil(needed / step) * step;
 }
 
 /**
@@ -1009,13 +1071,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             }
             b.users.add(entry.entityId);
             this.blasOf.set(entry.entityId, b);
+            const fn = materialFunctionOf(entry.resources);
             this.materialOf.set(entry.entityId, {
                 standard: entry.get(Material) instanceof StandardMaterial,
-                marks: materialMarks(entry.get(Material)),
-                emitterMarks: emitterMarks(entry.get(Material)),
-                fn: entry.resources.find(
-                    (r): r is MaterialFunction => r instanceof MaterialFunction,
-                ),
+                marks: materialMarks(entry.get(Material), fn),
+                emitterMarks: emitterMarks(entry.get(Material), fn),
+                fn,
             });
         }
         this.layoutDirty = true;
@@ -1307,6 +1368,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         world,
                         material: material >>> 0,
                         color: [0, 0, 0],
+                        ...throughOf(m),
                     } satisfies Instance,
                     instances,
                 ),
@@ -1335,6 +1397,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             });
         }
         this.instances = [...emitters, ...others, ...plain];
+        // Com alguma folha que a luz atravessa em linha reta, a estrutura dá a perda da travessia a `light_transmission`.
+        scene.setLightThrough(anyThrough(this.instances));
         // Capacidades por todas as instâncias (prontas ou não): ficar pronta não realoca os pools.
         const tlasNodes = Math.max(1, 2 * this.instanceCount - 1);
         const needed: RaySceneCapacity = {
@@ -1454,12 +1518,16 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 floats.set(inst.color, base + 5);
                 // A âncora em i32 (spec 044): o `Uint32Array` guarda os mesmos bits do complemento de dois.
                 if (inst.anchor !== undefined) words.set(inst.anchor, base + 8);
+                putThrough(floats, inst, base);
             });
             this.work.work.data['ray_scene:sources'] = words;
         }
     }
 
-    /** Temporários pelo maior conjunto de primitivas, de hierarquias, de nós e de instâncias (crescem por dobra). */
+    /**
+     * Temporários pelo maior conjunto de primitivas, de hierarquias, de nós e de instâncias (as primitivas crescem com
+     * folga de até 1/8; os outros, por dobra).
+     */
     private ensureScratch(): void {
         const scene = this.scene;
         if (scene === undefined) return;
@@ -1483,7 +1551,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             return c;
         };
         const next = {
-            prims: grown(s?.prims ?? 1024, prims),
+            prims: steppedPrims(s?.prims ?? 1024, prims),
             slots: grown(s?.slots ?? 16, slotCount),
             nodes: grown(s?.nodes ?? 4096, nodes),
             instances: grown(s?.instances ?? 64, instances),
@@ -1645,9 +1713,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         const points =
             pool !== undefined ? { key: pool as object, source: pool as BindingSource } : vertices;
         if (points === undefined) return;
-        if (points.key === b.particlePool && b.gatherSpheres !== undefined) return;
+        // Os parâmetros da construção realocados (mais uma hierarquia na cena): o programa é refeito com o buffer novo,
+        // sem reconstruir a hierarquia — ligado ao antigo, o quadro inteiro era recusado (buffer destruído em uso).
+        const current = b.buildGeneration === this.params.generation;
+        if (points.key === b.particlePool && current && b.gatherSpheres !== undefined) return;
+        if (points.key !== b.particlePool) b.built = false;
         this.releaseGather(b);
-        b.built = false;
+        b.buildGeneration = this.params.generation;
         b.particlePool = points.key;
         b.gatherSpheres = this.work.work.pipelines.kernel({
             discriminator: `ray_scene:gather_spheres:${b.key}`,
@@ -1668,9 +1740,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             b.sources?.vertices.key === src.vertices.key
             && b.sources.indices === src.indices
             && b.sources.indirect === src.indirect;
-        if (same && b.gatherVertices !== undefined) return;
+        // Os parâmetros da construção realocados: os programas são refeitos com o buffer novo (ver `ensureGatherSpheres`).
+        const current = b.buildGeneration === this.params.generation;
+        if (same && current && b.gatherVertices !== undefined) return;
         if (!same) b.built = false;
         this.releaseGather(b);
+        b.buildGeneration = this.params.generation;
         b.sources = src;
         const asSource = (buf: AnyBufferSpec): BindingSource =>
             buf as Exclude<AnyBufferSpec, StagingBufferSpec>;

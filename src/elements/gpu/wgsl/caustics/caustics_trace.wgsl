@@ -1,7 +1,8 @@
 // Fótons das cáusticas (spec 034, T067c; antes na GI, spec 033 US5): os fótons saem em grade (a malha de fótons, Shah et
 // al. 2007; Schjøth et al. 2007): o passe dos alvos (`caustics_targets_main`, a cada quadro: as instâncias de vidro e
 // metal liso pelo próprio material no centro delas, avaliado na onda dos acertos por `caustics_instances_main`, e a caixa
-// dos volumes atravessados por raios, a água) reparte os fótons do quadro em segmentos — um por luz direcional e alvo,
+// dos volumes atravessados por raios, a água; de cada instância, só a parte dentro da janela dos alvos em volta da vista,
+// `caustics_instance_box`) reparte os fótons do quadro em segmentos — um por luz direcional e alvo,
 // a grade sobre a projeção da caixa dele, e um por luz pontual, a grade de ângulos sólidos iguais — pela potência (na
 // caixa dos volumes, só os ladrilhos dela com água no caminho da luz — os fótons ficam onde há água); cada fóton leva a
 // vazão da célula dele (dividida pelo número de projeções que cobrem o ponto), a grade deslocada por um sorteio por
@@ -200,46 +201,123 @@ fn caustics_target_box(k: u32) -> array<vec3f, 2> {
 }
 
 var<workgroup> caustics_wg_count: atomic<u32>;
-var<workgroup> caustics_wg_list: array<u32, CAUSTICS_TARGETS>;
+/** Algum alvo da lista passa da janela dos alvos (`caustics_instance_box`): a âncora segue a vista (`caustics_segments_build`). */
+var<workgroup> caustics_wg_clipped: atomic<u32>;
+
+/**
+ * O alcance do hash em volta da âncora (m; x, y, z): as células do último nível que cabem na chave (`caustics_key`).
+ * Além dele o depósito de um fóton não tem balde.
+ */
+fn caustics_hash_reach() -> vec3f {
+    return vec3f(1023.0, 511.0, 1023.0) * caustics_cell_size(CAUSTICS_LEVELS - 1u);
+}
+
+/**
+ * A meia largura (m, em x e em z) da janela dos alvos em volta da vista (a câmera ativa: a origem do referencial do
+ * quadro): metade do alcance do hash. Os fótons miram só a parte de cada alvo dentro dela — a malha de água de
+ * quilômetros (a água doce de um relevo, o mar) levava a grade dos fótons para a caixa inteira dela (uma célula de
+ * fóton por dezenas de metros, e a âncora do hash no centro dela, a centenas de metros da água à vista: nenhum
+ * depósito tinha balde e o fundo debaixo de toda malha de água da cena ficava sem a luz das fontes). Com a metade do
+ * alcance, a âncora fica onde está enquanto a vista anda a outra metade.
+ */
+fn caustics_window() -> f32 {
+    return 0.5 * caustics_hash_reach().x;
+}
+
+/** Nós visitados no máximo por `caustics_instance_box` (além disso, os que faltam entram inteiros). */
+const CAUSTICS_BOX_VISITS: u32 = 256u;
+
+/**
+ * A caixa em mundo (no referencial do quadro) da parte da instância `k` dentro da janela dos alvos: a união das caixas
+ * dos nós da hierarquia dela — o nó todo dentro da janela entra inteiro, o que a cruza desce aos filhos (a folha e os
+ * nós além de `CAUSTICS_BOX_VISITS` entram cortados em x e z pela janela), o de fora não entra. A altura é a da
+ * geometria que está na janela, não a da malha inteira. `clipped`: a instância passa da janela. Vazia (mínimo > máximo)
+ * sem nada na janela.
+ */
+struct CausticsBox {
+    lo: vec3f,
+    hi: vec3f,
+    clipped: bool,
+}
+
+fn caustics_instance_box(k: u32) -> CausticsBox {
+    let inst = ray_instance_at(ray_scene_info.instanceFirst + k * RAY_INSTANCE_WORDS);
+    let base = ray_blas_a(ray_scene_info.blasFirst + inst.ids.x * RAY_BLAS_WORDS).x;
+    let c = caustics_window();
+    var out = CausticsBox(vec3f(1e30), vec3f(-1e30), false);
+    var stack: array<u32, RAY_STACK>;
+    stack[0] = 0u;
+    var sp = 1u;
+    var visits = 0u;
+    loop {
+        if (visits >= RAY_MAX_VISITS) { break; }
+        if (sp == 0u) { break; }
+        sp -= 1u;
+        visits += 1u;
+        let node = ray_node(base, stack[sp]);
+        // O nó vazio (os triângulos apagados da malha).
+        if (any(node.lo > node.hi)) { continue; }
+        var lo = vec3f(1e30);
+        var hi = vec3f(-1e30);
+        for (var corner = 0u; corner < 8u; corner++) {
+            let q = (inst.toWorld * vec4f(select(node.lo, node.hi,
+                vec3<bool>((corner & 1u) != 0u, (corner & 2u) != 0u, (corner & 4u) != 0u)), 1.0)).xyz;
+            lo = min(lo, q);
+            hi = max(hi, q);
+        }
+        if (any(hi.xz < vec2f(-c)) || any(lo.xz > vec2f(c))) {
+            out.clipped = true;
+            continue;
+        }
+        let inside = all(lo.xz >= vec2f(-c)) && all(hi.xz <= vec2f(c));
+        let leaf = (node.left & RAY_LEAF) != 0u;
+        if (inside || leaf || visits >= CAUSTICS_BOX_VISITS || sp + 2u > RAY_STACK) {
+            out.clipped = out.clipped || !inside;
+            out.lo = min(out.lo, vec3f(max(lo.x, -c), lo.y, max(lo.z, -c)));
+            out.hi = max(out.hi, vec3f(min(hi.x, c), hi.y, min(hi.z, c)));
+            continue;
+        }
+        stack[sp] = node.left;
+        stack[sp + 1u] = node.right;
+        sp += 2u;
+    }
+    return out;
+}
 /** Os ladrilhos da caixa dos volumes com água, por luz direcional com mapa de alvos (bit por ladrilho). */
 var<workgroup> caustics_wg_tiles: array<atomic<u32>, 64>;
 /** As direcionais com fótons (as `CAUSTICS_TARGET_LIGHTS` primeiras da lista das luzes) e quantas são. */
 var<workgroup> caustics_wg_dirs: array<u32, CAUSTICS_TARGET_LIGHTS>;
 var<workgroup> caustics_wg_dir_count: atomic<u32>;
 
-/** Um grupo: as instâncias capazes de cáustica (de `caustics_instances_flag_main`), as caixas em mundo e as áreas das projeções por luz direcional. */
+/**
+ * Um grupo: as instâncias capazes de cáustica (de `caustics_instances_flag_main`) com geometria na janela dos alvos, as
+ * caixas delas em mundo (`caustics_instance_box`) e as áreas das projeções por luz direcional.
+ */
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn caustics_targets_main(@builtin(local_invocation_index) lid: u32) {
-    if (lid == 0u) { atomicStore(&caustics_wg_count, 0u); }
+    if (lid == 0u) {
+        atomicStore(&caustics_wg_count, 0u);
+        atomicStore(&caustics_wg_clipped, 0u);
+    }
     workgroupBarrier();
     let instances = min(ray_scene_info.instanceCount, arrayLength(&caustics_instance_capable));
     for (var k = lid; k < instances; k += WORKGROUP_SIZE) {
         if (caustics_instance_capable[k] == 0u) { continue; }
+        let box = caustics_instance_box(k);
+        if (any(box.lo > box.hi)) { continue; }
+        if (box.clipped) { atomicStore(&caustics_wg_clipped, 1u); }
         let slot = atomicAdd(&caustics_wg_count, 1u);
-        if (slot < CAUSTICS_TARGETS) { caustics_wg_list[slot] = k; }
+        if (slot >= CAUSTICS_TARGETS) { continue; }
+        let w = 8u + 8u * slot;
+        caustics_targets[w] = box.lo.x;
+        caustics_targets[w + 1u] = box.lo.y;
+        caustics_targets[w + 2u] = box.lo.z;
+        caustics_targets[w + 4u] = box.hi.x;
+        caustics_targets[w + 5u] = box.hi.y;
+        caustics_targets[w + 6u] = box.hi.z;
     }
     workgroupBarrier();
     let count = min(atomicLoad(&caustics_wg_count), CAUSTICS_TARGETS);
-    // As caixas em mundo (os 8 cantos da caixa de objeto pela matriz da instância).
-    for (var j = lid; j < count; j += WORKGROUP_SIZE) {
-        let inst = ray_instance_at(ray_scene_info.instanceFirst + caustics_wg_list[j] * RAY_INSTANCE_WORDS);
-        let root = ray_node(ray_blas_a(ray_scene_info.blasFirst + inst.ids.x * RAY_BLAS_WORDS).x, 0u);
-        var lo = vec3f(1e30);
-        var hi = vec3f(-1e30);
-        for (var c = 0u; c < 8u; c++) {
-            let corner = select(root.lo, root.hi, vec3<bool>((c & 1u) != 0u, (c & 2u) != 0u, (c & 4u) != 0u));
-            let q = (inst.toWorld * vec4f(corner, 1.0)).xyz;
-            lo = min(lo, q);
-            hi = max(hi, q);
-        }
-        let w = 8u + 8u * j;
-        caustics_targets[w] = lo.x;
-        caustics_targets[w + 1u] = lo.y;
-        caustics_targets[w + 2u] = lo.z;
-        caustics_targets[w + 4u] = hi.x;
-        caustics_targets[w + 5u] = hi.y;
-        caustics_targets[w + 6u] = hi.z;
-    }
     workgroupBarrier();
     // A caixa dos volumes (a água) como mais um alvo.
     if (lid == 0u) {
@@ -357,7 +435,14 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
     if (targets > 0u) {
         // O centro dos alvos visto da âncora de antes (spec 044: a diferença exata).
         let center = 0.5 * (lo + hi);
-        if (any(abs(center + caustics_frame_to_anchor(held_block, held)) > CAUSTICS_ANCHOR_REACH)) {
+        // Com um alvo maior que a janela (a água ampla), a caixa dos alvos anda com a vista: a âncora fica enquanto a
+        // caixa inteira cabe no alcance do hash em volta dela (com a folga de um décimo para onde os fótons pousam) —
+        // a vista anda dezenas de metros antes de o hash recomeçar.
+        var hold = CAUSTICS_ANCHOR_REACH;
+        if (atomicLoad(&caustics_wg_clipped) != 0u) {
+            hold = max(hold, 0.9 * caustics_hash_reach() - 0.5 * (hi - lo));
+        }
+        if (any(abs(center + caustics_frame_to_anchor(held_block, held)) > hold)) {
             // A âncora nova: o centro em duas partes (o bloco do quadro mais o que a parte local passa dele), a parte
             // local em passos de meio metro.
             let r = frame_reference[0];
@@ -673,6 +758,18 @@ fn caustics_queue_at(list: u32, k: u32) -> u32 {
     return atomicLoad(&caustics_queue[CAUSTICS_QUEUE_LISTS + list * caustics_photon_slots() + k]);
 }
 
+/**
+ * O meio entre a fonte `light` e a saída `o` de um fóton (`light_transmission`: a atmosfera, as nuvens). A saída fica
+ * antes de toda folha que a luz atravessa em linha reta (recuada para fora da caixa do alvo, ou na própria fonte): o
+ * raio das folhas não é lançado.
+ */
+fn caustics_source_medium(light: u32, o: vec3f) -> vec3f {
+    ray_scene_sheets_counted = true;
+    let medium = light_transmission(light, o);
+    ray_scene_sheets_counted = false;
+    return medium;
+}
+
 /** Um fóton novo na fonte: a posição, a direção, a vazão e o estado do sorteio, nos três canais, sem pouso. */
 fn caustics_photon_start(slot: u32, seed: u32, o: vec3f, d: vec3f, rgb: vec3f) {
     var ph: CausticsPhoton;
@@ -696,24 +793,42 @@ fn caustics_photon_start(slot: u32, seed: u32, o: vec3f, d: vec3f, rgb: vec3f) {
 
 /**
  * A correção da luz direta que atravessa a água (a variável de controle) para a célula da luz `light` em (o, d) com a
- * vazão `light_rgb`: onde a linha reta chega, se cruzou um volume, a vazão sai com sinal negativo na pegada exata da
+ * vazão `light_rgb`: onde a linha reta chega, se cruzou um volume ou uma folha de água ampla (a malha que a luz
+ * atravessa em linha reta, `RAY_INSTANCE_LIGHT_THROUGH`), a vazão sai com sinal negativo na pegada exata da
  * célula — os lados `pu` + `du`·t e `pv` + `dv`·t no plano perpendicular ao raio (a posição e a direção da célula, na
  * distância t), levados à superfície ao longo do raio. O meio da atmosfera (`light_transmission`) no ponto de chegada.
  */
 fn caustics_straight(light: u32, o: vec3f, d: vec3f, light_rgb: vec3f, pu: vec3f, pv: vec3f, du: vec3f, dv: vec3f) {
-    let straight = ray_scene_hit(o, d, 1e6);
+    var straight = ray_scene_hit(o, d, 1e6);
     if (straight.instance == NONE || straight.face < 0.0) { return; }
+    // A reta chegou a uma folha que a luz das fontes atravessa em linha reta (a malha de água ampla, spec 050): o
+    // desenho dá a luz dela, com a perda da travessia, no ponto atrás da folha (`ray_light_through`) — a retirada vai
+    // para lá, a primeira superfície depois das folhas.
+    let sheet = ray_scene_light_through(straight.instance);
+    var through = vec3f(1.0);
+    if (sheet) {
+        let crossing = straight;
+        straight = ray_scene_hit_past_sheets(o, d, 1e6);
+        if (straight.instance == NONE || straight.face < 0.0) { return; }
+        // A perda da travessia pela folha que a reta cruzou (a mesma regra de `ray_light_through`, sem outro raio).
+        through = ray_scene_sheet_loss(crossing.instance, abs(dot(crossing.normal, d)), straight.t - crossing.t, true);
+    }
     // A reta cruzou a água: o acerto exato da superfície dela no caminho (`ray_volume_hit`, a marcha do traçado) — o mapa
     // da luz no ponto de chegada é grosso e interpolado: perto da água (o topo do cubo, a borda do tanque, o chão junto a
     // uma gota) ele dizia "água" para retas que não a cruzam, e a retirada ficava sem a reposição. A retirada leva a luz
     // que o desenho dá ali em linha reta (`light_transmission`, pelo mapa).
-    if (!ray_volume_hit(o, d, straight.t, -1).hit) { return; }
+    if (!sheet && !ray_volume_hit(o, d, straight.t, -1).hit) { return; }
     let n = straight.normal;
     let along = d / select(dot(d, n), -1e-6, abs(dot(d, n)) < 1e-6);
     let e1 = pu + du * straight.t;
     let e2 = pv + dv * straight.t;
+    // O resto do meio até o ponto (a atmosfera, as nuvens, a água de partículas) por `light_transmission`; a folha já
+    // está em `through`.
+    ray_scene_sheets_counted = sheet;
+    let medium = light_transmission(light, straight.position);
+    ray_scene_sheets_counted = false;
     caustics_splat(straight.position, n, e1 - along * dot(e1, n), e2 - along * dot(e2, n),
-        -light_rgb * light_transmission(light, straight.position), 0.0);
+        -light_rgb * through * medium, 0.0);
 }
 
 /** A direção da célula (u, v) ∈ [0, 1]² da grade de uma luz pontual: ângulos sólidos iguais (z e φ uniformes). */
@@ -800,7 +915,7 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
         let rgb = color * seg.flux * factor;
         caustics_straight(seg.light, o, d, rgb, vec3f(0.0), vec3f(0.0),
             caustics_point_dir(uv + vec2f(1.0 / size.x, 0.0)) - d, caustics_point_dir(uv + vec2f(0.0, 1.0 / size.y)) - d);
-        caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
+        caustics_photon_start(i, seed, o, d, rgb * caustics_source_medium(seg.light, o));
         return;
     }
     if (src.kind != 0u) {
@@ -843,7 +958,7 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
         let du = normalize(at + b[0] * (seg.cell.x * aim.dist) - o) - d;
         let dv = normalize(at + b[1] * (seg.cell.y * aim.dist) - o) - d;
         caustics_straight(seg.light, o, d, rgb, vec3f(0.0), vec3f(0.0), du, dv);
-        caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
+        caustics_photon_start(i, seed, o, d, rgb * caustics_source_medium(seg.light, o));
         return;
     }
     // Direcional: a célula na projeção da caixa do alvo, recuada para fora; a vazão dividida pelas projeções que cobrem o
@@ -865,7 +980,7 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (volume && cover <= 1.0 && !ray_volume_occupied(o, d, 2.0 * back)) { return; }
     let rgb = color * seg.flux / max(cover, 1.0);
     caustics_straight(seg.light, o, d, rgb, b[0] * seg.cell.x, b[1] * seg.cell.y, vec3f(0.0), vec3f(0.0));
-    caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
+    caustics_photon_start(i, seed, o, d, rgb * caustics_source_medium(seg.light, o));
 }
 
 /** Zera a fila antes da emissão: a lista 0 corrente, as contagens, o bloco e os extras. */

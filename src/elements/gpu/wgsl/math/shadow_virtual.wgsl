@@ -3,8 +3,8 @@
 // global `g` do nível `k` cobre [g, g + 1) × lado da página). Sem texturas (T060h): o atlas é um buffer de palavras com a
 // tabela de páginas no começo (4 palavras por página virtual, N × N·16 entradas, os níveis empilhados, endereço toroidal
 // `g mod N`: a página global que ocupa a entrada, os estados, a idade e a página física, e a profundidade de referência
-// `z0` em que a página foi desenhada) e as páginas físicas depois, cada uma com 1 texel de borda (130² profundidades em
-// bits de `f32`, linha a linha): a filtragem da penumbra não atravessa para a vizinha.
+// `z0` em que a página foi desenhada) e as páginas físicas depois, cada uma com 1 texel de borda (130² profundidades,
+// cada uma a palavra de `sv_depth_word`, linha a linha): a filtragem da penumbra não atravessa para a vizinha.
 // O atlas é um só para todas as vistas de sombra da cena (spec 013): cada vista (um referencial, `ShadowMatrix`) tem a
 // sua faixa da tabela (a partir de `m.tableBase`) e dos pedidos (`m.requestBase`); as páginas físicas, comuns, começam
 // em `m.pagesBase`. Toda leitura do atlas passa por `sv_table_word` e `sv_page_word`, com a base da vista.
@@ -265,9 +265,40 @@ fn sv_z0_word(m: ShadowMatrix) -> u32 {
     return bitcast<u32>(m.originPage.z + i32(round(m.camera.z / sv_page_size(m, 0u))));
 }
 
-/** Profundidade guardada de `z` (espaço da luz) numa página de referência `z0`: [0, 1] na faixa ± `depthRange`. */
+/**
+ * Profundidade guardada de `z` (espaço da luz) numa página de referência `z0`: [−½, ½] na faixa ± `depthRange`, com o
+ * zero na referência da página. Sem somar ½: perto da referência (a câmera do quadro em que a página foi desenhada) o
+ * passo do `f32` é o da distância a ela — com a soma, o passo era o de ½ (6 · 10⁻⁸ da faixa inteira: 4,8 mm com o plano
+ * distante a 40 km, mais que o viés dos níveis finos, e o chão fazia sombra em si mesmo).
+ */
 fn sv_depth(m: ShadowMatrix, z: f32, z0: f32) -> f32 {
-    return (z - z0) / (2.0 * m.depthRange) + 0.5;
+    return (z - z0) / (2.0 * m.depthRange);
+}
+
+/** A menor e a maior profundidade guardada (os dois lados da faixa); a maior é a do fundo (nada desenhado). */
+const SV_DEPTH_NEAR: f32 = -0.5;
+const SV_DEPTH_FAR: f32 = 0.5;
+/** A maior profundidade de uma consulta: logo antes do fundo (o ponto além da faixa fica aceso). */
+const SV_DEPTH_LAST: f32 = 0.49999;
+/** A palavra do fundo no atlas: `sv_depth_word(SV_DEPTH_FAR)`. */
+const SV_DEPTH_EMPTY: u32 = 0xBF000000u;
+
+/**
+ * A palavra do atlas da profundidade `d` (de `sv_depth`), presa à faixa: na ordem de `sv_order` — a menor palavra é a
+ * da menor profundidade, e o desenho guarda a mais perto da luz pelo mínimo atômico.
+ */
+fn sv_depth_word(d: f32) -> u32 {
+    return sv_order(clamp(d, SV_DEPTH_NEAR, SV_DEPTH_FAR));
+}
+
+/** A profundidade (de `sv_depth`) da palavra `w` do atlas. */
+fn sv_depth_read(w: u32) -> f32 {
+    return sv_unorder(w);
+}
+
+/** A profundidade no espaço da luz (m) da guardada `d` numa página de referência `z0`. */
+fn sv_depth_metres(m: ShadowMatrix, d: f32, z0: f32) -> f32 {
+    return d * 2.0 * m.depthRange + z0;
 }
 
 /** A entrada da tabela vale para a página `g` (do quadro) do nível `k` e foi desenhada? */

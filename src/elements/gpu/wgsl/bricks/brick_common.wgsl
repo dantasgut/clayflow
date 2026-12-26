@@ -1,7 +1,11 @@
 // Grade esparsa em blocos (spec 033, R11; comum a dois donos desde a spec 047, T057 — o campo dos fluidos e o gás): o
 // formato da tabela. Blocos de 8³ voxels em coordenadas inteiras (o bloco b cobre [b · 8 · voxel, (b + 1) · 8 · voxel)
 // no referencial do dono); a chave empacota as três coordenadas em 10 bits cada (deslocadas de 512, +1 — 0 é o balde
-// vazio). Tudo num buffer só de palavras de 32 bits: o cabeçalho (8 palavras: os limites em voxels, em ordem sem
+// vazio), cada uma módulo 1024: os blocos de um dono podem ficar em qualquer lugar do referencial dele (a água de um
+// rio a 340 m da âncora do domínio das partículas, um lago a 600 m de altitude), desde que juntos não se estendam por
+// 1024 blocos ou mais num eixo — dois blocos a 1024 de distância teriam a mesma chave. (A chave valia só a até 511
+// blocos da origem do referencial: com blocos de meio metro, a água a mais de 256 m da âncora ficava sem bloco, e a
+// superfície dela não existia no campo.) Tudo num buffer só de palavras de 32 bits: o cabeçalho (8 palavras: os limites em voxels, em ordem sem
 // sinal, e duas do dono), a tabela (chave e índice do bloco por balde), a dos superblocos (¼ dela, uma palavra por
 // balde) e os blocos (coordenadas e uma palavra do dono, 4 palavras) — o que cada dono põe depois é dele. O que depende
 // do buffer e das capacidades de um dono fica nas instâncias (`brick_layout`, `brick_lookup`, `brick_insert`).
@@ -9,7 +13,6 @@
 const BRICK_SIDE: i32 = 8;
 const BRICK_VOXELS: u32 = 512u;
 const BRICK_EMPTY: u32 = 0u;
-const BRICK_KEY_RANGE: i32 = 511;
 const BRICK_HEADER_WORDS: u32 = 8u;
 
 /** As capacidades da tabela de um dono: a máscara dela, as sondagens, os blocos e a primeira palavra deles. */
@@ -20,10 +23,9 @@ struct BrickLayout {
     bricks: u32,
 }
 
-/** Chave de um bloco (0 = fora do alcance da chave). */
+/** Chave de um bloco: as coordenadas módulo 1024 (nunca 0, o balde vazio). */
 fn brick_key(b: vec3i) -> u32 {
-    if (any(abs(b) > vec3i(BRICK_KEY_RANGE))) { return BRICK_EMPTY; }
-    let u = vec3u(b + vec3i(512));
+    let u = bitcast<vec3u>(b + vec3i(512)) & vec3u(1023u);
     return (u.x | (u.y << 10u) | (u.z << 20u)) + 1u;
 }
 

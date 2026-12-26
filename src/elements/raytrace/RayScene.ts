@@ -5,7 +5,10 @@ import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import type { StructSchema } from '../../scene/descriptors/StructSchema';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
+import type { SceneContribution } from '../../scene/shaders/WgslPoint';
+import { lightTransmissionPoint } from '../scene/points/lighting';
 import { RAY_WORDS, RayBvhSchema, RayGeometrySchema, RaySceneSchema } from './schemas';
+import { rayLightTransmission } from './shaders';
 
 /** Capacidades da estrutura (elementos de cada pool). */
 export interface RaySceneCapacity {
@@ -35,6 +38,11 @@ export interface RaySceneData extends RaySceneCapacity {
     tlasRoot: number;
     /** As primeiras instâncias, as de material que pode emitir (spec 042, R9). */
     emitterCount: number;
+    /**
+     * 1 com alguma instância que a luz das fontes atravessa em linha reta (a folha de água ampla,
+     * `MaterialFunction.straightLight`): a estrutura contribui para `light_transmission`; 0 sem. Escrito só quando muda.
+     */
+    lightThrough: number;
 }
 
 /** Função `material` reunida nos acertos dos raios (a versão renomeada, spec 033 R3). */
@@ -104,8 +112,36 @@ export class RayScene extends Entity<RaySceneData> implements Resource {
             instanceCount: 0,
             tlasRoot: 0,
             emitterCount: 0,
+            lightThrough: 0,
         };
     }
+
+    /**
+     * Liga ou desliga a contribuição a `light_transmission` (há instâncias que a luz das fontes atravessa em linha
+     * reta); escrito só quando muda.
+     */
+    setLightThrough(on: boolean): void {
+        const lightThrough = on ? 1 : 0;
+        if (this.rawData.lightThrough !== lightThrough) this.data.lightThrough = lightThrough;
+    }
+
+    /**
+     * A luz das fontes pelas folhas que ela atravessa em linha reta (a água ampla: o mar, o rio, o lago): a perda da
+     * travessia — o Fresnel na interface e Beer–Lambert pelo caminho no meio — em `light_transmission`, para o desenho
+     * e para os acertos dos raios; só com alguma folha dessas na cena.
+     */
+    getSceneContributions(): readonly SceneContribution[] {
+        return this.contributions;
+    }
+
+    private readonly contributions: readonly SceneContribution[] = [
+        {
+            point: lightTransmissionPoint,
+            order: 0,
+            pools: [],
+            build: () => (this.rawData.lightThrough === 1 ? rayLightTransmission : undefined),
+        },
+    ];
 
     getDescriptors(): readonly GPUDescriptor[] {
         const d = this.data;

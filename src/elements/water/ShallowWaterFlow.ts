@@ -8,7 +8,14 @@ import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/fl
 import type { FlowContext } from '../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
 import { FlowWork, type WorkContext, type WorkPart } from '../../scene/flows/FlowWork';
-import { slot, type EntitiesSlot, type SlotMap, type WorkSlot } from '../../scene/flows/slots';
+import {
+    slot,
+    type EntitiesSlot,
+    type SingletonSlot,
+    type SlotMap,
+    type WorkSlot,
+} from '../../scene/flows/slots';
+import { Time } from '../../scene/time/Time';
 import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { EntityId } from '../../scene/world/EntityId';
@@ -22,6 +29,8 @@ export interface ShallowWaterSlots extends SlotMap {
     readonly waters: EntitiesSlot;
     /** O espaço de trabalho: os dois estados intermediários de um passo. */
     readonly work: WorkSlot<ShallowWork>;
+    /** O tempo da cena (os passos da física do quadro). */
+    readonly time: SingletonSlot<false>;
 }
 
 /** Resource de trabalho do `ShallowWaterFlow`. */
@@ -77,7 +86,7 @@ function bodyReady(work: WorkContext, body: Body): body is Body & { kernels: Ker
 }
 
 /** Grava os passos do quadro de um corpo: a semente quando o chão foi gravado de novo, e os passos. */
-function recordBody(frame: Frame, work: WorkContext, body: Body): void {
+function recordBody(frame: Frame, work: WorkContext, body: Body, rounds: number): void {
     if (!bodyReady(work, body)) return;
     // Sem o chão gravado ainda, não há o que simular.
     if (body.water.seeded === 0) return;
@@ -93,24 +102,35 @@ function recordBody(frame: Frame, work: WorkContext, body: Body): void {
         body.water.stepped = 0;
         run(body.kernels.seed);
     }
+    // A água anda com o relógio da cena: os passos do corpo por passo da física, vezes os passos da física do quadro
+    // (o quadro lento dá vários de uma vez; parada a cena, nenhum). Com os passos fixos por quadro a água andava
+    // devagar no quadro lento — a 8 quadros por segundo, sete vezes mais devagar que os corpos e as partículas.
+    if (rounds === 0) return;
     // A esteira dos corpos do quadro, uma vez, antes dos passos: estado → intermediário → estado.
     run(body.kernels.push);
     // No quadro da semente e no seguinte (o primeiro em que os corpos veem a água), o volume submerso é adotado: o
     // nível que o autor deu é o da água com os corpos dentro, e eles não levantam onda por já estarem ali.
     run(body.water.stepped <= body.water.stepsPerFrame ? body.kernels.adopt : body.kernels.lift);
-    for (let k = 0; k < body.water.stepsPerFrame; k++) {
-        run(body.kernels.advect);
-        run(body.kernels.depth);
-        run(body.kernels.surface);
+    for (let round = 0; round < rounds; round++) {
+        for (let k = 0; k < body.water.stepsPerFrame; k++) {
+            run(body.kernels.advect);
+            run(body.kernels.depth);
+            run(body.kernels.surface);
+        }
+        // A espuma, uma vez por passo da física, com a água do fim dos passos dele.
+        run(body.kernels.foam);
+        run(body.kernels.foamSwap);
     }
-    // A espuma, uma vez por quadro, com a água do fim dos passos.
-    run(body.kernels.foam);
-    run(body.kernels.foamSwap);
-    body.water.stepped += body.water.stepsPerFrame;
+    body.water.stepped += rounds * body.water.stepsPerFrame;
 }
 
-function recordBodies(frame: Frame, work: WorkContext, bodies: ReadonlyMap<EntityId, Body>): void {
-    for (const body of bodies.values()) recordBody(frame, work, body);
+function recordBodies(
+    frame: Frame,
+    work: WorkContext,
+    bodies: ReadonlyMap<EntityId, Body>,
+    rounds: number,
+): void {
+    for (const body of bodies.values()) recordBody(frame, work, body, rounds);
 }
 
 /** Anuncia o estado dos corpos que avançam neste quadro. */
@@ -160,6 +180,8 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
     private readonly bodies = new Map<EntityId, Body>();
     /** Os corpos ou os buffers deles mudaram: conferir de novo no preparo do quadro. */
     private dirty = true;
+    /** Os passos da física do quadro (o relógio da cena). */
+    private rounds = 0;
 
     constructor(ctx: FlowContext) {
         super();
@@ -176,6 +198,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                 ],
             }),
             work: slot.work(() => work),
+            time: slot.singleton(Time.schema),
         };
         const changed = {
             to: 'idle' as const,
@@ -199,6 +222,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         if (this.dirty) this.sync(c);
+                        this.rounds = (c.bound.slots.time.resource as Time).data.steps;
                         // O estado de cada corpo é gravado neste quadro: quem o lê (a malha da superfície) roda depois.
                         announce(c, this.work, this.bodies);
                     },
@@ -209,7 +233,7 @@ export class ShallowWaterFlow extends Flow<ShallowWaterSlots, 'idle'> {
 
     /** Grava os passos dos corpos prontos. */
     dispatch(frame: Frame, _bound: BoundFlow<ShallowWaterSlots>): void {
-        recordBodies(frame, this.work, this.bodies);
+        recordBodies(frame, this.work, this.bodies, this.rounds);
     }
 
     /** Os corpos da cena: cria o trabalho dos novos, liga os programas aos buffers alocados, solta os que saíram. */

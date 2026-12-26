@@ -20,6 +20,7 @@ import rayGeometryReadSource from '../gpu/wgsl/raytrace/ray_geometry_read.wgsl?r
 import rayBvhReadSource from '../gpu/wgsl/raytrace/ray_bvh_read.wgsl?raw';
 import rayHitSource from '../gpu/wgsl/raytrace/ray_hit.wgsl?raw';
 import rayDirectSource from '../gpu/wgsl/raytrace/ray_direct.wgsl?raw';
+import rayLightThroughSource from '../gpu/wgsl/raytrace/ray_light_through.wgsl?raw';
 import { closure, closureEval } from '../material/pbr/shaders';
 import { lightTransmissionReady, sceneCausticLightingReady } from '../scene/points/lighting';
 import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
@@ -109,6 +110,23 @@ export const rayScene = wgslModule({
 
 /** Leitura das instâncias (o material copiado nelas), para quem sombreia os acertos. */
 export const rayInstanceRead = rayBvhRead;
+
+/**
+ * A luz das fontes pelas folhas que ela atravessa em linha reta (`ray_light_through.wgsl`): o Fresnel na interface e
+ * Beer–Lambert pelo caminho no meio (`ray_scene_sheet_loss`), por um raio do ponto à fonte só contra essas instâncias.
+ */
+const rayLightThrough = wgslModule({
+    name: 'ray_light_through',
+    source: rayLightThroughSource,
+    requires: [NONE.module, rayScene, lightsResource, lightIncoming],
+});
+
+/** Contribuição da estrutura de raios ao ponto `light_transmission`: a luz pelas folhas de água ampla até o ponto. */
+export const rayLightTransmission = wgslModule({
+    name: 'ray_light_transmission',
+    source: 'fn light_transmission(light: u32, p: vec3f) -> vec3f {\n    return ray_light_through(light, p);\n}',
+    requires: [rayLightThrough],
+});
 
 const priv = (name: string, access: 'read' | 'read_write', type: WgslResourceType): WgslResource =>
     wgslResource({

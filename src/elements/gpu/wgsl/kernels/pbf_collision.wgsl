@@ -61,6 +61,7 @@ fn pbf_collision_main(
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições do substep; a colisão roda
     // a cada iteração do solver, e cada passada leva a sua parte da aproximação, no máximo o que ela empurrou para fora.
     let inv_dt = 1.0 / max(pbf_params.dt, 1e-9);
+    let entered = pos;
     contact_push_out_coupled(
         &pos, &vel, pbf_params.collision_radius, restitution,
         fluid_materials[fluid_material_index(particles[i].block)].combine, (pos - particles[i].posOld.xyz) * inv_dt,
@@ -76,6 +77,21 @@ fn pbf_collision_main(
     // o empurrão, o movimento que a marca do sono vê.
     let touched = collider_set_nearest_body(pos, 1.5 * pbf_params.collision_radius).owner != COLLIDER_NO_OWNER;
     particles[i].wake = select(0u, 1u, touched);
+    // A saída de dentro de um sólido parado não vira velocidade: a partícula que começou o subpasso já dentro dele
+    // (nasceu ali — a água de partículas acionada enche a célula pelo chão das águas rasas, e o colisor do relevo, em
+    // níveis, passa acima dele junto a um barranco —, ou o nível do colisor mudou debaixo dela com a vista) é posta
+    // para fora, e a posição do começo do subpasso vai junto pelo que o empurrão passou do que ela mesma andou para
+    // dentro. Sem isto, 2 m de empurrão num subpasso viravam 500 m/s: as folhas de água atiradas ao céu.
+    let pushed = pos - entered;
+    let far = length(pushed);
+    if (!touched && far > 0.0) {
+        let out = pushed / far;
+        let came = max(-dot(entered - particles[i].posOld.xyz, out), 0.0);
+        let excess = far - came - 0.1 * pbf_params.collision_radius;
+        if (excess > 0.0) {
+            particles[i].posOld = vec4f(particles[i].posOld.xyz + out * excess, particles[i].posOld.w);
+        }
+    }
     particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, 0.0);
 }

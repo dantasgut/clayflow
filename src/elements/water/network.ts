@@ -15,7 +15,7 @@ import { CELLS } from '../nodes/set/schemas';
 import { setCommon } from '../nodes/set/shaders';
 import { SetNodeKernels } from '../nodes/set/SetNodeKernels';
 import { waterNetworkSample } from './shaders';
-import { WaterNetwork, type WaterNetworkOptions } from './WaterNetwork';
+import { WaterNetwork, type ReliefRule, type WaterNetworkOptions } from './WaterNetwork';
 
 // A rede de água de um relevo (spec 050, US2), montada como grafo de geometria: o campo em grade do domínio, as
 // regras por célula da rede (`nodes.terrain.*`) em repetições com teto de passadas por quadro, e o nó que grava o
@@ -153,12 +153,7 @@ export const waterNetworkOutput = defineSetNode({
     },
 });
 
-/** A regra de altura de um relevo: os nós, as ligações e a saída (`f32`), com a posição em `graphArgument('position')`. */
-export interface ReliefRule {
-    readonly nodes: ConstructorParameters<typeof NodeGraph>[0]['nodes'];
-    readonly links: NonNullable<ConstructorParameters<typeof NodeGraph>[0]['links']>;
-    readonly output: string;
-}
+export type { ReliefRule };
 
 /**
  * O grafo que calcula a rede de água do relevo `relief` (a regra de altura; no domínio, o lado da célula é o da rede:
@@ -249,10 +244,35 @@ export function waterNetworkGraph(network: WaterNetwork, relief: ReliefRule): No
         graph.net_lower = nodes.math.min;
         graph.net_slide = nodes.terrain.talus.with({ talus: o.talus });
         links.push(['net_before.value', 'net_lower.a'], ['net_reached.value', 'net_lower.b']);
+        // A resistência da rocha: o perfil não desce mais que ela abaixo do relevo, em cada passada — rio acima do
+        // ponto que resistiu, o perfil parte da cota que ficou (a queda fica onde a rocha é dura).
+        let profile = 'net_profile.value';
+        if (o.resistance !== undefined) {
+            Object.assign(graph, o.resistance.nodes);
+            links.push(...o.resistance.links);
+            store('net_hard', 'hard', 'f32', o.resistance.output);
+            graph.net_hardness = attributeInput('hard', 'f32', 'cell').with({});
+            graph.net_floor = nodes.math.sub;
+            graph.net_hold = nodes.math.max;
+            links.push(
+                ['net_before.value', 'net_floor.a'],
+                ['net_hardness.value', 'net_floor.b'],
+                ['net_profile.value', 'net_hold.a'],
+                ['net_floor.value', 'net_hold.b'],
+            );
+            profile = 'net_hold.value';
+        }
         store('net_bed0', 'bed', 'f32', 'net_level.value');
-        repeat('net_bed', 'bed', 'net_profile.value', long);
+        repeat('net_bed', 'bed', profile, long);
         store('net_carved', 'bed', 'f32', 'net_lower.value');
-        repeat('net_talus', 'bed', 'net_slide.value', Math.max(64, n / 4));
+        // O talude também respeita a rocha: o paredão duro não desmorona até os 35°.
+        let slide = 'net_slide.value';
+        if (o.resistance !== undefined) {
+            graph.net_stand = nodes.math.max;
+            links.push(['net_slide.value', 'net_stand.a'], ['net_floor.value', 'net_stand.b']);
+            slide = 'net_stand.value';
+        }
+        repeat('net_talus', 'bed', slide, Math.max(64, n / 4));
         drain('net_b', 'bed');
     } else {
         graph.net_same = attributeInput('relief', 'f32', 'cell').with({});
@@ -285,12 +305,20 @@ export interface WaterNetworkNodes {
     /** `standing(position)`: a água parada no ponto — (o nível, a profundidade no domínio grosso; 0 = não há), em x e y. */
     readonly standing: NodeDefinition;
     /**
-     * `surface(position)`: a altura da superfície da água doce no ponto (rio ou lago); debaixo do chão onde não há água
+     * `surface(position, eye)`: a altura da superfície da água doce no ponto (rio ou lago, até uma margem além da água
+     * que cresce com a distância à vista `eye`: `slack` metros por metro); 50 m abaixo do nível do mar onde não há água
      * e dentro da caixa excluída (`skip_min`, `skip_max`: x e z).
      */
     readonly surface: NodeDefinition;
+    /** `dry(position, eye)`: 1 onde `surface` não tem água (o vértice a apagar da malha), 0 onde tem. */
+    readonly dry: NodeDefinition;
     /** `level(position)`: o nível da água no ponto (o do rio dentro do leito, o do lago), ou −3·10³⁸ sem água. */
     readonly level: NodeDefinition;
+    /**
+     * `over(position, ground)`: a profundidade da água da rede sobre o chão `ground` (o de `channel`) — o nível menos o
+     * chão, zero sem água; numa queda, no máximo a profundidade do leito (a água cai livre, não enche o desnível).
+     */
+    readonly over: NodeDefinition;
     /** `stream(at)`: no ponto do plano `at`, (a velocidade da correnteza em x, a profundidade da água, a velocidade em z). */
     readonly stream: NodeDefinition;
 }
@@ -309,14 +337,39 @@ fn node_water_network_channel(position: vec3f, ground: f32) -> vec3f {
     return water_network_channel(position.xz, ground);
 }
 
+fn node_water_network_over(position: vec3f, ground: f32) -> f32 {
+    return water_network_over(position.xz, ground);
+}
+
 fn node_water_network_standing(position: vec3f) -> vec3f {
     return vec3f(water_network_standing(position.xz), 0.0);
 }
 
-fn node_water_network_surface(position: vec3f, skip_min: vec2f, skip_max: vec2f) -> f32 {
-    // Dentro da caixa excluída (onde outra água é desenhada: um trecho de águas rasas) a superfície fica debaixo do chão.
-    if (all(position.xz > skip_min) && all(position.xz < skip_max)) { return water_network.sea - 50.0; }
-    return water_network_surface(position.xz).x;
+// A folha da água doce no ponto: o nível do rio até margin metros além da margem dele (a malha passa um pouco da
+// água e o terreno a corta), o do lago, e o marco "sem água" (50 m abaixo do nível do mar) no resto e dentro da caixa
+// excluída (onde outra água é desenhada: um trecho de águas rasas). A margem acompanha a célula da malha, que cresce com
+// a distância à vista (slack metros por metro).
+fn node_water_network_sheet(position: vec3f, eye: vec3f, slack: f32, skip_min: vec2f, skip_max: vec2f) -> f32 {
+    let none = water_network.sea - 50.0;
+    if (all(position.xz > skip_min) && all(position.xz < skip_max)) { return none; }
+    if (!water_network_ready()) { return none; }
+    let margin = max(0.5, slack * distance(position.xz, eye.xz));
+    var level = none;
+    let river = water_network_river(position.xz);
+    if (river.edge <= margin) { level = river.level; }
+    let lake = water_network_standing(position.xz);
+    if (lake.y > 0.0 && lake.x > water_network.sea + 1e-3 && lake.x >= level) { level = lake.x; }
+    return level;
+}
+
+fn node_water_network_surface(position: vec3f, eye: vec3f, slack: f32, skip_min: vec2f, skip_max: vec2f) -> f32 {
+    return node_water_network_sheet(position, eye, slack, skip_min, skip_max);
+}
+
+// 1 onde a folha da água doce não tem água (o vértice sai da malha), 0 onde tem.
+fn node_water_network_dry(position: vec3f, eye: vec3f, slack: f32, skip_min: vec2f, skip_max: vec2f) -> f32 {
+    let level = node_water_network_sheet(position, eye, slack, skip_min, skip_max);
+    return select(0.0, 1.0, level <= water_network.sea - 49.0);
 }
 
 fn node_water_network_level(position: vec3f) -> f32 {
@@ -356,16 +409,50 @@ export function waterNetworkNodes(network: WaterNetwork): WaterNetworkNodes {
                 fn: 'node_water_network_channel',
                 subject: network,
             }),
+            over: defineNode({
+                name: `water.network.over.${id}`,
+                inputs: { position: 'vec3f', ground: 'f32' },
+                outputs: { value: 'f32' },
+                code: readerCode,
+                fn: 'node_water_network_over',
+                subject: network,
+            }),
             surface: defineNode({
                 name: `water.network.surface.${id}`,
-                inputs: { position: 'vec3f', skip_min: 'vec2f', skip_max: 'vec2f' },
+                inputs: {
+                    position: 'vec3f',
+                    eye: 'vec3f',
+                    slack: 'f32',
+                    skip_min: 'vec2f',
+                    skip_max: 'vec2f',
+                },
                 outputs: { value: 'f32' },
                 params: {
+                    slack: { type: 'f32', default: 0.03 },
                     skip_min: { type: 'vec2f', default: [0, 0] },
                     skip_max: { type: 'vec2f', default: [0, 0] },
                 },
                 code: readerCode,
                 fn: 'node_water_network_surface',
+                subject: network,
+            }),
+            dry: defineNode({
+                name: `water.network.dry.${id}`,
+                inputs: {
+                    position: 'vec3f',
+                    eye: 'vec3f',
+                    slack: 'f32',
+                    skip_min: 'vec2f',
+                    skip_max: 'vec2f',
+                },
+                outputs: { value: 'f32' },
+                params: {
+                    slack: { type: 'f32', default: 0.03 },
+                    skip_min: { type: 'vec2f', default: [0, 0] },
+                    skip_max: { type: 'vec2f', default: [0, 0] },
+                },
+                code: readerCode,
+                fn: 'node_water_network_dry',
                 subject: network,
             }),
             level: defineNode({

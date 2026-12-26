@@ -24,10 +24,10 @@ export interface RiverReach {
 /**
  * Um trecho de águas rasas sobre o relevo `relief` escavado pela rede `network`: o chão de cada célula é a altura do
  * terreno ali (a mesma regra de `terrain({ ...relief, water: network })`, com o leito dos rios), a profundidade inicial
- * é a do nível da rede sobre ele (o rio cheio até as margens, o lago no nível dele), e nas células da borda do domínio
- * o nível é imposto: o da rede. A vazão do trecho é a que o leito e a declividade dão com esse nível — a da rede, na
- * medida em que o leito é o que ela escavou. Com a rede ainda em cálculo o trecho nasce seco e é refeito quando ela
- * termina.
+ * é a do nível da rede sobre ele (o rio cheio até as margens, o lago no nível dele; numa queda, só a do leito), e nas
+ * células da borda do domínio o nível é imposto: o da rede. A vazão do trecho é a que o leito e a declividade dão com
+ * esse nível — a da rede, na medida em que o leito é o que ela escavou. Com a rede ainda em cálculo o trecho nasce seco
+ * e é refeito quando ela termina.
  */
 export function riverReach(
     network: WaterNetwork,
@@ -47,9 +47,8 @@ export function riverReach(
                 reach_parts: nodes.math.split3,
                 // O nível da água da rede no ponto, e o da borda do domínio.
                 reach_level: net.level,
-                reach_over: nodes.math.sub,
-                reach_none: nodes.math.value.with({ value: 0 }),
-                reach_depth: nodes.math.max,
+                // A água inicial: a da rede sobre o chão (numa queda, só a profundidade do leito).
+                reach_depth: net.over,
                 reach_edge: nodes.cell.edge,
                 reach_closed: nodes.math.value.with({ value: NO_LEVEL }),
                 reach_border: nodes.math.mix,
@@ -63,10 +62,8 @@ export function riverReach(
                 ['reach_ground.value', 'reach_channel.ground'],
                 ['reach_channel.value', 'reach_parts.v'],
                 ['reach_at.value', 'reach_level.position'],
-                ['reach_level.value', 'reach_over.a'],
-                ['reach_parts.x', 'reach_over.b'],
-                ['reach_over.value', 'reach_depth.a'],
-                ['reach_none.value', 'reach_depth.b'],
+                ['reach_at.value', 'reach_depth.position'],
+                ['reach_parts.x', 'reach_depth.ground'],
                 ['reach_closed.value', 'reach_border.a'],
                 ['reach_level.value', 'reach_border.b'],
                 ['reach_edge.value', 'reach_border.t'],

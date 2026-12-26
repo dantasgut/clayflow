@@ -119,6 +119,12 @@ export const ShadowSpriteSourceSchema = new StructSchema(
         rectSlot: FieldType.u32,
         dynamic: FieldType.u32,
         radius: FieldType.f32,
+        // Os tipos de ponto (`ParticleOccluder.kinds`): a palavra do tipo no ponto (`NONE`: um raio só, `radius`; a
+        // fração de vida na palavra seguinte), e por tipo o raio (m), a fração do disco coberta e se ela cai com a vida.
+        kindOffsetWords: FieldType.u32,
+        kindRadii: FieldType.vec4f,
+        kindCoverage: FieldType.vec4f,
+        kindFades: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );

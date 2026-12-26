@@ -5,7 +5,11 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PointCloudGeometry } from '../../../elements/geometry/PointCloudGeometry';
+import { DiffuseMaterial } from '../../../elements/material/DiffuseMaterial';
 import { PointSpriteMaterial } from '../../../elements/material/PointSpriteMaterial';
+import { shadowGroupKey } from '../ShadowFlow';
+import type { EntityEntry } from '../../../scene/flows/slots';
+import type { EntityId } from '../../../scene/world/EntityId';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { Camera } from '../../../elements/scene/Camera';
 import { DirectionalLight } from '../../../elements/scene/DirectionalLight';
@@ -57,6 +61,52 @@ describe('geometria escrita pela GPU no desenho (spec 008)', () => {
                 .vertexDraws.map((d) => [d.indexCount, d.instanceCount]);
         expect(of('ForwardFlow')).toEqual([[30, 1]]);
         expect(of('ShadowFlow')).toEqual([[30, 1]]);
+    });
+
+    it('nuvem com material de pontos: na sombra, esferas (nunca triângulos entre pontos seguidos)', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const s = await scene();
+        const world = s.scene.world;
+        // As secundárias de um fluido: o raio de cada tipo na chave; o sprite simples: o raio dele.
+        const diffuse = world.insert(
+            new PointCloudGeometry({ maxPoints: 30 })
+                .add(
+                    new DiffuseMaterial({
+                        sprayRadius: 0.01,
+                        foamRadius: 0.02,
+                        bubbleRadius: 0.03,
+                    }),
+                )
+                .add(new Transform()),
+        );
+        const sprite = world.insert(
+            new PointCloudGeometry({ maxPoints: 30 })
+                .add(new PointSpriteMaterial({ radius: 0.05 }))
+                .add(new Transform()),
+        );
+        const quiet = new DiffuseMaterial();
+        quiet.castsShadow = false;
+        const silent = world.insert(
+            new PointCloudGeometry({ maxPoints: 30 }).add(quiet).add(new Transform()),
+        );
+        s.step();
+        const passes = s.step();
+        const key = (id: EntityId): string => {
+            const resources = world.resourcesOf(id);
+            const entry = {
+                entityId: id,
+                resources,
+                get: (type: abstract new (...args: never[]) => unknown) =>
+                    resources.find((r) => r instanceof type),
+            } as unknown as EntityEntry;
+            return shadowGroupKey(entry, world);
+        };
+        expect(key(diffuse)).toMatch(/^sprites\|0\.01,0\.02,0\.03\|/);
+        expect(key(sprite)).toMatch(/^sprites\|0\.05\|/);
+        expect(key(silent)).toMatch(/^no-shadow\|/);
+        // Nenhum desenho de triângulos pelos 30 vértices das nuvens.
+        const shadow = passes.find((p) => p.label === 'ShadowFlow');
+        expect((shadow?.vertexDraws ?? []).filter((d) => d.indexCount === 30)).toEqual([]);
     });
 
     it('fora da deduplicação: duas nuvens iguais têm buffers próprios', async () => {

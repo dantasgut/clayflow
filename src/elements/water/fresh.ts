@@ -1,8 +1,8 @@
 import { NodeGraph, graphArgument } from '../../scene/graph/NodeGraph';
 import { SetGraph } from '../../scene/graph/SetGraph';
-import { MaterialFunction } from '../extension/MaterialFunction';
+import { MaterialFunction, straightLightExtinction } from '../extension/MaterialFunction';
 import { GraphGeometry } from '../geometry/GraphGeometry';
-import { cellsMesh, nodes, storeAttribute } from '../nodes';
+import { cellsMesh, deleteGeometry, nodes, storeAttribute } from '../nodes';
 import { SHALLOW_WATER_CHANNELS } from './shallow';
 import { waterNetworkNodes } from './network';
 import { oceanSurfaceShape, type OceanSurfaceShape } from './sea';
@@ -41,8 +41,8 @@ export function freshWaterShape(
 
 /**
  * O grafo de geometria da superfície da água doce da rede `network`: o campo em grade de vários níveis em volta da
- * vista com a altura da superfície por célula (`surface` da rede: o nível do rio ou do lago; debaixo do chão onde não
- * há água) e a malha em anéis. É refeito quando a vista anda e quando a rede termina de ser calculada.
+ * vista com a altura da superfície por célula (`surface` da rede: o nível do rio ou do lago) e a malha em anéis, sem os
+ * vértices onde não há água. É refeito quando a vista anda e quando a rede termina de ser calculada.
  */
 export function freshWaterGraph(
     network: WaterNetwork,
@@ -50,6 +50,10 @@ export function freshWaterGraph(
 ): NodeGraph {
     const shape = freshWaterShape(network, options);
     const net = waterNetworkNodes(network);
+    const skip =
+        options.skip === undefined
+            ? {}
+            : { skip_min: [...options.skip[0]], skip_max: [...options.skip[1]] };
     return new NodeGraph({
         nodes: {
             fresh_eye: nodes.view.position,
@@ -59,24 +63,27 @@ export function freshWaterGraph(
                 levels: shape.levels,
             }),
             fresh_at: graphArgument('position'),
-            fresh_level:
-                options.skip === undefined
-                    ? net.surface
-                    : net.surface.with({
-                          skip_min: [...options.skip[0]],
-                          skip_max: [...options.skip[1]],
-                      }),
+            fresh_level: net.surface.with({ slack: 3 / shape.cells, ...skip }),
             fresh_height: storeAttribute('height', 'f32', 'cell', 'cells'),
             fresh_mesh: cellsMesh('height'),
+            // A malha só existe onde há água: os vértices sem água saem (com as faces deles). Uma folha contínua que
+            // mergulhava debaixo do chão ficava no ar ao lado de uma queda e contava como água no relevo inteiro.
+            fresh_dry: net.dry.with({ slack: 3 / shape.cells, ...skip }),
+            fresh_wet: deleteGeometry('point'),
             fresh_out: nodes.set.meshOutput,
         },
         links: [
             ['fresh_eye.value', 'fresh_cells.center'],
             ['fresh_at.value', 'fresh_level.position'],
+            ['fresh_eye.value', 'fresh_level.eye'],
+            ['fresh_at.value', 'fresh_dry.position'],
+            ['fresh_eye.value', 'fresh_dry.eye'],
+            ['fresh_dry.value', 'fresh_wet.selection'],
+            ['fresh_mesh.mesh', 'fresh_wet.mesh'],
             ['fresh_cells.cells', 'fresh_height.cells'],
             ['fresh_level.value', 'fresh_height.value'],
             ['fresh_height.cells', 'fresh_mesh.cells'],
-            ['fresh_mesh.mesh', 'fresh_out.mesh'],
+            ['fresh_wet.mesh', 'fresh_out.mesh'],
         ],
     });
 }
@@ -118,20 +125,25 @@ export interface FreshWaterOptions {
 
 /**
  * O material da água doce: a interface (reflexo e refração pelo índice) e a absorção pela distância percorrida na
- * água — o fundo do rio e do lago se vê através dela, mais escuro e mais verde com a profundidade. Vai na entidade de
+ * água — o fundo do rio e do lago se vê através dela, mais escuro e mais verde com a profundidade. A luz das fontes
+ * chega ao fundo em linha reta com a mesma perda (`straightLight`: a malha não projeta sombra). Vai na entidade de
  * `freshWaters` com um `StandardMaterial`.
  */
 export function freshWater(options: FreshWaterOptions = {}): MaterialFunction {
     const ior = options.ior ?? 1.333;
     const roughness = options.roughness ?? 0.06;
+    const color: [number, number, number] = [...(options.color ?? [0.55, 0.78, 0.62])];
+    const depth = options.depth ?? 1;
     return new MaterialFunction({
+        // A luz das fontes atravessa a folha em linha reta até o fundo, com o Fresnel e a absorção do meio.
+        straightLight: { ior, extinction: straightLightExtinction(color, depth) },
         graph: new NodeGraph({
             nodes: {
                 reflect: nodes.bsdf.dielectric.with({ ior, roughness }),
                 transmit: nodes.bsdf.transmission.with({
                     ior,
-                    color: [...(options.color ?? [0.55, 0.78, 0.62])],
-                    depth: options.depth ?? 1,
+                    color,
+                    depth,
                     roughness,
                 }),
                 surface: nodes.closure.add,

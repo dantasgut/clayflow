@@ -332,3 +332,32 @@ Ordem do usuário (2026-12-25): seguir até concluir a 050, sem parar para relat
   15 s. O quadro que eu dei como conferido mostrava só a água da cabeceira. O rio começa agora com meio metro de água.
 - **Cena nova** `rio-e-cachoeira` (o canal com 5 m de queda). Visto num quadro: o trecho de cima, a borda e a base
   brancas, a espuma descendo o rio e se desfazendo; a lâmina desce 3 m e o pé dela fica atrás do paredão do relevo.
+
+## 2026-12-26 — a fase reprovada e o refazer (ramo `bugfix/050-agua-pendencias`)
+
+O dono do projeto olhou todas as cenas e reprovou a fase: margens em degraus, água de cor chapada e sem fundo, terreno
+sem textura, queda como malha pintada, região de partículas como um quadrado, costa sem quebra, mar com grão. A ordem:
+refazer as cenas com o que o motor já tem (Grafo de Geometria, materiais por grafo, partículas) e corrigir a
+implementação por trás delas.
+
+Feito e medido desde então:
+
+- A placa pintada da queda saiu; a malha das águas rasas não tem face no degrau; a borda da queda pede a região de
+  partículas (a água da queda é fluido).
+- A margem das águas rasas sem degraus de célula (a folha plana na primeira célula seca, o terreno a corta).
+- A luz do sol atravessa a malha de água em linha reta (Fresnel e Beer–Lambert, `straightLight` no material; os fótons
+  retiram a linha reta): leito a 0,351 do seco contra 0,348 esperado; a 141 m da câmera, 0,137.
+- A sombra com `far` de quilômetros: a profundidade do mapa virtual contada da referência da página (casos `chao` e
+  `fundo` do smoke `terrain`).
+- O molhado da margem (`WaterWetness`, o ponto `scene_wetness`), lendo um buffer só.
+- O material do terreno por grafo no espaço do volume (camadas, relevo na normal, variação em três escalas).
+- A água de partículas em qualquer cota; os nascimentos da troca acima da partícula mais alta da célula (a coluna de
+  gotas ao céu); a região que acompanha a vista (`follow`, caso `segue`: erro 0,58 m, água 0,0002 %).
+- A estrutura de raios com corpos que entram na cena (caso `entrada`); a resistência da rocha na erosão da rede.
+- Cenas: `cachoeira` (rocha, pedras e capim pelo grafo, água de partículas com torneira e secundárias) e o capim e as
+  pedras do vale (`groundCover`).
+
+Aberto, em ordem: a caixa de partículas igual à água ampla ao lado (em andamento); a água branca da queda; o
+contorno da água doce da rede ao longe; a água vista por baixo; a costa com quebra de onda e espuma; o grão e o
+desfoque do mar; o que fica debaixo da água nos reflexos; o custo (a óptica da água e as cáusticas); as secundárias
+(o borrifo que cai sem parar onde não há chão colisor; a coluna vista no aplicativo com `spray`).
