@@ -205,6 +205,23 @@ const ROUND_MARGIN = 2;
 const CHAIN_HEADER = 8;
 /** Pixels do bloco antes de a fila ser lida (depois, o bloco segue a fila medida). */
 const CHAIN_PIXELS_FIRST = 1 << 16;
+/**
+ * O teto de memória do traçado: em quantos blocos de pixels a tela inteira refratando é traçada (um representante por
+ * bloco 2 × 2 de pixels). As vagas e a onda de um bloco de pixels custam ~13,6 kB por pixel dele (as duas entradas da
+ * onda por vaga, a cadeia, a dispersão adiada e as listas): com a fila inteira num bloco só, a água cobrindo a tela a
+ * 1280 × 720 pedia 3,1 GB. Com a tela em `CHAIN_SCREEN_CHUNKS` blocos o bloco não passa de 1/`CHAIN_SCREEN_CHUNKS`
+ * disso (0,78 GB a 1280 × 720), e a fila maior que ele é traçada em vários blocos no mesmo quadro. A troca é memória
+ * por tempo: cada bloco a mais repete as rodadas (até `maxInterfaces + 1`, ~8 despachos cada) e os blocos do recálculo
+ * dos fins guardados encolhem junto.
+ */
+const CHAIN_SCREEN_CHUNKS = 4;
+/** O menor teto do bloco (telas pequenas: o custo fixo das rodadas de um bloco não compensa abaixo disto). */
+const CHAIN_PIXELS_FLOOR = 1 << 12;
+
+/** Os pixels de um bloco no teto de memória, para a tela de `blocks` blocos 2 × 2. */
+function chainPixelsBudget(blocks: number): number {
+    return Math.max(CHAIN_PIXELS_FLOOR, Math.ceil(blocks / CHAIN_SCREEN_CHUNKS));
+}
 
 /** Os buffers de um bloco. */
 interface ChainBuffers {
@@ -989,9 +1006,10 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
     /**
      * As vagas de um bloco de pixels da fila (`CHAIN_SLOTS` por pixel; refeitas quando o bloco cresce): a fila inteira
      * num bloco só quando cabe — a maior contagem lida com folga de um quarto, na potência de 2 acima (cresce raramente)
-     * —, no máximo o que uma ligação de storage do adaptador comporta das vagas e da onda (duas entradas por vaga). Cada
-     * bloco paga as rodadas inteiras (o custo fixo delas e a latência dos últimos caminhos): um bloco por quadro paga uma
-     * vez só. Os kernels da cadeia com esse tamanho.
+     * —, no máximo o teto de memória (`chainPixelsBudget`: a tela em blocos) e o que uma ligação de storage do adaptador
+     * comporta das vagas e da onda (duas entradas por vaga). Cada bloco paga as rodadas inteiras (o custo fixo delas e a
+     * latência dos últimos caminhos): um bloco por quadro paga uma vez só; a fila acima do teto, um por bloco. Os
+     * kernels da cadeia com esse tamanho.
      */
     private syncPaths(c: Ctx): void {
         const limits = this.core.capabilities().limits;
@@ -1009,6 +1027,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             Math.min(
                 this.blocks,
                 wanted,
+                chainPixelsBudget(this.blocks),
                 Math.floor(binding / (CHAIN_SLOTS * RefractionChainSchema.stride)),
                 Math.floor(binding / (CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride)),
             ),

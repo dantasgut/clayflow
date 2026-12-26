@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FluidBody } from '../../physics/bodies/FluidBody';
 import { PointSpriteMaterial } from '../../material/PointSpriteMaterial';
 import { ParticlePhysics } from '../../physics/ParticlePhysics';
@@ -6,6 +6,8 @@ import { Camera } from '../../scene/Camera';
 import { Transform } from '../../scene/Transform';
 import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import { composeWgsl } from '../../../scene/shaders/composeWgsl';
+import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { FieldBath } from '../FieldBath';
 import {
     registerStages,
     renderScene,
@@ -288,6 +290,57 @@ describe('FluidFieldFlow (spec 033, R11)', () => {
         // A capacidade de blocos acompanha as partículas (8 por bloco no mínimo de 64).
         expect(field.capacity.bricks).toBeGreaterThanOrEqual(64);
         expect(s.core.readback).not.toHaveBeenCalled();
+    });
+
+    it('com a região de partículas (a água de fora no campo): a reserva do corpo não conta nos blocos, e a capacidade segue a contagem lida de volta', async () => {
+        const s = await scene();
+        // A reserva da região: 4000 partículas (500 blocos pela conta das partículas vivas).
+        const body = new FluidBody({ algorithm: 'SPH', position: line(4000) }).add(waterMaterial());
+        s.scene.world.insert(body);
+        s.scene.world.insert(
+            new FieldBath({
+                body,
+                level: wgslModule({
+                    name: 'probe_bath_level',
+                    source: 'fn field_bath_level(xz: vec2f) -> vec2f { return vec2f(0.0); }',
+                }),
+                margin: 0.1,
+                radius: 0.2,
+                depth: 0.1,
+            }),
+        );
+        // A contagem dos blocos que a GPU devolve (o primeiro u32 do registro `SetCount`).
+        const counted = new Uint32Array(SetCountSchema.stride / 4);
+        vi.mocked(s.core.readback).mockImplementation(() =>
+            Promise.resolve(counted.slice().buffer),
+        );
+        const settle = async (): Promise<void> => {
+            for (let k = 0; k < 4; k++) {
+                s.step();
+                await new Promise((r) => setTimeout(r, 0));
+            }
+        };
+        await settle();
+        const field = fieldOf(s);
+        // Os blocos da caixa da água de fora (0,2 m de bloco: 5 × 5 de lado, 4 camadas) e o mínimo, não os 500 da
+        // reserva; a contagem é pedida de volta.
+        const start = field.capacity.bricks;
+        expect(start).toBeGreaterThanOrEqual(164);
+        expect(start).toBeLessThan(500);
+        expect(s.core.readback).toHaveBeenCalled();
+        // A contagem dentro da folga: a capacidade fica.
+        counted[0] = Math.floor(start / 1.25) - 1;
+        await settle();
+        expect(field.capacity.bricks).toBe(start);
+        // A contagem passa da folga: a capacidade vai a uma vez e meia a contagem (com o passo de 1/8).
+        counted[0] = 2000;
+        await settle();
+        expect(field.capacity.bricks).toBeGreaterThanOrEqual(3000);
+        expect(field.capacity.bricks).toBeLessThanOrEqual(3000 * 1.125);
+        // Uma contagem menor depois não encolhe.
+        counted[0] = 10;
+        await settle();
+        expect(field.capacity.bricks).toBeGreaterThanOrEqual(3000);
     });
 
     it('o corpo sai: o campo para e a contribuição aos raios desliga', async () => {

@@ -182,6 +182,38 @@ const FILM_BREAK_MAX = 1;
 
 type Ctx = TransitionContext<FluidFieldSlots>;
 
+/**
+ * O estado do estágio: sem leitura em voo (`idle`) ou à espera da contagem dos blocos pedida de volta (`reading`).
+ */
+type MeasureState = 'idle' | 'reading';
+
+/**
+ * A capacidade de blocos pela contagem medida: cresce quando a maior contagem lida, com esta folga, passa da
+ * capacidade, e vai então a `FIELD_BRICK_GROWTH` vezes a contagem — a leitura chega dois ou três quadros depois, e
+ * cada crescimento realoca os buffers do campo (poucos crescimentos, com folga para a água que ainda entra).
+ */
+const FIELD_BRICK_HEADROOM = 1.25;
+const FIELD_BRICK_GROWTH = 1.5;
+
+/**
+ * Os blocos que o campo pede: os das partículas de `particles` (os corpos com as partículas todas vivas: a capacidade
+ * é as partículas divididas por `FIELD_PARTICLES_PER_BRICK`), os de `boxes` (as caixas das superfícies de nível e a
+ * da água de fora) e, com a região de partículas no campo, os que a GPU contou (`measured`, a maior contagem lida de
+ * volta; 0 sem a região) com a folga, quando ela passa do que há (`current`).
+ */
+function brickCapacity(
+    particles: number,
+    boxes: number,
+    measured: number,
+    current: number,
+): number {
+    const start = Math.max(64, Math.ceil(particles / FIELD_PARTICLES_PER_BRICK)) + boxes;
+    return Math.max(
+        start,
+        measured * FIELD_BRICK_HEADROOM > current ? Math.ceil(measured * FIELD_BRICK_GROWTH) : 0,
+    );
+}
+
 /** O acerto sintético de cada corpo na onda e a cópia do fechamento avaliado (spec 039). */
 const BODY_RECORD: PipelineDescriptor = {
     id: 'field_body_record',
@@ -363,7 +395,7 @@ const DEFAULT_SPACING = 0.05;
  * da função `material` dele na composição dos acertos dos raios (`RayScene.materialFunctions`) e o slot dos parâmetros
  * dela — quem traça avalia o fechamento da água no acerto (`ray_volume_surface`).
  */
-export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
+export class FluidFieldFlow extends Flow<FluidFieldSlots, MeasureState> {
     readonly type = 'FluidFieldFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
@@ -392,7 +424,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     ];
     readonly slots: FluidFieldSlots;
     protected readonly initialState = 'idle' as const;
-    protected readonly transitions: FlowTransitions<'idle', Ctx>;
+    protected readonly transitions: FlowTransitions<MeasureState, Ctx>;
 
     private readonly work: WorkContext;
     private readonly resources: ResourceDirectory;
@@ -410,6 +442,13 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     /** A água de fora (spec 050, T076): os blocos da caixa de marcação (0 sem ela) e a função dos programas. */
     private bathBricks = 0;
     private bathPrepared: WgslModule | undefined;
+    /**
+     * O corpo das partículas da região (o da água de fora): a reserva inteira dele não entra na capacidade de blocos —
+     * a maior parte está morta —, que segue os blocos que a GPU contou (`measuredBricks`, a maior contagem lida de
+     * volta; 0 sem a região).
+     */
+    private bathBody: ParticleBody | undefined;
+    private measuredBricks = 0;
     /** As superfícies de nível do campo, na ordem dos corpos delas (depois dos de fluido). */
     private functions: FieldFunction[] = [];
     private readonly functionDraws: PerStepUniforms;
@@ -534,7 +573,6 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     },
                 },
                 entitiesChanged: {
-                    to: 'idle',
                     run: (e, c) => {
                         if (e.type !== 'entitiesChanged') return;
                         this.track(c, e.added, e.removed);
@@ -542,7 +580,6 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     },
                 },
                 slotChanged: {
-                    to: 'idle',
                     run: () => {
                         this.fieldDirty = true;
                     },
@@ -551,26 +588,64 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 // Um programa que ficou pronto (o de uma superfície de nível entra depois dos da construção): o campo é
                 // refeito com ele.
                 pipelinesCompiled: {
-                    to: 'idle',
                     run: () => {
                         this.rebuilds = true;
                     },
                 },
                 bindGroupReplaced: 'ignore',
                 poolReallocated: {
-                    to: 'idle',
                     run: () => {
                         this.fieldDirty = true;
                     },
                 },
                 framePrepare: {
-                    to: 'idle',
                     run: (_e, c) => {
                         this.prepare(c);
                     },
                 },
             },
+            // Com a região de partículas no campo, os blocos que a GPU contou no quadro enviado são lidos de volta (uma
+            // leitura em voo por vez): a capacidade de blocos segue a maior contagem.
+            idle: {
+                frameRecorded: {
+                    route: (_e, c) => {
+                        const field = this.field;
+                        if (!this.active || this.bathBody === undefined || field === undefined)
+                            return 'idle';
+                        c.read(field, 'counts');
+                        return 'reading';
+                    },
+                },
+                readDelivered: 'ignore',
+            },
+            reading: {
+                frameRecorded: 'ignore',
+                readDelivered: {
+                    to: 'idle',
+                    run: (e) => {
+                        if (e.type === 'readDelivered' && e.descId === 'counts')
+                            this.bricksMeasured(e.record);
+                    },
+                },
+            },
         };
+    }
+
+    /**
+     * Os blocos que a GPU contou num quadro (a contagem passa da capacidade quando falta bloco): uma contagem maior que
+     * as lidas até aqui marca o estágio, e a capacidade é conferida no preparo seguinte (`brickCapacity`).
+     */
+    private bricksMeasured(record: Record<string, unknown> | undefined): void {
+        const value = record?.count;
+        const count =
+            typeof value === 'number'
+                ? value
+                : ((value as ArrayLike<number> | undefined)?.[0] ?? 0);
+        if (count <= this.measuredBricks) return;
+        this.measuredBricks = count;
+        const field = this.field;
+        if (field !== undefined && count * FIELD_BRICK_HEADROOM > field.capacity.bricks)
+            this.fieldDirty = true;
     }
 
     /** Grava a construção do campo e o material de cada corpo. */
@@ -956,10 +1031,15 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         field.setVolume(this.active);
         if (!this.active) return;
         this.syncBath(ctx, physics, spacing);
-        const bricks =
-            Math.max(64, Math.ceil(this.particles / FIELD_PARTICLES_PER_BRICK))
-            + this.functions.reduce((n, f) => n + f.dims[0] * f.dims[1] * f.dims[2], 0)
-            + this.bathBricks;
+        const bricks = brickCapacity(
+            // A reserva da região de partículas não entra: os blocos dela são os da caixa da água de fora no começo
+            // e, depois, os que a GPU contou.
+            this.order.reduce((n, b) => n + (b.body === this.bathBody ? 0 : b.body.count), 0),
+            this.functions.reduce((n, f) => n + f.dims[0] * f.dims[1] * f.dims[2], 0)
+                + this.bathBricks,
+            this.bathBody === undefined ? 0 : this.measuredBricks,
+            field.capacity.bricks,
+        );
         const sizeBefore = this.scratchSize;
         const bricksBefore = field.capacity.bricks;
         field.reserve({ bricks, table: bricks * 4 });
@@ -1209,8 +1289,11 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             if (this.bathPrepared !== undefined) releaseBath(ctx);
             this.bathPrepared = undefined;
             this.bathBricks = 0;
+            this.bathBody = undefined;
+            this.measuredBricks = 0;
             return;
         }
+        this.bathBody = bath.body;
         const brick = FIELD_BRICK * FIELD.voxel * spacing;
         const side = Math.ceil((2 * (bath.radius + bath.margin)) / brick) + 2;
         const layers = Math.ceil(bath.depth / brick) + 3;
